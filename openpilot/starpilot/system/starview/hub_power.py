@@ -19,7 +19,10 @@ Rules (HubPower.tick, every 0.5 s from starviewd's hub_power_thread; the car on/
     min(delay, BOOT_DELAY_S): nothing needs the hub then.
   * car off and the battery (panda voltage, smoothed over LOW_V_TAU_S) below the comma's own low-voltage cutoff
     (Parked Power's, 11.8 V on stock) + HUB_MARGIN_MV for LOW_V_S -> off at once, delay or not: the hub is the big
-    load, so it goes first and the comma lasts.
+    load, so it goes first and the comma lasts. The voltage is the one the comma would read without the hub
+    (hub_drop.py, patch 84: on the owner's comma the hub's ~1 A read 0.77 V low through the wiring - under 12.0 V with
+    the battery at 12.5 V, so the hub went off a minute after parking): learned at each switch-off with the car off,
+    and published for the comma's own low-voltage shutdown while the hub is on with the car off.
   * port off and the car's CAN bus wakes after being quiet >= WAKE_QUIET_S (unlocked, a door opened) -> port on early,
     so the hub and tablet are up before the car starts; off again after the delay if it doesn't.
   * no pandaStates for 10 s -> port on (don't keep it off blind). StarView starting -> port on.
@@ -30,6 +33,8 @@ import json
 import os
 import subprocess
 import time
+
+from openpilot.starpilot.system.starview import hub_drop
 
 VBUS = "/sys/kernel/debug/regulator/smb2-vbus/enable"
 CFG = "/data/starview/hub_power.json"
@@ -65,7 +70,7 @@ def _sudo(args, data=None):
 
 class HubPower:
   def __init__(self, vbus: str = VBUS, cfg: str = CFG, device_mode=lambda: False, log=print, wall=time.time,  # noqa: TID251  wall: event times
-               cutoff_tenths=lambda: STOCK_CUTOFF_TENTHS, sudo=_sudo, busy=lambda: False):
+               cutoff_tenths=lambda: STOCK_CUTOFF_TENTHS, sudo=_sudo, busy=lambda: False, drop_state=None):
     self.vbus = vbus
     self.cfg_path = cfg
     self.device_mode = device_mode     # the port is a USB device (gadget) right now: not ours to switch
@@ -81,7 +86,13 @@ class HubPower:
     self.boot_off = False              # the comma started with the car off: the short delay
     self._seen = False                 # had a car reading since StarView started
     self._quiet_since = None           # CAN bus silent since (monotonic), None while it talks
-    self.volts_mv = None               # smoothed battery voltage
+    self.volts_mv = None               # smoothed battery voltage, as the comma would read it without the hub
+    self.read_mv = None                # smoothed as read
+    self.lift_mv = 0.0                 # the hub's pull on the reading right now (hub_drop.py)
+    # the wiring's resistance, learned next to the settings (/data/starview/hub_drop.json); published in RAM for hardwared
+    self.drop = hub_drop.Learner(os.path.join(os.path.dirname(cfg) or ".", "hub_drop.json"), wall=wall)
+    self.drop_state = drop_state       # None: hub_drop.STATE when a real comma, nothing in tests
+    self._published = None             # monotonic time of the last publish
     self._v_t = None
     self._low_since = None
     self._cut_tenths = (None, STOCK_CUTOFF_TENTHS)   # (read at, value): Parked Power re-read every 30 s
@@ -177,6 +188,8 @@ class HubPower:
       return False
     self.error = None
     self.cut = not on
+    if on:
+      self.drop.cancel()
     self.events = (self.events + [{"t": self.wall(), "what": "on" if on else "off", "why": why}])[-20:]
     self.log(f"starview: hub power: USB port {'on' if on else 'off'} ({why})")
     return True
@@ -190,23 +203,59 @@ class HubPower:
     d = self.config()["delay_min"] * 60.0
     return min(d, BOOT_DELAY_S) if self.boot_off else d
 
-  def _voltage(self, now: float, mv):
+  def _voltage(self, now: float, mv, lift_mv: float = 0.0):
     if mv is None or mv < 5000:
       return
     if self.volts_mv is None or self._v_t is None:
-      self.volts_mv = float(mv)
+      self.volts_mv = float(mv) + lift_mv
+      self.read_mv = float(mv)
     else:
       a = min(1.0, max(0.0, now - self._v_t) / LOW_V_TAU_S)
-      self.volts_mv += (mv - self.volts_mv) * a
+      self.volts_mv += (mv + lift_mv - self.volts_mv) * a
+      self.read_mv += (mv - self.read_mv) * a
     self._v_t = now
 
-  def tick(self, now: float, ignition, started: bool, can_active: bool = False, volts_mv=None):
+  def _lift(self, car, ma) -> float:
+    """mV the hub pulls the reading down by: only while it runs on the comma's port (car off, port on)."""
+    if car is not False or self.cut or self.drop.ohm is None:
+      return 0.0
+    return hub_drop.lift(ma, self.drop.ohm, self.drop.base_ma)
+
+  def _publish(self, now: float):
+    path = self.drop_state
+    if path is None:
+      return
+    active = self.car is False and not self.cut and self.drop.ohm is not None
+    try:
+      if active:
+        if self._published is None or now - self._published >= 5.0:
+          hub_drop.publish(path, self.drop.ohm, self.drop.base_ma, now)
+          self._published = now
+      elif self._published is not None:
+        hub_drop.unpublish(path)
+        self._published = None
+    except OSError:
+      pass
+
+  def tick(self, now: float, ignition, started: bool, can_active: bool = False, volts_mv=None, amps_ma=None):
     """ignition: True / False from pandaStates, None when it's stale. can_active: CAN traffic since the last tick
-    (only looked at with the car off). volts_mv: the panda's battery voltage."""
-    self._voltage(now, volts_mv)
+    (only looked at with the car off). volts_mv / amps_ma: the panda's battery voltage and the comma's current."""
+    learned = self.drop.sample(now, volts_mv, amps_ma)
+    if learned is not None:
+      on = f"{learned['mv_on'] / 1000:.2f} V {learned['ma_on'] / 1000:.2f} A"
+      off = f"{learned['mv_off'] / 1000:.2f} V {learned['ma_off'] / 1000:.2f} A"
+      self.log(f"starview: hub power: the wiring reads {learned['ohm']:.2f} ohm (hub on {on}, off {off})")
+    try:
+      self._tick(now, ignition, started, can_active, volts_mv, amps_ma)
+    finally:
+      self._publish(now)
+
+  def _tick(self, now: float, ignition, started: bool, can_active: bool, volts_mv, amps_ma):
     car = None if ignition is None else bool(ignition or started)
     if started:
       car = True
+    self.lift_mv = self._lift(car, amps_ma) if volts_mv is not None else 0.0
+    self._voltage(now, volts_mv, self.lift_mv)
     first = car is not None and not self._seen
     if car is not None:
       self._seen = True
@@ -253,7 +302,8 @@ class HubPower:
     if self.device_mode():
       return
     if self._low_since is not None and now - self._low_since >= LOW_V_S:
-      self._write(False, f"battery low ({self.volts_mv / 1000:.1f} V)")
+      if self._write(False, f"battery low ({self.volts_mv / 1000:.1f} V)"):
+        self.drop.switched_off(now)
     elif now - self.off_since >= self.delay_s():
       if now - self.off_since < self.delay_s() + ARCHIVE_EXTRA_S and self._busy():
         if not self.held:
@@ -261,7 +311,8 @@ class HubPower:
           self.log("starview: hub power: kept on while the log copy finishes")
         return
       self.held = False
-      self._write(False, f"car off {self._fmt(now - self.off_since)}")
+      if self._write(False, f"car off {self._fmt(now - self.off_since)}"):
+        self.drop.switched_off(now)
 
   def _busy(self) -> bool:
     try:
@@ -285,5 +336,8 @@ class HubPower:
             "can_switch": self.can_switch(now),
             "car": None if self.car is None else ("on" if self.car else "off"), "cut_in_s": cut_in,
             "battery_v": None if self.volts_mv is None else round(self.volts_mv / 1000.0, 2),
+            "battery_read_v": None if self.read_mv is None else round(self.read_mv / 1000.0, 2),
+            "hub_drop_v": round(self.lift_mv / 1000.0, 2),
+            "wiring_ohm": None if self.drop.ohm is None else round(self.drop.ohm, 2),
             "hub_cutoff_v": round(self.hub_cutoff_mv(now) / 1000.0, 1),
             "held_for_copy": self.held, "error": self.error, "events": list(reversed(self.events[-10:]))}

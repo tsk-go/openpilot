@@ -3042,8 +3042,9 @@ def hub_power_thread(hub):
   """hub_power.py: the comma's USB-C port off a while after the car turns off, on again when it starts (or the CAN
   bus wakes). pandaStates (conflated) every 0.5 s with the car off, 1 s with it on; CAN only read with the car off."""
   from openpilot.common.hardware.usb import usb_host_connected
+  from openpilot.starpilot.system.starview import hub_drop
   hp = HubPower(device_mode=usb_host_connected, log=cloudlog.warning, cutoff_tenths=hub.comma_cutoff_tenths,
-                busy=lambda: log_archive_progress() is not None)
+                busy=lambda: log_archive_progress() is not None, drop_state=hub_drop.STATE)
   hub.hubpower = hp
   try:
     hp.ensure_on("StarView started")
@@ -3052,7 +3053,7 @@ def hub_power_thread(hub):
   ps_sock = messaging.sub_sock("pandaStates", conflate=True)
   can_sock = None
   ignition = None
-  volts = None
+  volts = amps = None
   last_rx = 0.0
   while True:
     time.sleep(1.0 if hp.car else 0.5)
@@ -3065,6 +3066,7 @@ def hub_power_thread(hub):
         ignition = any(p.ignitionLine or p.ignitionCan for p in ps) if len(ps) else False
         known = [p for p in ps if str(p.pandaType) != "unknown"]
         volts = known[0].voltage if len(known) == 1 else None
+        amps = known[0].current if len(known) == 1 else None   # the comma's own input current (comma four; 0 on others)
       ign = ignition if now - last_rx <= HUB_STALE_S else None
       can_active = False
       if ign is False and not hub.started:
@@ -3073,7 +3075,7 @@ def hub_power_thread(hub):
         can_active = messaging.recv_one_or_none(can_sock) is not None
       elif can_sock is not None:
         can_sock = None
-      hp.tick(now, ign, bool(hub.started), can_active, volts)
+      hp.tick(now, ign, bool(hub.started), can_active, volts, amps)
     except Exception as e:
       cloudlog.warning(f"starview: hub power: {e}")
 

@@ -616,6 +616,20 @@ Paths are under `openpilot/` unless noted.
     management (StarView 2.81.1): the hub and the comma's own Parked Power (Galaxy's OffroadPowerPreferences
     through its PowerOwner - parked only, compare-and-set; action `hub_power` op `comma_set` {enabled, hours, volts})
     on one page. With Parked Power on Stock the comma stays up to 30 h parked and stops only at 11.8 V.
+    Patch 84 (Nov 29): the hub went off a minute after parking, not after the 5 min set ("battery low (11.8 V)" on
+    the tablet, the battery at 12.5 V). The owner's comma, parked: hub off 12.55 V at 0.17 A, hub on 11.78 V at
+    1.14 A - the hub's ~1 A through ~0.8 ohm of wiring between the battery and the comma reads 0.77 V low, under the
+    hub's 12.0 V line and under the comma's own 11.8 V shutdown too (left on, the comma itself would have shut down
+    at 5 min). `starview/hub_drop.py`: the battery rule and the comma's own low-voltage shutdown judge the reading the
+    comma would have without the hub - reading + ohm x (current - the comma's own current with the hub off), at most
+    1 V more. The comma four's panda measures its input current (cuatro; pandaStates / peripheralState `current`).
+    `HubPower` learns the ohms at each switch-off with the car off (readings 4 s before, 3-8 s after; kept in
+    /data/starview/hub_drop.json, a new one moves it halfway) - the first park after the update still goes off after a
+    minute and learns it - and publishes them in /dev/shm/starview_hub_drop.json only while the hub is on with the car
+    off; hardwared (an import and one line before `power_monitor.calculate`) adds the lift from there (stale after
+    15 s, missing, hub off or car on: the reading as it is). A comma 3 / 3X (no current measured) never learns
+    anything. The tablet's "Battery now" is the hub-free value (status also `battery_read_v`, `hub_drop_v`,
+    `wiring_ohm`). Tests: `starview/tests/test_hub_drop.py` (also the hardwared hook).
 41. Sound preview (patches 68-70, Nov 6) - REMOVED in patch 71 (Nov 8) for upstream's own: `359cb9fda` "Add offroad
     alert volume previews to Galaxy" (starpilot/audio/preview.py, POST /api/sounds/preview {key}, a play button on
     each volume row, offroad only, not with Driver Camera open). Ours played automatically on any volume change,

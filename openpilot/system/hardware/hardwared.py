@@ -28,6 +28,7 @@ from openpilot.common.git import get_short_branch
 from openpilot.common.hardware.usb import CHESTNUT_FW_VERSION, CHESTNUT_USB_PRODUCT, get_usb_state, get_usb_topology, is_chestnut_usb_id, set_usb_state
 from openpilot.common.linux import LinuxSystemStats
 from openpilot.system.loggerd.config import get_available_percent
+from openpilot.starpilot.system.starview import hub_drop  # fork: the USB hub's pull on the battery reading (hub_drop.py)
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware.power_monitoring import PowerMonitoring
 from openpilot.system.hardware.power_telemetry import PowerTelemetry
@@ -498,6 +499,7 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
 
     # Offroad power monitoring
     voltage = None if peripheralState.pandaType == log.PandaState.PandaType.unknown else peripheralState.voltage
+    voltage = hub_drop.resting(voltage, peripheralState.current)  # fork
     timing.mark("power_read")
     power_monitor.calculate(voltage, onroad_conditions["ignition"])
     msg.deviceState.offroadPowerUsageUwh = power_monitor.get_power_used()
