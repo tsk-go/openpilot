@@ -629,7 +629,8 @@ Paths are under `openpilot/` unless noted.
     off; hardwared (an import and one line before `power_monitor.calculate`) adds the lift from there (stale after
     15 s, missing, hub off or car on: the reading as it is). A comma 3 / 3X (no current measured) never learns
     anything. The tablet's "Battery now" is the hub-free value (status also `battery_read_v`, `hub_drop_v`,
-    `wiring_ohm`). Tests: `starview/tests/test_hub_drop.py` (also the hardwared hook).
+    `wiring_ohm`). Tests: `starview/tests/test_hub_drop.py` (also the hardwared hook). Confirmed on the car Nov 29
+    (owner: "the fix worked"; seeded with /data/starview/hub_drop.json {"ohm": 0.79, "base_ma": 170}).
 41. Sound preview (patches 68-70, Nov 6) - REMOVED in patch 71 (Nov 8) for upstream's own: `359cb9fda` "Add offroad
     alert volume previews to Galaxy" (starpilot/audio/preview.py, POST /api/sounds/preview {key}, a play button on
     each volume row, offroad only, not with Driver Camera open). Ours played automatically on any volume change,
