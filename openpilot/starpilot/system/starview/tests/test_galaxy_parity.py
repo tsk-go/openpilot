@@ -29,12 +29,15 @@ ROW_JS = GALAXY / "web" / "js" / "galaxy-setting-row.js"
 # on the same manual coordinates - "Manual override", "Change confirmed" - again rows StarView doesn't draw); Nov 24
 # sync: "status" (a read-only status row Galaxy never grays out - Tesla's "CAN add-on cable: Detected") and "links"
 # ([{label, url}] https buttons under the row) - mirrored in GalaxyMirror.kt (status rows count as available; the link
-# buttons under readout rows), StarView 2.90.13 on starview-data scene-street)
+# buttons under readout rows), StarView 2.90.13 on starview-data scene-street); Nov 29 sync: "level" (Galaxy's Simple /
+# Advanced, upstream settings-levels.js: in Simple the rows marked advanced are hidden, page links by their "levels") -
+# mirrored in GalaxyMirror.kt (visible / hubRows / modeBar), starview-data galaxy-nov29 - and "id" (the row's key,
+# which StarView doesn't need)
 MIRRORED_SCALES = {"lane-strength", "selected-profile"}
 ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collapsed", "confirm", "coordinate",
-              "coordinateLocked", "defaultValue", "displayScale", "heading", "label", "learnedValue", "learningEligible",
-              "links", "maximum", "minimum", "page", "previewSound", "reason", "repairValue", "resetAvailable", "status",
-              "step", "unit", "url", "value"}
+              "coordinateLocked", "defaultValue", "displayScale", "heading", "id", "label", "learnedValue",
+              "learningEligible", "level", "links", "maximum", "minimum", "page", "previewSound", "reason", "repairValue",
+              "resetAvailable", "status", "step", "unit", "url", "value"}
 PRESENTATION_SHA256 = "8a5e0c5a823b8e46cbee25c956421669249d195e23b5b2b46a4664e48f5ed3b9"
 
 

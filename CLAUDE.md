@@ -183,6 +183,28 @@ the turn slowdown distance is on StarView's Tablet › Settings › Navigation m
 options / nav_options carry `turnSlowdownPercent`, parked only like Galaxy) - starview-data `scene-street`, waits for the
 owner's OK. No fork fix is fixed upstream yet (upstream's highway smoothing pause is not the Sienna's stop-and-go wobble).
 
+Nov 29: synced `testing` up to upstream `testing` `65bf82f60` (397 commits, Nov 24 - 28; no source conflicts - the trial
+`git merge-tree` and the merge agreed - only the files we always rebuild: the panda images, rebuilt from the merged
+source (upstream changed Prius / i30 safety and the panda's power saving; ours are upstream's + 212 bytes, and
+upstream's own source rebuilt gives upstream's image except the version and the signature), and the mapd provider,
+rebuilt from the merged source (upstream's Russian map catalog; fork fix 7 kept, `go test ./...` passes,
+`validate_provider` OK). One hook had to change: upstream's `test_borrowed_authority` runs ui.py's main with only the
+names upstream uses, and our tablet mode named `device` there - now `StarViewTabletMode(None, ui_state)`, the device
+looked up at its first update (fork history 3). Brings AGNOS 20.6.1 and 7.0.3: the comma four's screen refreshed
+(night mode, side panel on the left, green wheel when engaged), Crumbly Cheddar as the default model, comma's gentle
+slowdown for curves (`GentleCurveSlowdown`, on), more acceleration on the standard / aggressive personalities
+(`*PersonalityBoost`), Galaxy's Simple / Advanced (`SettingsAdvanced`, Simple by default: Galaxy hides the settings
+marked advanced), Galaxy at galaxy.local, Uniden radar detectors, saving searched places, ARS510 radar cruise on the
+RAV4 / C-HR / Yaris and Enhanced BSM on the Prius. Upstream's one Sienna change (`a1084ad63`, less friction near
+centre at 34 - 56 mph) is for the 3rd-gen Sienna with a smartDSU, not the 4th-gen. Galaxy parity: rows gained `level`
+(Simple / Advanced) and `id` (the row's key) - mirrored in StarView (GalaxyMirror.kt: what Simple hides, the mode chip;
+starview-data `galaxy-nov29`, waits for the owner's OK). No fork fix is fixed upstream yet (still no phone `GpsSource`;
+updated.py, power_monitoring.py, uploader.py untouched; our big-model cache still fits the bumped tinygrad's
+`to_program_cache`, keyed by the runtime's manifest). Tests here: 740 of ours pass; ~150 of upstream's fail here for
+the environment (no compiled solver, visionipc, ffmpeg or display) exactly as on pure upstream; the x86 params
+library was rebuilt for the new keys. After AGNOS 20.6.1 installs, check the Pico, the RTK receiver, the USB stick
+and the tablet's link (20.5.2 dropped the udev rules they needed; starviewd copes since patch 75).
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
