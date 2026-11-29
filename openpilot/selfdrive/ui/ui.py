@@ -29,6 +29,7 @@ def update_frame(preview=None, controllers=None, star=None, game_mode=None, arab
     star._poll_projection_bookmark(time.monotonic_ns())
     star._poll_projection_slc(time.monotonic_ns())
     poll_screen_off_wheel(star, device.awake, time.monotonic_ns())
+    star._poll_detector()
   if game_mode is not None:
     game_mode()
   if controllers is not None:
@@ -89,8 +90,9 @@ def main():
   from openpilot.starpilot.system.starview.tablet_mode import StarViewTabletMode
   tablet_mode = StarViewTabletMode(device, ui_state)
   star = layout.star if star_ui else None
+  close_layout = getattr(layout, "close", None)
   try:
-    poll_arabesque = layout.poll_arabesque if BIG_UI else None
+    poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque)):
       tablet_mode.update(time.monotonic())
       if should_render:
@@ -122,9 +124,10 @@ def main():
           if controllers is not None:
             controllers.close()
         finally:
-          layout.close()
-    elif BIG_UI:
-      layout.close()
+          if close_layout is not None:
+            close_layout()
+    elif BIG_UI and close_layout is not None:
+      close_layout()
 
 
 if __name__ == "__main__":

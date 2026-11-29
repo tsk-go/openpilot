@@ -388,11 +388,11 @@ int main() {
       }
     }
     bool button_expected = false;
-    for (const uint16_t old_word : {0x1400U, 0x1C00U, 0x1440U, 0x1C40U, 0x1402U, 0x1C02U, 0x1441U, 0x1C41U}) {
+    for (const uint16_t old_word : {0x1400U, 0x1C00U, 0x1440U, 0x1C40U, 0x1402U, 0x1C02U, 0x1441U, 0x1C41U, 0x1C51U}) {
       button_expected |= word == (old_word | 0x20U);
     }
     const bool expected = button_expected || word == 0x2000U || word == 0x2004U || word == 0x2010U || word == 0x2014U || word == 0x0500U || word == 0x0D00U || long_expected || scc_expected || word == 0x1400U || word == 0x1C00U || word == 0x1440U || word == 0x1C40U ||
-                          word == 0x1402U || word == 0x1C02U || word == 0x1441U || word == 0x1C41U;
+                          word == 0x1402U || word == 0x1C02U || word == 0x1441U || word == 0x1C41U || word == 0x1C51U;
     assert(aol_capable(forte, HYUNDAI_CLASSIC_AOL_PROFILE.mode, VEHICLE_REGISTRY) == expected);
     assert(aol_runtime_enabled(false, forte, VEHICLE_REGISTRY) == expected);
     forte.capability_flags = 0U;
@@ -607,12 +607,13 @@ int main() {
   unsupported.safety_param ^= 0x1U;
   assert(!aol_capable(unsupported, TEST_MODE, TEST_REGISTRY));
 
-  for (uint16_t word = 0U; word < 4096U; ++word) {
+  for (uint16_t word = 0U; word < 8192U; ++word) {
     auto stock_honda = status();
     stock_honda.safety_mode = 20U;
     stock_honda.safety_param = word;
     const bool classic = word == 34U || word == 35U || word == 163U;
-    const bool stock = word == 0U || word == 1U || word == 8U || word == 9U || word == 10U || word == 11U || word == 16U || word == 17U || word == 80U || word == 81U || word == 512U || word == 513U || word == 1058U || word == 1059U || word == 1570U || word == 1571U || word == 2082U || word == 2083U || word == 2211U;
+    const bool stock = word == 0U || word == 1U || word == 8U || word == 9U || word == 10U || word == 11U || word == 16U || word == 17U || word == 80U || word == 81U || word == 512U || word == 513U || word == 1058U || word == 1059U || word == 1570U || word == 1571U || word == 2082U || word == 2083U || word == 2211U ||
+                       word == 4096U || word == 4097U || word == 6178U || word == 6179U;
     assert(aol_capable(stock_honda, 20U, VEHICLE_REGISTRY) == (classic || stock));
     assert(aol_runtime_enabled(false, stock_honda, VEHICLE_REGISTRY) == stock);
     stock_honda.safety_mode = 1U;

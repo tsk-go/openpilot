@@ -12,11 +12,14 @@ from opendbc.car.mock.values import CAR as MOCK
 from opendbc.car.gm.pedal_capability import automatic_bolt_candidate
 from opendbc.car.gm.discovery import (automatic_trax_candidate, automatic_volt_ascm_candidate, automatic_volt_candidate,
                                      normal_bus0_topology as gm_normal_bus0_topology)
+from opendbc.car.gm.values import CAR as GM
 from opendbc.car.ford.discovery import (normal_bus0_selection as ford_normal_bus0_selection,
                                        normal_bus0_queries as ford_normal_bus0_queries, normal_bus_query_brand)
 from opendbc.car.volvo.discovery import normal_bus_topology as volvo_normal_bus_topology, v60_bus_topology as volvo_v60_bus_topology
-from opendbc.car.hyundai.discovery import normal_bus_topology
-from opendbc.car.honda.discovery import nidec_bus0_topology, normal_bus_topology as honda_normal_bus_topology
+from opendbc.car.hyundai.discovery import kona_electric_se_candidate, normal_bus_topology
+from opendbc.car.hyundai.values import CAR as HYUNDAI
+from opendbc.car.honda.discovery import (eps_needs_obd as honda_eps_needs_obd, nidec_bus0_topology,
+                                         normal_bus_topology as honda_normal_bus_topology)
 from opendbc.car.honda.values import CAR as HONDA, HondaFlags
 from opendbc.car.mazda.discovery import normal_bus0_topology as mazda_normal_bus0_topology
 from opendbc.car.chrysler.discovery import normal_bus_topology as chrysler_normal_bus_topology
@@ -117,7 +120,7 @@ def _tesla_fw_uses_normal_bus0() -> bool:
 # **** for use live only ****
 def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback,
                 cached_params: CarParamsT | None, *, known_gm_bus0: bool = False, known_ford_bus0: bool = False,
-                known_tesla_bus0: bool = False
+                known_tesla_bus0: bool = False, known_honda_accord: bool = False
                 ) -> tuple[str | None, dict, str, list[CarParams.CarFw], CarParams.FingerprintSource, bool]:
   if known_ford_bus0 and (known_gm_bus0 or not ford_normal_bus0_queries()):
     raise ValueError('Ford discovery topology no longer uses normal bus 0')
@@ -215,6 +218,15 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
         else:
           car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing,
                                    query_brand=normal_brand, normal_bus_only=True)
+        if normal_brand == 'honda':
+          candidates = ({HONDA.HONDA_ACCORD} if known_honda_accord or fixed_fingerprint == HONDA.HONDA_ACCORD
+                        else match_fw_to_car(car_fw, vin)[1])
+          if honda_eps_needs_obd(candidates, car_fw):
+            # The model can be selected manually even when radar and camera firmware alone don't identify it.
+            # Read the EPS over OBD before deciding which steering protocol to use.
+            set_obd_multiplexing(True)
+            vin_rx_addr, vin_rx_bus, vin = get_vin(can_recv, can_send, (0, 1))
+            car_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='honda')
         ecu_rx_addrs = {(fw.responseAddress, fw.subAddress or None, fw.bus) for fw in car_fw if fw.responseAddress > 0}
       else:
         full_scan = True
@@ -263,6 +275,8 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
   # Refine after both automatic sources, before the explicit override below.
   if not fixed_fingerprint:
     car_fingerprint = automatic_bolt_candidate(car_fingerprint, finger, camera_cruise_messages, vin)
+    if car_fingerprint is None:
+      car_fingerprint = kona_electric_se_candidate(vin, finger, car_fw)
     if car_fingerprint == 'SUBARU_IMPREZA' and source == CarParams.FingerprintSource.fw and exact_match:
       # Subaru's early GT Crosstrek and Impreza share a firmware bucket.
       # NHTSA vPIC identifies JF2GT with model-year codes J and K as Crosstrek.
@@ -309,6 +323,9 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
   elif known_tesla_bus0:
     candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(
       can_recv, can_send, set_obd_multiplexing, cached_params, known_tesla_bus0=True)
+  elif forced_candidate == HONDA.HONDA_ACCORD:
+    candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(
+      can_recv, can_send, set_obd_multiplexing, cached_params, known_honda_accord=True)
   else:
     candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(can_recv, can_send, set_obd_multiplexing, cached_params)
 
@@ -327,6 +344,8 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
 
   CarInterface = interfaces[candidate]
   params_options = {'auto_pedal': False} if source == CarParams.FingerprintSource.fixed and candidate in interface_names['gm'] else {}
+  if candidate in (GM.GMC_YUKON_CC, HYUNDAI.HYUNDAI_KONA_EV_2023_NON_SCC):
+    params_options['vin'] = vin
   CP: CarParams = CarInterface.get_params(candidate, fingerprints, car_fw, alpha_long_allowed, is_release, docs=False, **params_options)
   CP.carVin = vin
   CP.carFw = car_fw

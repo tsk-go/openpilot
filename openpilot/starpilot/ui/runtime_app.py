@@ -17,16 +17,16 @@ import threading
 from typing import Any, cast
 from collections.abc import Callable
 
+from openpilot.starpilot.ui.path_markers import path_markers
 from openpilot.starpilot.ui.raylib import rl
 import openpilot.cereal.messaging as messaging
 from opendbc.car.structs import car as car_schema
 
 from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
-from openpilot.selfdrive.ui.mici.layouts.home import HOME_PADDING
 from openpilot.selfdrive.ui.layouts.main import MainLayout, MainState
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout as MiciMainLayout
 from openpilot.starpilot.ui.runtime_compact import StarMiciMainLayout as StarMiciMainLayout
-from openpilot.selfdrive.ui.ui_state import device as native_device, ui_state
+from openpilot.selfdrive.ui.ui_state import device as native_device, ui_state, live_params
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.vehicle_large import SELECTION_PAGE, VehicleLarge
 from openpilot.starpilot.ui.clip import placed_at
@@ -67,7 +67,7 @@ from openpilot.starpilot.ui.models_state import model_needs_gpu, model_toolbar, 
 from openpilot.starpilot.ui.maps_state import MapStatusSource
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner, default_owner
 from openpilot.starpilot.ui.galaxy_access import GalaxyAccessFlow
-from openpilot.starpilot.ui.home_state import HomeActionKind
+from openpilot.starpilot.ui.home_state import HomeAction, HomeActionKind
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory
 from openpilot.starpilot.ui.startup import slc_action_transport_enabled, validate_artwork, validate_fonts
 from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabled
@@ -100,11 +100,12 @@ from openpilot.starpilot.ui.settings_state import Destination, SettingsAction, S
 from openpilot.starpilot.ui.shell import ShellInput, ShellMode, ShellRequest, ShellSnapshot, ShellView
 from openpilot.starpilot.ui.software_state import DownloadLabel, SoftwareAction, SoftwareRequest
 from openpilot.starpilot.ui.toggles_state import Personality, ToggleKey, ToggleRequest
-from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
-from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.list_view import button_item, text_item, toggle_item
 from openpilot.starpilot.ui.compact_settings_page import StarCompactSettings as StarCompactSettings
+from openpilot.starpilot.ui.runtime_shell_page import StarShellPage as StarShellPage
 
+DETECTOR_CHECK_S = 5.
 NATIVE_SETTINGS_PANELS = (Destination.DEVICE, Destination.SOFTWARE, Destination.BLUETOOTH, Destination.TOGGLES, Destination.DEVELOPER)
 _FEATURE_SETTINGS_PANES = {
   Destination.DRIVING_CONTROLS: ("features", "feature", "features"),
@@ -159,6 +160,10 @@ def visual_border_state(state: OnroadState, signals: Signals) -> OnroadState:
 
 class StarShellSession(TeslaSpeedActions):
   """Own native shell resources and one request/router boundary per app."""
+  uniden = None
+  detector_feed = None
+  _detector_checked_at = -DETECTOR_CHECK_S
+  _detector_configured = False
 
   def __init__(self, profile: Profile, camera_owner: Any, *, network_layer: Any = None, settings_layer: Any = None):
     font_dir = os.environ.get("STARPILOT_UI_FONT_DIR")
@@ -166,7 +171,7 @@ class StarShellSession(TeslaSpeedActions):
     self.network_layer = network_layer
     self.settings_layer = settings_layer
     self.fonts = BitmapFonts(profile, Path(font_dir) if font_dir else default_font_directory())
-    self.pip_renderer = PiPRenderer("bubble")
+    self.pip_renderer = PiPRenderer("curved" if profile == Profile.COMPACT else "bubble")
     self.pip_warning = PiPWarningSource()
     self._pip_saved = None
     self._vasm_saved = None
@@ -178,19 +183,12 @@ class StarShellSession(TeslaSpeedActions):
       def camera_layer(rect, state):
         if profile == Profile.COMPACT:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
-                                                 reverse_driver=state.reverse_driver_camera,
-                                                 lead_indicator=state.appearance.show_lead_indicator and
-                                                                state.lead_indicator_source_fresh,
-                                                 lead_info_mode=state.appearance.lead_info_mode,
-                                                 lead_info_metric=state.appearance.lead_info_metric,
-                                                 lateral_active=state.lateral_active,
+                                                 reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
                                                  road_style=state.customization["roadColors"]["compact"], paint=self.camera_paint)
         else:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
-                                                 reverse_driver=state.reverse_driver_camera,
-                                                 road_style=state.customization["roadColors"]["large"],
-                                                 lead_display=(True, int(state.appearance.lead_info_mode), state.appearance.lead_info_metric)
-                                                 if state.appearance.lead_info_mode else None)
+                                                 reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
+                                                 road_style=state.customization["roadColors"]["large"])
       self.view = ShellView(self.fonts, Path(__file__).parents[2] / "selfdrive/assets",
                             camera_layer=camera_layer,
                             pip_layer=self._render_pip)
@@ -323,12 +321,29 @@ class StarShellSession(TeslaSpeedActions):
         pass  # Car-screen speed-limit taps stay unavailable without affecting the native UI.
     self.onroad_map = self.onroad_jetlink = None
     if profile == Profile.LARGE:
+      self.uniden = self.view.onroad.uniden.activate(self)
       from openpilot.starpilot.ui.onroad_map_layer import NativeMapLayer
       self.onroad_map = NativeMapLayer(self.fonts, ui_state)
       self.view.onroad.map_layer = self.onroad_map.render
       from openpilot.starpilot.ui.onroad_jetlink_layer import NativeJetlinkLayer
       self.onroad_jetlink = NativeJetlinkLayer(self.view.onroad.jetlink_status, ui_state)
       self.view.onroad.jetlink_status = self.onroad_jetlink
+    from openpilot.starpilot.uniden.feed import DetectorFeed
+    # Poll the detector whenever onroad, with or without a widget.
+    self.detector_feed = self.uniden.feed if self.uniden else DetectorFeed()
+
+  def _poll_detector(self) -> None:
+    if not self.detector_feed:
+      return
+    now = time.monotonic()
+    if now - self._detector_checked_at >= DETECTOR_CHECK_S:
+      self._detector_checked_at = now
+      try:
+        config = ui_state.params.get('UnidenConfig')
+      except (TypeError, ValueError):
+        config = None
+      self._detector_configured = isinstance(config, dict) and config.get('enabled') is True and bool(config.get('address'))
+    self.detector_feed.set_enabled(self._detector_configured and bool(ui_state.started) and getattr(ui_state, 'replay_clock', None) is None)
 
   def _favorite_authority(self, *, allow_personality_notice: bool = False) -> bool:
     if getattr(ui_state, "replay_clock", None) is not None:
@@ -435,12 +450,12 @@ class StarShellSession(TeslaSpeedActions):
                                       available=personality_available, reason="" if personality_available else "Longitudinal control required",
                                       token=repr((drive, current_personality, personality_available)),
                                       invoke=lambda: cycle_personality(1)),
-      EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "Experimental Mode", kind="toggle",
+      EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle",
                                   state_label=("Overridden Chill" if (state.conditional_effective is not None and
                                                                    state.conditional_effective.reason == 'manual_chill') else
-                                               "Forced Experimental" if (state.conditional_effective is not None and
+                                               "Forced End to End" if (state.conditional_effective is not None and
                                                                           state.conditional_effective.reason == 'manual_experimental') else
-                                               "Automatic Experimental" if (state.conditional_effective is not None and
+                                               "Automatic End to End" if (state.conditional_effective is not None and
                                                                              state.conditional_effective.effective_experimental) else
                                                "On" if state.experimental_enabled else "Off"), available=exp_available,
                                   reason=("Active longitudinal control and current conditional status required" if conditional else
@@ -884,17 +899,21 @@ class StarShellSession(TeslaSpeedActions):
       self.pip_renderer.deactivate()
       return
     camera_positions = {}
-    for side, key in zip(("left", "right"), CAMERA_WIDGETS, strict=True):
+    for side, key in zip(("left", "right"), CAMERA_WIDGETS if self.profile == Profile.LARGE else ("pip_left", "pip_left"), strict=True):
       position = placement(state.customization, self.profile, key)
       if position["enabled"]:
         width, height = widget_size(state.customization, self.profile, key)
         shift = (state.viewport_width - 1860) if self.profile == Profile.LARGE and key == "pip_right" else 0
         camera_positions[side] = Rect(position["x"] + shift, position["y"], width, height)
+    draw_submit = submit
+    if submit is not None and self.profile == Profile.COMPACT:
+      def draw_submit(_key, draw):
+        return submit("pip_left", draw)
     status = self.pip_renderer.render(rect, saved.mask, signals, enabled=True,
                                       on_blinker=saved.on_blinker, on_bsm=saved.on_bsm, invert=saved.invert,
-                                      placements=camera_positions, **({"submit": submit} if submit is not None else {}))
+                                      placements=camera_positions, submit=draw_submit)
     if status not in ("rendered", "inactive") and state.alert.size == AlertSize.NONE:
-      self.fonts.draw("SIDE CAMERA UNAVAILABLE", FontRole.MEDIUM,
+      self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,
                       18 if self.profile == Profile.COMPACT else 25,
                       18 if self.profile == Profile.COMPACT else rect.x + 30,
                       180 if self.profile == Profile.COMPACT else rect.y + rect.height - 62,
@@ -940,9 +959,10 @@ class StarShellSession(TeslaSpeedActions):
     return state
 
   def map_snapshot(self):
-    if getattr(self, "map_source", None) is None:
-      self.map_source = MapStatusSource()
-    return self.map_source.snapshot()
+    source = getattr(self, "map_source", None)
+    if source is None:
+      source = self.map_source = MapStatusSource()
+    return source.snapshot()
 
   def model_snapshot(self):
     try:
@@ -968,7 +988,7 @@ class StarShellSession(TeslaSpeedActions):
   def _model_manager(self):
     if getattr(self, 'model_manager', None) is None:
       from openpilot.starpilot.models.manager import ModelManager
-      self.model_manager = ModelManager(parked=self.confirmed_offroad, refresh_catalog=True)
+      self.model_manager = ModelManager(parked=self.confirmed_offroad, download_allowed=self.adapter.model_download_allowed, refresh_catalog=True)
     return self.model_manager
 
   def model_manager_snapshot(self, fresh: bool = False):
@@ -1114,7 +1134,7 @@ class StarShellSession(TeslaSpeedActions):
         self.selected = Destination.STAR
         self.display_scroll = 0
       self.input.cancel()
-    elif action.kind == "open" and not state.editor and action.row in state.rows:
+    elif action.kind == "open" and not state.editor and action.row is not None and action.row in state.rows:
       if action.row.key == DISPLAY_MASTER and action.row.page == "display":
         self.display_page = "display"
         self.display_scroll = 0
@@ -1253,7 +1273,8 @@ class StarShellSession(TeslaSpeedActions):
         self.selected = Destination.STAR
         self.sounds_scroll = 0
       self.input.cancel()
-    elif action.kind == "open" and state.page == "sounds:overview" and action.row in state.rows and action.row.available:
+    elif (action.kind == "open"
+          and state.page == "sounds:overview" and action.row is not None and action.row in state.rows and action.row.available):
       self.sounds_edit_key = action.row.key
       self.input.cancel()
     elif action.kind == "scroll" and self.sounds_edit_key is None:
@@ -1282,7 +1303,7 @@ class StarShellSession(TeslaSpeedActions):
       self.input.cancel()
     elif action.kind == "scroll" and not state.editor:
       self.feature_scroll = feature_scroll(self.feature_scroll, action.direction, len(state.rows))
-    elif action.kind == "open" and not state.editor and action.row in state.rows and action.row.page:
+    elif action.kind == "open" and not state.editor and action.row is not None and action.row in state.rows and action.row.page:
       self._lane_change_request_epoch = getattr(self, "_lane_change_request_epoch", 0) + 1
       if action.row.presets:
         if not action.row.available:
@@ -1529,7 +1550,13 @@ class StarShellSession(TeslaSpeedActions):
       if pane and self.profile == Profile.LARGE:
         getattr(self.view, pane[0]).pressed_action = getattr(self.input, pane[2]).pressed_action
       drag_x = getattr(self.input, pane[2]).drag_x if pane else 0.0
-      self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
+      offroad_compact = (mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and
+                         not ui_state.started and getattr(ui_state, 'replay_clock', None) is None)
+      if offroad_compact:
+        if self.camera_paint:
+          self.camera_owner.render_offroad(rl.Rectangle(0, 0, rect.width, rect.height))
+      else:
+        self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
       self._pip_signals_cache = None
       if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT:
         self.favorites.render(time.monotonic())
@@ -1574,13 +1601,13 @@ class StarShellSession(TeslaSpeedActions):
       if self._wheel_personality is not None:
         self._wheel_personality()
       return
-    if request.source == "onroad" and getattr(action, "kind", None) == "set_experimental":
+    if request.source == "onroad" and isinstance(action, OnroadRequest) and action.kind == "set_experimental":
       binding = self._native_favorite_actions().get(EXPERIMENTAL)
       if not (binding is not None and binding.available and binding.invoke is not None and
               action.action_token == binding.token and binding.invoke()):
         self._unavailable("experimental shortcut in this context")
       return
-    if request.source == "home":
+    if request.source == "home" and isinstance(action, HomeAction):
       if action.kind == HomeActionKind.OPEN_ALERTS and self._on_alerts is not None and self._on_alerts():
         pass  # on_alerts returns False when no alert is active, so the tap falls through to settings
       elif action.kind in (HomeActionKind.OPEN_SETTINGS, HomeActionKind.OPEN_ALERTS) and self._on_settings is not None:
@@ -1595,8 +1622,8 @@ class StarShellSession(TeslaSpeedActions):
       elif action.kind == HomeActionKind.OPEN_PAIRING:
         self._unavailable("device pairing")
       else:
-        self._unavailable("experimental mode owner")
-    elif request.source == "settings":
+        self._unavailable("End to End owner")
+    elif request.source == "settings" and isinstance(action, SettingsAction):
       if action.kind == SettingsActionKind.CLOSE:
         if self.selected == Destination.DRIVING_CONTROLS and getattr(self, "feature_edit_key", None) is not None:
           self._feature_ui(FeatureUiAction("back"))
@@ -1744,6 +1771,8 @@ class StarShellSession(TeslaSpeedActions):
   def press(self, mode: ShellMode, x: float, y: float) -> None:
     self._request_emitted = False
     self._mode = mode
+    if self.uniden and self.uniden.press(mode, x, y):
+      return
     if mode == ShellMode.SETTINGS:
       snapshot = self._settings_press_snapshot()
       self.input.press(x, y, time.monotonic(), snapshot)
@@ -1775,6 +1804,8 @@ class StarShellSession(TeslaSpeedActions):
 
   def move(self, mode: ShellMode, x: float, y: float, *, timestamp: float | None = None) -> None:
     self._mode = mode
+    if self.uniden and self.uniden.move(mode, x, y):
+      return
     if mode == ShellMode.SETTINGS:
       if snapshot := self._settings_gesture_snapshot():
         self.input.move(x, y, timestamp, snapshot)
@@ -1790,6 +1821,8 @@ class StarShellSession(TeslaSpeedActions):
 
   def release(self, mode: ShellMode, x: float, y: float, *, timestamp: float | None = None) -> bool:
     self._mode = mode
+    if self.uniden and self.uniden.release(mode, x, y):
+      return True
     if mode == ShellMode.SETTINGS:
       snapshot = self._settings_gesture_snapshot()
       self._settings_touch = None
@@ -1810,6 +1843,8 @@ class StarShellSession(TeslaSpeedActions):
     return self._request_emitted or getattr(self, '_onroad_claimed', False)
 
   def cancel(self) -> None:
+    if self.uniden:
+      self.uniden.cancel()
     if pending := getattr(self, "_aol_save", None):
       pending.cancel.set()
     self._settings_touch = None
@@ -1827,6 +1862,8 @@ class StarShellSession(TeslaSpeedActions):
   def close(self) -> None:
     if receiver := getattr(self, "rear_fog", None):
       receiver.close()
+    if self.detector_feed:
+      self.detector_feed.close()
     if layer := getattr(self, 'onroad_jetlink', None):
       layer.close()
       self.onroad_jetlink = None
@@ -1862,67 +1899,6 @@ class StarShellSession(TeslaSpeedActions):
       self.map_source = None
     self.view.close()
     self.fonts.close()
-
-
-class StarShellPage(Widget):
-  def __init__(self, session: StarShellSession, mode: ShellMode, *, on_background_tap: Any = None,
-               alerts_pill: Widget | None = None):
-    super().__init__()
-    self.session, self.mode = session, mode
-    self.on_background_tap = on_background_tap
-    self.alerts_pill = alerts_pill
-    self._press_pos: tuple[float, float] | None = None
-    self._dragged = False
-    self._touch_time: float | None = None
-
-  def _render(self, rect: rl.Rectangle) -> None:
-    self.session.render(self.mode, rect, self._parent_rect)
-    if self.alerts_pill is not None:  # bottom right, where upstream's compact home draws it
-      self.alerts_pill.set_position(rect.x + rect.width - self.alerts_pill.rect.width - HOME_PADDING,
-                                    rect.y + rect.height - self.alerts_pill.rect.height)
-      self.alerts_pill.render()
-    if self.mode == ShellMode.ONROAD and self.session.profile == Profile.COMPACT:
-      bookmark = self.session.camera_owner._bookmark_icon
-      bookmark.set_touch_valid_callback(lambda: self._touch_valid() and abs(self.rect.x) < 1)
-      bookmark.set_parent_rect(self._parent_rect or self.rect)
-      bookmark.render(rect)
-
-  def _handle_mouse_press(self, mouse_pos: MousePos) -> None:
-    self._press_pos = (mouse_pos.x, mouse_pos.y)
-    self._dragged = False
-    self._touch_time = None
-    self.session.press(self.mode, mouse_pos.x - self.rect.x, mouse_pos.y - self.rect.y)
-
-  def _handle_mouse_event(self, mouse_event: MouseEvent) -> None:
-    self._touch_time = mouse_event.t
-    if mouse_event.left_down and (not mouse_event.left_pressed or self.mode == ShellMode.SETTINGS):
-      self._track_background_drag(mouse_event.pos)
-      self.session.move(self.mode, mouse_event.pos.x - self.rect.x, mouse_event.pos.y - self.rect.y, timestamp=mouse_event.t)
-    elif mouse_event.left_released and not rl.check_collision_point_rec(mouse_event.pos, self.rect):
-      self.session.cancel()
-
-  def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
-    self._track_background_drag(mouse_pos)
-    handled = self.session.release(self.mode, mouse_pos.x - self.rect.x, mouse_pos.y - self.rect.y, timestamp=self._touch_time)
-    bookmark_handled = (self.mode == ShellMode.ONROAD and self.session.profile == Profile.COMPACT and
-                        self.session.camera_owner._bookmark_icon.interacting())
-    if not handled and not self._dragged and not bookmark_handled and self.on_background_tap is not None:
-      self.on_background_tap()
-    self._press_pos = None
-    self._dragged = False
-
-  def _track_background_drag(self, pos: MousePos) -> None:
-    tolerance = 36 if self.session.profile == Profile.LARGE else 5
-    if self._press_pos is not None and math.hypot(pos.x - self._press_pos[0], pos.y - self._press_pos[1]) > tolerance:
-      self._dragged = True
-
-  def hide_event(self) -> None:
-    self.session.cancel()
-    if self.mode == ShellMode.ONROAD and self.session.profile == Profile.COMPACT:
-      self.session.camera_owner._bookmark_icon.hide_event()
-    self._press_pos = None
-    self._dragged = False
-    super().hide_event()
 
 
 class StarMainLayout(MainLayout):
@@ -1990,7 +1966,7 @@ class StarMainLayout(MainLayout):
 
     def save(state: bool) -> None:
       try:
-        ui_state.params.put_bool(AGGRESSIVE_COOLING_KEY, state, block=True)
+        live_params(ui_state.params).put_bool(AGGRESSIVE_COOLING_KEY, state, block=True)
       except UnknownKeyName:
         item.action_item.set_state(False)
 

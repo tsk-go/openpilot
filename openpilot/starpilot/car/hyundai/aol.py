@@ -26,6 +26,7 @@ from opendbc.car.hyundai.canfd_owner import config_index
 from opendbc.car.hyundai.canfd_stock_aol import (
   qualified as qualified_canfd_stock, qualified_long as qualified_canfd_long,
   LONG_AOL_WORDS as CANFD_LONG_AOL_WORDS, STOCK_AOL_MARKER, STOCK_AOL_WORDS,
+  KONA_IDLE_AOL_WORD, kona_idle_handoff_profile,
 )
 from opendbc.car.hyundai.non_scc_aol import qualified as qualified_non_scc, aol_word, AOL_MARKER, AOL_EXPERIENCE, AOL_WORDS, SOFTWARE_CRUISE
 from opendbc.car.hyundai.kona_aol import allow_lateral_onset as kona_lateral_onset
@@ -202,6 +203,16 @@ def aol_safety_config(CP):
   return CP.safetyConfigs[owner] if owner is not None else None
 
 
+
+def configure_kona_factory_handoff(cp, pandas):
+  if (not kona_idle_handoff_profile(cp) or cp.alternativeExperience != 32 or
+      cp.safetyConfigs[0].safetyParam != 0x0C0C or len(pandas) != 1):
+    return
+  panda = pandas[0]
+  if (str(panda.pandaType) == 'cuatro' and not panda.faults and
+      (panda.ignitionCan or panda.ignitionLine) and not panda.controlsAllowed):
+    cp.safetyConfigs[0].safetyParam = KONA_IDLE_AOL_WORD
+
 def policy_for(CP) -> AolVehiclePolicy:
   policy = _policy_for(CP)
   if (CP.carFingerprint in IONIQ_5_CARS and has_left_paddle(CP) and
@@ -283,6 +294,10 @@ def native_latch_rejected(CP, native) -> bool:
   )
 
 
+def _mixed_hda2_stock(CP, *, marked_only=False):
+  return qualified_blended_stock(CP, marked_only=marked_only) and bool(CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
+
+
 def create_intent(CP, settings):
   from opendbc.car.hyundai.ev6_aol import qualified as ev6_qualified
   if CP.carFingerprint == HyundaiCAR.KIA_EV6 and qualified_canfd_stock(CP):
@@ -306,8 +321,10 @@ def create_intent(CP, settings):
   from openpilot.starpilot.aol.intent import AolCardIntent
 
   independent_cruise_buttons = independent_cruise_buttons_supported(CP)
+  mixed_hda2_stock = _mixed_hda2_stock(CP)
   return AolCardIntent(settings, explicit_latch=policy_for(CP).explicit_latch,
-                       independent_cruise_buttons=independent_cruise_buttons)
+                       independent_cruise_buttons=independent_cruise_buttons,
+                       preserve_unassigned_cancel=mixed_hda2_stock, confirm_main_available=mixed_hda2_stock)
 
 
 def ordinary_axis_request_allowed(CP, CS) -> bool:
@@ -417,7 +434,7 @@ def physical_cancel_lateral_allowed(CP, CS, intent, native, *, settings, previou
         not any(e.type == car.CarState.ButtonEvent.Type.cancel for e in CS.buttonEvents)):
       return False
     ev6_long = CP.carFingerprint == HyundaiCAR.KIA_EV6 and qualified_canfd_long(CP, marked_only=True)
-    return bool((ev6_long or qualified_blended_alpha(CP, marked_only=True) or
+    return bool((ev6_long or _mixed_hda2_stock(CP, marked_only=True) or qualified_blended_alpha(CP, marked_only=True) or
                  independent_cruise_buttons_supported(CP, marked_only=True)) and
       previous is not None and previous.lateral_active and previous.native_acknowledged and
       intent is not None and intent.settingsQualified and intent.allowedLatch and intent.lateralArmed and
