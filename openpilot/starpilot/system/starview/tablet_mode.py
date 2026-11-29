@@ -16,12 +16,19 @@ CRITICAL = log.SelfdriveState.AlertStatus.critical
 
 class StarViewTabletMode:
   def __init__(self, device, ui_state, flag_path: str = FLAG_PATH):
-    self._device = device
+    """[device] None: the UI's own (ui_state.device), looked up at the first update - so ui.py's main needs no name of
+    ours (upstream's test_borrowed_authority runs that main with only the names it knows)."""
+    self._device = None
     self._ui_state = ui_state
     self._flag_path = flag_path
     self._active = False
     self._flag_fresh = False
     self._check_t = float("-inf")
+    if device is not None:
+      self._attach(device)
+
+  def _attach(self, device) -> None:
+    self._device = device
     # while active the normal wake logic (touch, ignition, timeouts) must not light the screen
     self._orig_update_wakefulness = device._update_wakefulness
     device._update_wakefulness = self._update_wakefulness
@@ -53,6 +60,9 @@ class StarViewTabletMode:
 
   def update(self, now: float) -> None:
     """Call once per UI loop iteration (drawn or not)."""
+    if self._device is None:
+      from openpilot.selfdrive.ui.ui_state import device
+      self._attach(device)
     if now - self._check_t >= 1.0:
       self._check_t = now
       self._flag_fresh = self._flag_is_fresh()

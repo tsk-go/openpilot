@@ -51,7 +51,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   namespace, the modeld startup tests). Each hook has a test that it is in place.
 - Still inline (temporary or tied to upstream's loop): fork fixes 1 and 2 in modeld.py (the big model's load and
   warmup), the live-traffic refresh's state in navigation/runtime.py, mapbox_budget.py's shared counting, mapd's Go
-  fix (fork fix 7), tablet mode in ui.py, Low Speed Smoothing's Galaxy row.
+  fix (fork fix 7), Low Speed Smoothing's Galaxy row. (Tablet mode in ui.py became hook lines on Nov 29.)
 - Every new patch follows the same rule: the logic in our file, a hook line in upstream's, a test for the hook.
 - On a sync conflict at a hook: keep upstream's lines as they are and put our hook line back beside them (still stop and
   ask the owner first, as below).
@@ -317,7 +317,10 @@ Paths are under `openpilot/` unless noted.
 2. Automatic blinker: `starview/blinker_signal.py`; `starview/lanes.py` (a lane change confirmed on the tablet starts
    without a nudge; since Nov 24 all of StarView's lane-change and turn logic), hooked into
    `selfdrive/controls/lib/desire_helper.py` (4 lines) and `selfdrive/modeld/modeld.py`; tests `starview/tests/test_lanes.py`.
-3. Tablet mode + terminal pairing: `starview/tablet_mode.py` hooked into `selfdrive/ui/ui.py`; `starview/pair.py`.
+3. Tablet mode + terminal pairing: `starview/tablet_mode.py` hooked into `selfdrive/ui/ui.py` (an import, `StarViewTabletMode(None,
+   ui_state)` - the UI's `device` is looked up at its first update, so main names nothing of ours: upstream's
+   `test_borrowed_authority` runs that main with only upstream's names and failed on our `device` - and the `update`
+   call in the loop; `test_tablet_mode_and_pair.test_ui_hook_in_place`); `starview/pair.py`.
 4. One local Galaxy session: `starview/galaxy_local.py` reuses its cookie (Galaxy keeps 64 sessions).
 5. Drive replay: `starview/replay.py` + starviewd hooks.
 6. Replay fixes and 7.0 cards (patch 8).

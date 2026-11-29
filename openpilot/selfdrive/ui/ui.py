@@ -86,15 +86,14 @@ def main():
     controllers = None
 
   pm = messaging.PubMaster(['uiDebug'])
-  # StarView: the comma's screen stays off while a StarView tablet shows the drive
-  from openpilot.starpilot.system.starview.tablet_mode import StarViewTabletMode
-  tablet_mode = StarViewTabletMode(device, ui_state)
+  from openpilot.starpilot.system.starview.tablet_mode import StarViewTabletMode  # fork: the comma's screen stays off
+  tablet_mode = StarViewTabletMode(None, ui_state)  # fork: while a StarView tablet shows the drive (starview/tablet_mode.py)
   star = layout.star if star_ui else None
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque)):
-      tablet_mode.update(time.monotonic())
+      tablet_mode.update(time.monotonic())  # fork
       if should_render:
         if camera_core_ui and not main_thread_configured:
           # Display work stays below real-time driving and audio playback.

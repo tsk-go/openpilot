@@ -96,3 +96,28 @@ def test_terminal_qr_decodes_to_the_pairing_link():
   img = np.where(np.pad(m, 4), 0, 255).astype(np.uint8)
   img = np.repeat(np.repeat(img, 6, axis=0), 6, axis=1)
   assert qrcode.decode(img) == uri
+
+
+def test_the_uis_own_device_is_taken_at_the_first_update(tmp_path, monkeypatch):
+  import sys
+  dev = FakeDevice()
+  monkeypatch.setitem(sys.modules, "openpilot.selfdrive.ui.ui_state", SimpleNamespace(device=dev))
+  ui_state = SimpleNamespace(started=True, sm=FakeSM(NORMAL))
+  flag = tmp_path / "starview_tablet"
+  mode = StarViewTabletMode(None, ui_state, flag_path=str(flag))
+  flag.write_text("1")
+  mode.update(10.0)
+  assert mode.active and not dev._awake
+  dev._update_wakefulness()
+  assert not dev._awake and dev.wake_calls == 0
+
+
+def test_ui_hook_in_place():
+  """ui.py's main: the tablet mode made from names of its own (upstream's test_borrowed_authority runs that main with
+  only the names upstream uses) and updated every loop."""
+  from pathlib import Path
+  import openpilot
+  src = (Path(openpilot.__file__).parent / "selfdrive/ui/ui.py").read_text()
+  assert "from openpilot.starpilot.system.starview.tablet_mode import StarViewTabletMode  # fork" in src
+  assert "tablet_mode = StarViewTabletMode(None, ui_state)  # fork" in src
+  assert "tablet_mode.update(time.monotonic())  # fork" in src
