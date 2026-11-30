@@ -73,10 +73,10 @@ DESCRIPTIONS = {
                          'SET uses your current speed when you are above that floor.'),
   'StandardPersonalityBoost': 'Scales the Standard End to End acceleration boost. 100% is stock and 0% is off.',
   'AggressivePersonalityBoost': 'Scales the Aggressive End to End acceleration boost. 100% is stock and 0% is off.',
-  'RelaxedPersonalityBoost': 'Scales clear-road assistance when Speed Nudge in Relaxed is on. 100% is the regular nudge.',
+  'RelaxedPersonalityBoost': 'Scales Relaxed assistance when Add Extra Boost is on. 0% turns it off.',
   'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
-  'ExperimentalSpeedNudge': ('Helps End to End return to set speed on clear roads in the Relaxed personality. ' +
-                            'Leads, stops, curve limits and driver overrides retain priority.'),
+  'ConvergeToSetSpeed': ('Helps End to End ease back toward set speed when there is room. Adjust the amount with each personality’s Boost Strength. ' +
+                         'Lead spacing, stops, speed limits, curves and driver overrides still take priority.'),
   'FasterLeadTakeoff': ('Improves launches from a stop and responds sooner when a lead starts moving. ' +
                         'Selected acceleration profiles, stop detection and vehicle limits still apply.'),
   'CustomPersonalities': 'Uses your following-time and jerk settings for the selected driving personality.',
@@ -404,10 +404,10 @@ def purpose(row):
               'braking': 'Sets braking response at this speed. Higher values allow stronger braking.'}[category]
   if key.startswith(('Aggressive', 'Standard', 'Relaxed', 'Traffic')):
     if key == 'TrafficFollow':
-      return 'Sets following time at low speeds in Traffic mode, blending toward Relaxed as speed rises.'
+      return 'Sets following time at low speeds in Traffic mode, blending toward Aggressive as speed rises.'
     suffix = next((name for name in VALUE_HELP if key.endswith(name)), None)
     value = VALUE_HELP.get(suffix)
-    return value + ' Blends toward Relaxed as speed rises in Traffic mode.' if value and key.startswith('Traffic') else value
+    return value + ' Blends toward Aggressive as speed rises in Traffic mode.' if value and key.startswith('Traffic') else value
   if key in SLC_OFFSET_KEYS:
     return 'Adds or subtracts this offset from the accepted speed limit within the displayed speed range.'
   if key.startswith('long_repair:'):

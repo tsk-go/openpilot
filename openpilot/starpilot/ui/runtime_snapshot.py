@@ -801,8 +801,27 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
+    e2e_mode = observed_experimental and self._conditional_choice in (None, ModeChoice.STOCK)
+    e2e_preview_slowdown = None
+    if e2e_mode and not display_long_active and ui.has_longitudinal_control and display_car_valid:
+      model_action = getattr(display_model, 'action', None)
+      if getattr(model_action, 'shouldStop', False):
+        e2e_preview_slowdown = "Stopping"
+      else:
+        paired_plan = (display_plan is not None and display_model is not None and
+                       getattr(display_plan, 'modelMonoTime', None) == sm.logMonoTime['modelV2'])
+        plan_target = getattr(display_plan, 'aTarget', 0.0) if paired_plan else 0.0
+        source = getattr(display_plan, 'longitudinalPlanSource', None) if paired_plan else None
+        model_target = getattr(model_action, 'desiredAcceleration', 0.0)
+        if math.isfinite(plan_target) and plan_target < -0.15 and source in ('lead0', 'lead1') and getattr(display_plan, 'hasLead', False):
+          e2e_preview_slowdown = "Lead vehicle"
+        elif (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and
+              curve is not None and curve.applied and curve.controlling):
+          e2e_preview_slowdown = "Curve"
+        elif math.isfinite(model_target) and model_target < -0.15:
+          e2e_preview_slowdown = "Slowing"
     e2e_slowdown = None
-    if (observed_experimental and self._conditional_choice in (None, ModeChoice.STOCK) and
+    if (e2e_mode and
         display_long_active and not longitudinal_overridden and display_plan is not None):
       target = getattr(display_plan, 'aTarget', None)
       if bool(getattr(display_plan, 'shouldStop', False)):
@@ -833,7 +852,7 @@ class RuntimeSnapshotAdapter:
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=bool(ui.has_longitudinal_control),
-                         experimental_enabled=observed_experimental, e2e_slowdown=e2e_slowdown,
+                         experimental_enabled=observed_experimental, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
                          personality=list(Personality).index(persona),
                          lead_detected=bool(display_plan is not None and display_plan.hasLead),
                          gas_pressed_override=bool(display_events is not None and any(
@@ -873,6 +892,8 @@ class RuntimeSnapshotAdapter:
                          stock_confidence_source_stamp_ns=int(sm.logMonoTime["modelV2"]) if display_model is not None else None,
                          stock_confidence_drive_frame=after if started else None,
                          model_confidence=_model_confidence(display_model),
+                         model_confidence_engaged=bool(getattr(display_selfdrive, 'enabled', False)),
+                         model_confidence_overriding=str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
                          lead_indicator_source_fresh=display_model is not None and display_radar is not None,
                          force_stop=bool(display_force_stop is not None and
                                          (display_force_stop.forceStopBraking or display_force_stop.forceStopHolding)))
