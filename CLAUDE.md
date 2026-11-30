@@ -216,8 +216,8 @@ stand. Brings `ConvergeToSetSpeed` (opt-in End to End convergence to set speed),
 Aggressive, "Add Extra Boost" (the personality boost's new name), the End to End slowdown on the comma four's rail
 (also before engaging), an adjustable border width in Galaxy's onroad layout, removing downloaded sound packs
 (`/api/sounds/delete`, parked, never the selected pack), Galaxy recording dates from late GPS fixes, UI text caching.
-Galaxy parity unchanged. StarView: its own Sound packs list (GalaxyExtras) needs a Remove button for the new delete
-(starview-data side branch, waits for the owner's OK). No fork fix is fixed upstream yet (updated.py,
+Galaxy parity unchanged. StarView: its Sound packs list (2.84.1's GalaxyExtras) is now our `SoundPacks` with Remove on
+every installed pack (starview-data `galaxy-nov30` `a40bf1d`, waits for the owner's OK). No fork fix is fixed upstream yet (updated.py,
 power_monitoring.py, hardwared.py, uploader.py, custom.capnp untouched). Tests here: our set as before; the x86 params
 library rebuilt for `ConvergeToSetSpeed`; test_logarchive's no-speed-cap test now counts only its own thread's sleeps
 (in a full run another test's background thread slept through the patched `time.sleep`).
