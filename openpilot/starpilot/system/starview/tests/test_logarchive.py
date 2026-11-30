@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 
 import pytest
 
@@ -161,7 +163,10 @@ def test_no_speed_cap_by_default(tmp_path, params, monkeypatch):
   monkeypatch.setattr(logarchive, "MNT", str(mnt))
   params("IsOffroad", True)
   slept = []
-  monkeypatch.setattr(logarchive.time, "sleep", slept.append)
+  me, real_sleep = threading.get_ident(), time.sleep
+  # logarchive.time is the time module itself: only this thread's sleeps count (another test's thread may still be
+  # sleeping in the background of a full run)
+  monkeypatch.setattr(logarchive.time, "sleep", lambda s: slept.append(s) if threading.get_ident() == me else real_sleep(s))
   copied, files = logarchive.copy_all({})
   assert files == 1 and not slept
 

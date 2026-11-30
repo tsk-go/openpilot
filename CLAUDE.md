@@ -205,6 +205,23 @@ the environment (no compiled solver, visionipc, ffmpeg or display) exactly as on
 library was rebuilt for the new keys. After AGNOS 20.6.1 installs, check the Pico, the RTK receiver, the USB stick
 and the tablet's link (20.5.2 dropped the udev rules they needed; starviewd copes since patch 75).
 
+Nov 30: synced `testing` up to upstream `testing` `dbca3b79d0` (45 commits, Nov 28 - 30; one source conflict, both sides
+kept: mapd_repo/way.go - upstream's `122d1825e` "Keep the current map road through crossings" (several candidates: keep
+the current road when every other one crosses it, alignment >= 0.7, and ours is aligned) in the same lines as fork fix
+7's `clearlyNearestWay`: ours decides first on a precise fix, and when it can't tell the roads apart upstream's crossing
+rule decides (before, that case was ambiguous at once). Upstream's rule doesn't settle a parallel service road, so fork
+fix 7 stays. The mapd provider rebuilt from the merged source in its own commit (`go test ./...` passes - upstream's new
+crossing tests and ours - `validate_provider` OK); no panda / safety source change (only a Subaru test), so our images
+stand. Brings `ConvergeToSetSpeed` (opt-in End to End convergence to set speed), Traffic Mode blending toward
+Aggressive, "Add Extra Boost" (the personality boost's new name), the End to End slowdown on the comma four's rail
+(also before engaging), an adjustable border width in Galaxy's onroad layout, removing downloaded sound packs
+(`/api/sounds/delete`, parked, never the selected pack), Galaxy recording dates from late GPS fixes, UI text caching.
+Galaxy parity unchanged. StarView: its own Sound packs list (GalaxyExtras) needs a Remove button for the new delete
+(starview-data side branch, waits for the owner's OK). No fork fix is fixed upstream yet (updated.py,
+power_monitoring.py, hardwared.py, uploader.py, custom.capnp untouched). Tests here: our set as before; the x86 params
+library rebuilt for `ConvergeToSetSpeed`; test_logarchive's no-speed-cap test now counts only its own thread's sleeps
+(in a full run another test's background thread slept through the patched `time.sleep`).
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
