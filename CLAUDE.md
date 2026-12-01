@@ -747,7 +747,7 @@ Paths are under `openpilot/` unless noted.
     checked by a test). Video back -> the live video may start again after 30 s of clean recording; a second crash in
     the same drive: recovered the same way, live video off until the car turns off; no video 20 s after a restart: one
     more try, then "failed" (reboot when parked). starviewd's "i" block carries `encFix` (waiting / restarting /
-    failed / live_off) for the tablet's banner. Tests: `starview/tests/test_encoder_restart.py` (also the manager's
+    failed / live_off) for the tablet's banner (StarView 2.91.1, starview-data `encoder-fix`, waits for the owner's OK). Tests: `starview/tests/test_encoder_restart.py` (also the manager's
     stop / start without a driving failure, with a real NativeProcess). Found on the way: 7.0 no longer writes
     `starpilotCarState.alwaysOnLateralEnabled`, so `Hub._aol_steering` (the settings actions' AOL guard) never sees AOL.
 
