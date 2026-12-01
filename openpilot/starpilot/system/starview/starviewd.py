@@ -62,7 +62,7 @@ from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.system.starview import compat, doorbelt, offline as offline_mode, pairing, replay
+from openpilot.starpilot.system.starview import compat, doorbelt, encoder_restart, offline as offline_mode, pairing, replay
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -873,6 +873,8 @@ class Hub:
     self._enc_ok_since = None
     self._stall_since = None
     self.enc_stall_s = 0.0    # > 0: cameras deliver frames but the recording encoder has put out nothing for this long
+    # a stall: live video off, encoderd restarted when openpilot isn't steering (encoder_restart.py, patch 85)
+    self.enc_fix = encoder_restart.Recovery(log=cloudlog.warning)
     self.live_off_at = None   # monotonic time the livestream encoder may be switched off (hold after the last video client)
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
@@ -974,6 +976,11 @@ class Hub:
     if not onroad:
       want_live = False
       self.live_off_at = time.monotonic()
+    # the recording encoder stalled (patch 85): live video off at once, back only after the recording runs clean again
+    fix = getattr(self, "enc_fix", None)
+    if fix is not None and not fix.live_ok(time.monotonic()):
+      want_live = False
+      self.live_off_at = time.monotonic()
     # Keep the stream encoder running once started: every start of stream_encoderd is a CPU burst that made
     # calibrationd miss its input deadlines -> "Communication Issue" take-overs (158 encoder starts on 09-22/23, each
     # matching a commIssue burst). The app opens/closes video sockets all the time (Scene/Camera, detector, app
@@ -1066,6 +1073,39 @@ class Hub:
         cloudlog.warning("starview: video encoder output back")
       self._stall_since = None
       self.enc_stall_s = 0.0
+    self.encoder_fix_tick(now, onroad)
+
+  def encoder_fix_tick(self, now: float, onroad: bool):
+    """A stall: live video off, then encoderd restarted at the first moment openpilot isn't steering (patch 85)."""
+    fix = getattr(self, "enc_fix", None)
+    if fix is None:
+      return
+    fix.tick(now, onroad, self.enc_stall_s > 0, self._steering_now)
+    live_ok = fix.live_ok(now)
+    if live_ok != getattr(self, "_enc_live_ok", True):   # also when the settle time runs out
+      self._enc_live_ok = live_ok
+      self.recompute_wanted()
+
+  def _steering_now(self) -> bool:
+    """For the encoder restart: may openpilot be steering now? In Park (card's last word, DRIVER_DOOR) never. Else
+    the tablet's own selfdriveState stream decides, when fresh: enabled, or active (on 7.0 Always On Lateral steers
+    through selfdriveState.active - starpilotCarState.alwaysOnLateralEnabled is no longer written). No new
+    selfdriveState reader of our own (msgq allows 15 per service). Can't tell -> steering: wait for Park."""
+    try:
+      with open(encoder_restart.DRIVER_DOOR) as f:
+        if json.load(f).get("park"):
+          return False
+    except (OSError, ValueError, AttributeError):
+      pass
+    try:
+      t, raw = getattr(self, "last_raw", {}).get("selfdriveState", (None, None))
+      if t is None or not 0 <= time.monotonic() - t < 1.0:
+        return True
+      sd = messaging.log_from_bytes(raw).selfdriveState
+      return bool(sd.enabled or sd.active)
+    except Exception as e:
+      cloudlog.warning(f"starview: selfdriveState for the encoder restart: {e}")
+      return True
 
   OPENPILOT_DOWN_S = 5.0
 
@@ -1623,7 +1663,9 @@ class Hub:
         self._info = self.ops.info()
       except Exception as e:
         cloudlog.warning(f"starview: info: {e}")
+    fix = getattr(self, "enc_fix", None)
     out["i"] = dict(self._info, engaged=self.engaged, onroad=self.started, encStall=round(self.enc_stall_s),
+                    encFix=fix.report() if fix is not None else "",   # patch 85: what the encoder restart is doing
                     openpilot=not self.openpilot_down, sp7=True)   # sp7: StarPilot 7 meanings (the tablet adapts a few cards)
     name = self._model_label()
     if name:
@@ -2272,6 +2314,8 @@ class Hub:
         "live_streaming": self.live,
         "drive_hold": self.drive_hold,
         "enc_stall_s": round(self.enc_stall_s),
+        "enc_fix": ({"state": self.enc_fix.state, "restarts": self.enc_fix.restarts, "crashes": self.enc_fix.crashes,
+                     "live_off_drive": self.enc_fix.live_off_drive} if getattr(self, "enc_fix", None) else None),
         "enc_ok_for_s": round(time.monotonic() - self._enc_ok_since) if self._enc_ok_since is not None else 0,
         "data_clients": [{"peer": c.peer, "sent": c.sent, "dropped": c.dropped, "queued": c.q.qsize(),
                           "rates": c.rates} for c in self.data_clients],

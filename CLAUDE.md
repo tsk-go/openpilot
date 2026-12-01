@@ -42,8 +42,8 @@ upstream fixes them (the owner may ask firestar). So our code lives in files of 
 hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `advice.py` (planner,
-  Lane Centering), `techstream/pandad_gate.py` (process_config), `offline.py` (`through_door` in the model and sound
-  downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
+  `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`; panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
 - Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`,
   `opendbc/safety/tests/test_toyota_starview.py`, `mapd_repo/fork_road_test.go` - on upstream's fixtures where they
@@ -729,6 +729,27 @@ Paths are under `openpilot/` unless noted.
     nudge still starts a change at any time. Since the Nov 18 (2) sync modeld also keeps upstream's forecast turn
     (`signal_turn`) and the route's turn away from a "lane" / "exit" hold. Tests: `test_lanes.test_exit_signal_is_a_signal_only`,
     `test_blinker.test_why_is_published_while_held_and_cleared_on_release`.
+49. Video recording back after the video chip crashes mid-drive (patch 85, Dec 1): two minutes into a drive the
+    live-video encoder started (stream_encoderd, which StarView turns on for the tablet's camera view and the Scene
+    view's car detector), the recording stopped at that moment and 18 s later the kernel's msm_vidc reported
+    SYS_ERROR; both encoderds kept running on dead sessions - no video in the drive's files (from segment 2 on), no
+    camera video on the tablet - until the owner went offroad and back onroad (fresh encoders worked at once). Sep 24
+    the same, also as the live video started. Suspect: upstream's Nov 28 `d832394fe` "encoderd: no wait on live stream
+    encoder" (#39220: the live encoders start encoding at once, no subscriber wait / sync), unproven - watch for a
+    repeat. `starview/encoder_restart.py`: starviewd's video health stall (road frames, no narrowRoadEncodeData for
+    10 s) -> live video off at once (IsLiveStreaming, no 10 min hold), then at the first moment openpilot isn't
+    steering (in Park by card's DRIVER_DOOR, or the tablet's fresh selfdriveState neither enabled nor active - AOL
+    steers through "active"; `Hub._steering_now`, no new selfdriveState reader) /dev/shm/starview_encoder_restart is
+    held 3 s: encoderd's should_run is `and_(only_onroad, encoderd_run)` (process_config, one hook), so the manager
+    stops it the normal way and starts a fresh one - shouldBeRunning goes false with it, so no "Process Not Running"
+    (a killed native process is never restarted by the manager: that alert would last the whole drive). loggerd puts
+    the restarted encoderd's video into the segment it is on (its "this can happen if you restart encoderd" branch,
+    checked by a test). Video back -> the live video may start again after 30 s of clean recording; a second crash in
+    the same drive: recovered the same way, live video off until the car turns off; no video 20 s after a restart: one
+    more try, then "failed" (reboot when parked). starviewd's "i" block carries `encFix` (waiting / restarting /
+    failed / live_off) for the tablet's banner. Tests: `starview/tests/test_encoder_restart.py` (also the manager's
+    stop / start without a driving failure, with a real NativeProcess). Found on the way: 7.0 no longer writes
+    `starpilotCarState.alwaysOnLateralEnabled`, so `Hub._aol_steering` (the settings actions' AOL guard) never sees AOL.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
