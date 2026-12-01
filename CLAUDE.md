@@ -63,7 +63,8 @@ same results before and after, and the panda images built from the new source ar
 
 "Sync" means: merge https://github.com/StarPilotHQ/StarPilot branch `testing` into this repo's `testing` with a merge commit
 (`git fetch https://github.com/StarPilotHQ/StarPilot.git testing && git merge --no-edit -m "Merge upstream StarPilot
-testing" FETCH_HEAD`), then a normal push. Nov 17: upstream renamed `Dom` to `testing` (and `StarPilot` to `stable`);
+testing" FETCH_HEAD`), then a normal push. When GitHub can't be reached, fetch the same branch from firestar's GitLab
+mirror instead (`https://gitlab.com/StarPilotHQ/starpilot.git`, same history; Nov 30). Nov 17: upstream renamed `Dom` to `testing` (and `StarPilot` to `stable`);
 its `Dom` ends at `2c9a556f5` "Branch-Migration: Dom -> testing", whose `scripts/branch_migration.py` (run by
 launch_chffrplus.sh at every start) moves a comma from `Dom` to `testing` - but only when the installed commit is that
 exact migration commit, so on our merges it does nothing ("not migration release") and the comma stays on our branch.
@@ -221,6 +222,21 @@ every installed pack (starview-data `galaxy-nov30` `a40bf1d`, waits for the owne
 power_monitoring.py, hardwared.py, uploader.py, custom.capnp untouched). Tests here: our set as before; the x86 params
 library rebuilt for `ConvergeToSetSpeed`; test_logarchive's no-speed-cap test now counts only its own thread's sleeps
 (in a full run another test's background thread slept through the patched `time.sleep`).
+Nov 30 (2): synced `testing` up to upstream `testing` `42f875d766` (18 commits, Nov 30) - fetched from firestar's GitLab
+mirror, https://gitlab.com/StarPilotHQ/starpilot.git (same history; his GitHub repo couldn't be reached from the session
+that evening, the owner: "Upstream is down"; his installer install.firestar.link/testing tries GitHub, then that GitLab
+mirror). One source conflict, both sides kept: updated.py's imports - upstream's `update_sources` import, our fork fix 3
+`full_update` hook line after it. Upstream's `35ee57878` "Keep GitHub primary with GitLab update failover"
+(`starpilot/software/update_sources.py`: updated.py and fast_update switch to the GitLab mirror when GitHub doesn't
+answer, and refuse a mirror commit that isn't ahead of the installed one) only acts on firestar's own origins
+(`official_origin`); this comma's origin is tsk-go/openpilot, so it fetches from our fork as before. No panda / safety /
+mapd change. Brings saved Wi-Fi rejoined while parked when NetworkManager stopped trying, StarPort's experimental
+"Present as a phone over USB" (off; for cars that never start Android Auto over the comma's USB), StarPort's looser
+video ack on shared Wi-Fi and phone audio only with the car on, partial FLM reviews recovered (less FLM work in card),
+Bolt steering smoothing, Kia Forte lateral through timing gaps, the analytics' update host (firestar's origins only).
+Galaxy parity unchanged; nothing for StarView to port (its new row reaches the tablet by itself). No fork fix is fixed
+upstream yet (fork fix 3 still needed: normal_update still ends at "rebooting"). Tests here: as before (the Ford
+discovery tests are flaky in a full run).
 
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
