@@ -378,9 +378,13 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    (`frame_id >= (cur_seg + 1) * 1200 + start_frame_id`) catches up one segment per frame, so a live video started N
    minutes after the cameras closes and reopens every live chip session N times on N back-to-back frames (the first
    ENC_CMD_STOP on a session with no frame queued) - Dec 1 (2 min in) the recording stopped at that moment and msm_vidc
-   reported SYS_ERROR, Dec 2 again mid-drive (its log not read yet) (Sep 24's silence came with both encoders starting together at ignition - since then the
-   drive hold waits 30 s -, a different start). Started within a minute (the drive hold's 30 s start) nothing happens,
-   which is why not every drive. Our line sets `start_frame_id` to
+   reported SYS_ERROR, Dec 2 again mid-drive (Sep 24's silence came with both encoders starting together at ignition -
+   since then the drive hold waits 30 s -, a different start). Started within a minute (the drive hold's 30 s start)
+   nothing happens, which is why not every drive. Reproduced Dec 2 in Park on the code before this line, tablet offline,
+   only IsLiveStreaming set by hand (the switch connect's livestream uses): 3+ min after the car came on, the recording
+   stopped within 1 s, the live encoder never put out a frame, msm_vidc "Failed STOP Streaming" (patch 85 brought the
+   recording back at 21 s); 15 s after the car came on, same code: recording and live video both at 20 fps, the live
+   segment 0 -> 1 at the usual minute. Our line sets `start_frame_id` to
    the first live frame (compare-and-set from 0, as the sync did; rotation once a minute after). Comma's master still has
    it (Dec 2). Upstream fixed = the live encoders set their own segment base, or no longer rotate by `start_frame_id`.
    Patch 85's recovery stays either way.
