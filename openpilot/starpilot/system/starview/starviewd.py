@@ -1092,8 +1092,10 @@ class Hub:
   def _steering_now(self) -> bool:
     """For the encoder restart: may openpilot be steering (or driving the pedals) now? In Park (card's last word,
     DRIVER_DOOR) never. Else the tablet's own carControl stream when fresh (enabled, latActive - Always On Lateral too -
-    or longActive); without it hardwared's IsEngaged and the AOL check (aolAxisState). No new carControl or
-    selfdriveState reader (msgq allows 15 per service). Can't tell -> steering: wait."""
+    or longActive); without it hardwared's IsEngaged and the AOL check (aolAxisState). Always On Lateral alone (cruise
+    not engaged) doesn't count while the van stands still (patch 88): with AOL on all drive the restart waited for Park
+    (Dec 2), and at a stop it has nothing to steer - engaged, a stop still waits (openpilot holds the van there). No new
+    carControl, carState or selfdriveState reader (msgq allows 15 per service). Can't tell -> steering: wait."""
     try:
       with open(encoder_restart.DRIVER_DOOR) as f:
         if json.load(f).get("park"):
@@ -1104,13 +1106,23 @@ class Hub:
       t, raw = getattr(self, "last_raw", {}).get("carControl", (None, None))
       if t is not None and 0 <= time.monotonic() - t < 1.0:
         cc = messaging.log_from_bytes(raw).carControl
-        return bool(cc.enabled or cc.latActive or cc.longActive)
+        if cc.enabled or cc.longActive:
+          return True
+        return bool(cc.latActive) and not self._standing_still()
       if self.params.get_bool("IsEngaged"):
         return True
-      return self._aol_steering()
+      return self._aol_steering() and not self._standing_still()
     except Exception as e:
       cloudlog.warning(f"starview: steering check for the encoder restart: {e}")
       return True
+
+  def _standing_still(self) -> bool:
+    """The tablet's carState stream (fresh): the van is stopped. Not fresh -> not known to be stopped."""
+    t, raw = getattr(self, "last_raw", {}).get("carState", (None, None))
+    if t is None or not 0 <= time.monotonic() - t < 1.0:
+      return False
+    cs = messaging.log_from_bytes(raw).carState
+    return bool(cs.standstill) or cs.vEgo < 0.3
 
   OPENPILOT_DOWN_S = 5.0
 

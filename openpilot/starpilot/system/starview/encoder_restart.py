@@ -10,9 +10,9 @@ starviewd already sees the stall (video_health_tick: road camera frames, no narr
 `Recovery`:
   1. the live video goes off at once (IsLiveStreaming: the manager stops stream_encoderd and its dead sessions);
   2. at the first moment openpilot isn't steering (in Park, or the tablet's carControl says neither engaged nor
-     steering nor on the pedals - Always On Lateral too -, without it IsEngaged and the AOL check; starting the encoders
-     is a burst of encoder set-ups, the kind that made calibrationd miss its deadlines on 09-22/23;
-     starviewd._steering_now), FLAG is held for
+     steering nor on the pedals - Always On Lateral too, except at a stop with only AOL on (patch 88) -, without it
+     IsEngaged and the AOL check; starting the encoders is a burst of encoder set-ups, the kind that made calibrationd
+     miss its deadlines on 09-22/23; starviewd._steering_now), FLAG is held for
      HOLD_S: encoderd's should_run (`encoderd_run`, one hook in system/manager/process_config.py) is false, so the
      manager stops encoderd the normal way and starts it again after. A process stopped by its should_run is not
      "shouldBeRunning", so no "Process Not Running" alert (killing it instead would leave one for the whole drive: the

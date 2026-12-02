@@ -272,9 +272,64 @@ def test_steering_now(monkeypatch, tmp_path):
   assert hub._steering_now() is True                       # stale: the other checks
 
 
-def test_tablet_sees_what_the_restart_is_doing():
+def test_always_on_lateral_alone_lets_it_restart_at_a_stop(monkeypatch, tmp_path):
+  """Patch 88 (Dec 2): with AOL on all drive (cruise not set) the restart waited for Park. At a stop AOL has nothing to
+  steer; engaged, a stop still waits (openpilot holds the van)."""
+  from openpilot.cereal import messaging
   hub = live_hub()
-  hub.enc_fix.state = er.WAITING
-  src = Path(starviewd.__file__).read_text()
-  assert 'encFix=fix.report() if fix is not None else ""' in src
-  assert hub.enc_fix.report() == "waiting"
+  monkeypatch.setattr(er, "DRIVER_DOOR", str(tmp_path / "door"))
+
+  def cc(enabled, lat, lon):
+    m = messaging.new_message("carControl")
+    m.carControl.enabled, m.carControl.latActive, m.carControl.longActive = enabled, lat, lon
+    return m.to_bytes()
+
+  def cs(v, standstill=False):
+    m = messaging.new_message("carState")
+    m.carState.vEgo, m.carState.standstill = v, standstill
+    return m.to_bytes()
+
+  now = time.monotonic()
+  for control, state, want in [
+      (cc(False, True, False), cs(8.5), True),             # AOL steering at 19 mph: wait
+      (cc(False, True, False), cs(0.0, True), False),      # AOL at a light: restart now
+      (cc(False, True, False), cs(0.1), False),
+      (cc(False, True, False), None, True),                # no speed from the tablet: wait
+      (cc(True, True, True), cs(0.0, True), True),         # engaged, stopped: openpilot holds the van - wait
+      (cc(False, False, True), cs(0.0, True), True),
+  ]:
+    hub.last_raw = {"carControl": (now, control)}
+    if state is not None:
+      hub.last_raw["carState"] = (now, state)
+    assert hub._steering_now() is want
+  hub.last_raw = {"carControl": (now, cc(False, True, False)), "carState": (now - 5, cs(0.0, True))}
+  assert hub._steering_now() is True                       # stale speed: wait
+  # without the tablet's carControl: the AOL check, and the same stop rule
+  monkeypatch.setattr(hub, "_aol_steering", lambda: True)
+  hub.last_raw = {"carState": (now, cs(0.0, True))}
+  assert hub._steering_now() is False
+  hub.last_raw = {"carState": (now, cs(8.5))}
+  assert hub._steering_now() is True
+  hub.params.values["IsEngaged"] = True
+  hub.last_raw = {"carState": (now, cs(0.0, True))}
+  assert hub._steering_now() is True
+
+
+# --- encoderd: the live encoder's segments (patch 87, fork fix 9) --------------------------------------------------
+
+ENCODERD = ROOT / "system" / "loggerd" / "encoderd.cc"
+LIVE_BASE = "if (live) { uint32_t unset = 0; s->start_frame_id.compare_exchange_strong(unset, extra.frame_id); }"
+
+
+def test_encoderd_live_segments_count_from_the_first_frame():
+  """Upstream's d832394fe (Nov 28) lets the live encoders skip sync_encoders, which was what set start_frame_id: left
+  at 0, a live video started N minutes into a drive closed and reopened its chip sessions N times on N back-to-back
+  frames (rotation catching up with frame_id / 1200) - the moment the video chip crashed on Dec 1 and Dec 2. Our line
+  sets the base at the live encoder's first frame, as the sync did, right after the skipped sync."""
+  src = ENCODERD.read_text()
+  assert "const bool live = std::all_of(" in src
+  sync = "if (!live && !sync_encoders(s, cam_info.stream_type, extra.frame_id)) {\n        continue;\n      }\n"
+  assert sync + "      " + LIVE_BASE in src
+  assert "extra.frame_id >= ((cur_seg + 1) * frames_per_seg) + s->start_frame_id" in src   # the rotation it feeds
+  assert src.index(LIVE_BASE) < src.index("// do rotation if required")
+
