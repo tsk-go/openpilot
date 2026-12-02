@@ -237,6 +237,16 @@ Bolt steering smoothing, Kia Forte lateral through timing gaps, the analytics' u
 Galaxy parity unchanged; nothing for StarView to port (its new row reaches the tablet by itself). No fork fix is fixed
 upstream yet (fork fix 3 still needed: normal_update still ends at "rebooting"). Tests here: as before (the Ford
 discovery tests are flaky in a full run).
+Dec 1: synced `testing` up to upstream `testing` `4363daf51d` (3 commits, Nov 30 - Dec 1), again from firestar's GitLab
+mirror (his GitHub repo still offline; that evening he offered "mayday.firestar.link", an ADB tool that adds his GitLab
+mirror to a comma - not for this one: it updates from tsk-go/openpilot, which GitHub still serves, and pointed at his
+mirror it would install plain StarPilot). No conflicts (trial `git merge-tree` clean); no panda / safety / mapd change.
+Brings Extra Boost resuming after the model coasts briefly (`longitudinal/encouragement.py`), smaller UI font atlases
+and glyph images released after load (`system/ui/lib/application.py`, the aarch64 `_raylib_extra.so`), and his support
+bot's report-type command (server side). Galaxy parity unchanged; nothing for StarView to port. No fork fix is fixed
+upstream yet. Tests here: ours as before; upstream's new / changed tests (test_encouragement, test_application_fonts,
+test_presentation, test_raylib_native_extensions) fail here exactly as on pure upstream (no compiled solver, aarch64-only
+.so, no display).
 
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
