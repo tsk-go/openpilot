@@ -106,7 +106,9 @@ def test_the_manager_stops_and_starts_it_without_a_process_not_running(flag):
     pid = st.pid
     assert st.running and st.shouldBeRunning
     flag.write_text("1\n")
-    deadline = time.monotonic() + 5
+    # a child forked from a full test run (other tests' threads) can hang before its exec and miss the SIGINT; the
+    # manager's own SIGKILL comes 5 s after it
+    deadline = time.monotonic() + 10
     while p.proc is not None and time.monotonic() < deadline:
       tick()
       time.sleep(0.05)
@@ -244,21 +246,30 @@ def test_steering_now(monkeypatch, tmp_path):
   door = tmp_path / "door"
   monkeypatch.setattr(er, "DRIVER_DOOR", str(door))
   hub.last_raw = {}
-  assert hub._steering_now() is True                       # nothing known: wait
+  monkeypatch.setattr(hub, "_aol_steering", lambda: False)
+  assert hub._steering_now() is False                      # no tablet stream: IsEngaged off, no AOL
+  hub.params.values["IsEngaged"] = True
+  assert hub._steering_now() is True                       # hardwared's copy of selfdriveState.enabled
+  hub.params.values["IsEngaged"] = False
+  monkeypatch.setattr(hub, "_aol_steering", lambda: True)
+  assert hub._steering_now() is True                       # Always On Lateral steering
   door.write_text(json.dumps({"park": True}))
-  assert hub._steering_now() is False                      # in Park
+  assert hub._steering_now() is False                      # in Park nothing steers
   door.write_text(json.dumps({"park": False}))
 
-  def sd(enabled, active):
-    m = messaging.new_message("selfdriveState")
-    m.selfdriveState.enabled, m.selfdriveState.active = enabled, active
+  def cc(enabled, lat, lon):
+    m = messaging.new_message("carControl")
+    m.carControl.enabled, m.carControl.latActive, m.carControl.longActive = enabled, lat, lon
     return m.to_bytes()
 
-  for enabled, active, want in [(False, False, False), (True, True, True), (False, True, True)]:   # active: AOL
-    hub.last_raw = {"selfdriveState": (time.monotonic(), sd(enabled, active))}
+  monkeypatch.setattr(hub, "_aol_steering", lambda: pytest.fail("the fresh carControl decides"))
+  for enabled, lat, lon, want in [(False, False, False, False), (True, True, True, True), (False, True, False, True),
+                                  (True, False, True, True)]:
+    hub.last_raw = {"carControl": (time.monotonic(), cc(enabled, lat, lon))}
     assert hub._steering_now() is want
-  hub.last_raw = {"selfdriveState": (time.monotonic() - 5, sd(False, False))}
-  assert hub._steering_now() is True                       # stale: can't tell
+  hub.last_raw = {"carControl": (time.monotonic() - 5, cc(False, False, False))}
+  monkeypatch.setattr(hub, "_aol_steering", lambda: True)
+  assert hub._steering_now() is True                       # stale: the other checks
 
 
 def test_tablet_sees_what_the_restart_is_doing():

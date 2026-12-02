@@ -819,7 +819,7 @@ def egpu_params(active, loading) -> dict:
   return {"UsbGpuActive": active is True, "UsbGpuLoading": loading, "UsbGpuCompiled": loading or active is not None}
 
 
-GUARD_SERVICES = ("selfdriveState", "deviceState", "starpilotCarState")
+GUARD_SERVICES = ("selfdriveState", "deviceState", "carControl")
 
 
 def _want_key(c):
@@ -903,8 +903,9 @@ class Hub:
     self._ds_t = time.monotonic()
     self._info = {}
     self._info_t = 0.0
-    # Always On Lateral steers with openpilot disengaged (starpilotCarState.alwaysOnLateralEnabled, not selfdriveState):
-    # from the tablet's own starpilotCarState stream when it's fresh, else one conflated socket made on first need
+    # Always On Lateral steers with openpilot disengaged: from the tablet's own carControl stream when it's fresh
+    # (latActive), else one conflated aolAxisState socket made on first need (StarPilot 7 no longer writes
+    # starpilotCarState.alwaysOnLateralEnabled, which this read before Dec 1 - it never saw AOL on 7.0)
     self.aol_active = False
     self._aol_t = float("-inf")
     self._aol_sock = None
@@ -1018,19 +1019,21 @@ class Hub:
 
   def _aol_steering(self) -> bool:
     """Always On Lateral active now (control actions only). It steers while openpilot is disengaged, so "not engaged"
-    alone doesn't mean the car is driven by hand. No starpilotCarState within 0.25 s means card isn't running, so
-    nothing is steering. Not carState: it already has msgq's maximum of 15 readers while driving."""
+    alone doesn't mean the car is driven by hand. The tablet's carControl (latActive) when fresh; else aolAxisState,
+    which selfdrived publishes only while AOL runs (its lateralActive: AOL steering now) - none within 0.25 s means no
+    AOL, so nothing steers but openpilot itself. Not carControl / carState directly: msgq allows 15 readers each and
+    they have many."""
     if not self._onroad() and not self.started:
       return False
     if time.monotonic() - self._aol_t < self.AOL_FRESH_S:
       return self.aol_active
     try:
       if self._aol_sock is None:
-        self._aol_sock = messaging.sub_sock("starpilotCarState", conflate=True, timeout=250)
+        self._aol_sock = messaging.sub_sock("aolAxisState", conflate=True, timeout=250)
       msg = messaging.recv_one(self._aol_sock)
-      return msg is not None and bool(msg.starpilotCarState.alwaysOnLateralEnabled)
+      return msg is not None and bool(msg.aolAxisState.lateralActive)
     except Exception as e:
-      cloudlog.warning(f"starview: starpilotCarState read failed: {e}")
+      cloudlog.warning(f"starview: aolAxisState read failed: {e}")
       return True  # can't tell: refuse rather than risk cutting the steering
 
   def video_health_tick(self):
@@ -1087,10 +1090,10 @@ class Hub:
       self.recompute_wanted()
 
   def _steering_now(self) -> bool:
-    """For the encoder restart: may openpilot be steering now? In Park (card's last word, DRIVER_DOOR) never. Else
-    the tablet's own selfdriveState stream decides, when fresh: enabled, or active (on 7.0 Always On Lateral steers
-    through selfdriveState.active - starpilotCarState.alwaysOnLateralEnabled is no longer written). No new
-    selfdriveState reader of our own (msgq allows 15 per service). Can't tell -> steering: wait for Park."""
+    """For the encoder restart: may openpilot be steering (or driving the pedals) now? In Park (card's last word,
+    DRIVER_DOOR) never. Else the tablet's own carControl stream when fresh (enabled, latActive - Always On Lateral too -
+    or longActive); without it hardwared's IsEngaged and the AOL check (aolAxisState). No new carControl or
+    selfdriveState reader (msgq allows 15 per service). Can't tell -> steering: wait."""
     try:
       with open(encoder_restart.DRIVER_DOOR) as f:
         if json.load(f).get("park"):
@@ -1098,13 +1101,15 @@ class Hub:
     except (OSError, ValueError, AttributeError):
       pass
     try:
-      t, raw = getattr(self, "last_raw", {}).get("selfdriveState", (None, None))
-      if t is None or not 0 <= time.monotonic() - t < 1.0:
+      t, raw = getattr(self, "last_raw", {}).get("carControl", (None, None))
+      if t is not None and 0 <= time.monotonic() - t < 1.0:
+        cc = messaging.log_from_bytes(raw).carControl
+        return bool(cc.enabled or cc.latActive or cc.longActive)
+      if self.params.get_bool("IsEngaged"):
         return True
-      sd = messaging.log_from_bytes(raw).selfdriveState
-      return bool(sd.enabled or sd.active)
+      return self._aol_steering()
     except Exception as e:
-      cloudlog.warning(f"starview: selfdriveState for the encoder restart: {e}")
+      cloudlog.warning(f"starview: steering check for the encoder restart: {e}")
       return True
 
   OPENPILOT_DOWN_S = 5.0
@@ -1499,8 +1504,8 @@ class Hub:
       elif name == "deviceState":
         self._set_started(bool(evt.deviceState.started))
         self.chestnut_present = bool(evt.deviceState.chestnutPresent)
-      else:
-        self.aol_active, self._aol_t = bool(evt.starpilotCarState.alwaysOnLateralEnabled), now
+      else:   # carControl: steering while disengaged is Always On Lateral
+        self.aol_active, self._aol_t = bool(evt.carControl.latActive), now
     except Exception:
       pass
 

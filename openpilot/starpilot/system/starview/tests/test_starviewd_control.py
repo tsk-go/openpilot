@@ -165,14 +165,14 @@ def test_aol_state(monkeypatch, clock):
   reads = []
 
   def fake_sub(name, **kw):
-    assert name == "starpilotCarState"                                     # never another carState reader
+    assert name == "aolAxisState"                                          # never another carState / carControl reader
     return FakeAolSock()
 
   def fake_recv(sock):
     reads.append(1)
     if fake_recv.fail:
       raise RuntimeError("msgq")
-    return None if fake_recv.aol is None else SimpleNamespace(starpilotCarState=SimpleNamespace(alwaysOnLateralEnabled=fake_recv.aol))
+    return None if fake_recv.aol is None else SimpleNamespace(aolAxisState=SimpleNamespace(lateralActive=fake_recv.aol))
   monkeypatch.setattr(starviewd.messaging, "sub_sock", fake_sub)
   monkeypatch.setattr(starviewd.messaging, "recv_one", fake_recv)
   clock[0] += hub.AOL_FRESH_S + 1                                         # stream stale: read it directly
@@ -180,7 +180,7 @@ def test_aol_state(monkeypatch, clock):
   assert hub._aol_steering() is False
   fake_recv.aol = True
   assert hub._aol_steering() is True
-  fake_recv.aol = None                                                     # card not running: nothing steers
+  fake_recv.aol = None                                                     # no aolAxisState: AOL not running, nothing steers
   assert hub._aol_steering() is False
   fake_recv.fail = True                                                    # can't tell: refuse
   assert hub._aol_steering() is True
@@ -782,3 +782,16 @@ def test_log_copy_after_starviewd_starts_offroad():
   d = starviewd.ArchiveDue()
   assert not d.tick(100, False)
   assert d.tick(115, False)
+
+
+def test_aol_from_the_tablets_carcontrol(clock):
+  """Dec 1: StarPilot 7 no longer writes starpilotCarState.alwaysOnLateralEnabled - the guard follows carControl's
+  latActive (steering while disengaged = Always On Lateral)."""
+  from openpilot.cereal import messaging as cm
+  assert starviewd.GUARD_SERVICES == ("selfdriveState", "deviceState", "carControl")
+  hub = make_hub(onroad=True, started=True)
+  for lat, want in [(True, True), (False, False)]:
+    m = cm.new_message("carControl")
+    m.carControl.latActive = lat
+    hub._guard("carControl", m.to_bytes(), clock[0])
+    assert hub.aol_active is want and hub._aol_steering() is want and hub._aol_sock is None

@@ -738,8 +738,8 @@ Paths are under `openpilot/` unless noted.
     encoder" (#39220: the live encoders start encoding at once, no subscriber wait / sync), unproven - watch for a
     repeat. `starview/encoder_restart.py`: starviewd's video health stall (road frames, no narrowRoadEncodeData for
     10 s) -> live video off at once (IsLiveStreaming, no 10 min hold), then at the first moment openpilot isn't
-    steering (in Park by card's DRIVER_DOOR, or the tablet's fresh selfdriveState neither enabled nor active - AOL
-    steers through "active"; `Hub._steering_now`, no new selfdriveState reader) /dev/shm/starview_encoder_restart is
+    steering (in Park by card's DRIVER_DOOR, or the tablet's fresh carControl neither enabled nor latActive /
+    longActive, without it hardwared's IsEngaged and the AOL check; `Hub._steering_now`, no new carControl reader) /dev/shm/starview_encoder_restart is
     held 3 s: encoderd's should_run is `and_(only_onroad, encoderd_run)` (process_config, one hook), so the manager
     stops it the normal way and starts a fresh one - shouldBeRunning goes false with it, so no "Process Not Running"
     (a killed native process is never restarted by the manager: that alert would last the whole drive). loggerd puts
@@ -748,8 +748,13 @@ Paths are under `openpilot/` unless noted.
     the same drive: recovered the same way, live video off until the car turns off; no video 20 s after a restart: one
     more try, then "failed" (reboot when parked). starviewd's "i" block carries `encFix` (waiting / restarting /
     failed / live_off) for the tablet's banner (StarView 2.91.1, starview-data `encoder-fix`, waits for the owner's OK). Tests: `starview/tests/test_encoder_restart.py` (also the manager's
-    stop / start without a driving failure, with a real NativeProcess). Found on the way: 7.0 no longer writes
-    `starpilotCarState.alwaysOnLateralEnabled`, so `Hub._aol_steering` (the settings actions' AOL guard) never sees AOL.
+    stop / start without a driving failure, with a real NativeProcess).
+    Patch 86 (same day): 7.0 no longer writes `starpilotCarState.alwaysOnLateralEnabled`, so `Hub._aol_steering` - the
+    guard that keeps the tablet's actions that stop or restart openpilot (drive state, restarting settings) from
+    running while Always On Lateral steers - never saw AOL on 7.0. It now goes by the tablet's own carControl stream
+    (`latActive` while disengaged; GUARD_SERVICES carControl instead of starpilotCarState) and else one conflated
+    aolAxisState socket (selfdrived publishes it only while AOL runs; `lateralActive`; none within 0.25 s = no AOL).
+    Tests: `test_starviewd_control.test_aol_state`, `test_aol_from_the_tablets_carcontrol`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
