@@ -314,22 +314,3 @@ def test_always_on_lateral_alone_lets_it_restart_at_a_stop(monkeypatch, tmp_path
   hub.last_raw = {"carState": (now, cs(0.0, True))}
   assert hub._steering_now() is True
 
-
-# --- encoderd: the live encoder's segments (patch 87, fork fix 9) --------------------------------------------------
-
-ENCODERD = ROOT / "system" / "loggerd" / "encoderd.cc"
-LIVE_BASE = "if (live) { uint32_t unset = 0; s->start_frame_id.compare_exchange_strong(unset, extra.frame_id); }"
-
-
-def test_encoderd_live_segments_count_from_the_first_frame():
-  """Upstream's d832394fe (Nov 28) lets the live encoders skip sync_encoders, which was what set start_frame_id: left
-  at 0, a live video started N minutes into a drive closed and reopened its chip sessions N times on N back-to-back
-  frames (rotation catching up with frame_id / 1200) - the moment the video chip crashed on Dec 1 and Dec 2. Our line
-  sets the base at the live encoder's first frame, as the sync did, right after the skipped sync."""
-  src = ENCODERD.read_text()
-  assert "const bool live = std::all_of(" in src
-  sync = "if (!live && !sync_encoders(s, cam_info.stream_type, extra.frame_id)) {\n        continue;\n      }\n"
-  assert sync + "      " + LIVE_BASE in src
-  assert "extra.frame_id >= ((cur_seg + 1) * frames_per_seg) + s->start_frame_id" in src   # the rotation it feeds
-  assert src.index(LIVE_BASE) < src.index("// do rotation if required")
-

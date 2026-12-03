@@ -51,9 +51,13 @@ hooks - an import and one-line calls, each marked `# fork`:
   namespace, the modeld startup tests). Each hook has a test that it is in place.
 - Still inline (temporary or tied to upstream's loop): fork fixes 1 and 2 in modeld.py (the big model's load and
   warmup), the live-traffic refresh's state in navigation/runtime.py, mapbox_budget.py's shared counting, mapd's Go
-  fix (fork fix 7), Low Speed Smoothing's Galaxy row, encoderd.cc's live segment base (fork fix 9: one C++ line).
-  (Tablet mode in ui.py became hook lines on Nov 29.)
+  fix (fork fix 7), Low Speed Smoothing's Galaxy row. (Tablet mode in ui.py became hook lines on Nov 29.)
 - Every new patch follows the same rule: the logic in our file, a hook line in upstream's, a test for the hook.
+- Native code: the comma never compiles. `prebuilt` is tracked (launch_chffrplus.sh skips build.py when it exists)
+  and updates only copy the tree, so the comma runs the aarch64 binaries committed upstream (firestar's "Build"
+  commits). A change to C / C++ source (encoderd, camerad, pandad...) does nothing on the device unless that binary is
+  rebuilt for the comma and committed too - Dec 2: our encoderd.cc line (patch 87) was pushed without it and never ran.
+  Our own native parts are built by us for that reason: the panda images and the mapd provider.
 - On a sync conflict at a hook: keep upstream's lines as they are and put our hook line back beside them (still stop and
   ask the owner first, as below).
 Nov 24 the fork's changes to upstream's files went from 41 files / 1641 lines to about 35 files / 400 lines (most of
@@ -249,6 +253,17 @@ upstream yet. Tests here: ours as before; upstream's new / changed tests (test_e
 test_presentation, test_raylib_native_extensions) fail here exactly as on pure upstream (no compiled solver, aarch64-only
 .so, no display).
 
+Dec 2: synced `testing` up to upstream `testing` `1bc5b7c7af` (32 commits, Dec 1 - 2), from firestar's GitLab mirror
+(GitHub asked for a login). No source conflicts; only the panda images, rebuilt from the merged source (upstream
+changed GM / Volt camera CC and Chrysler AOL safety and the bootstubs, which follow upstream; ours are upstream's
+source built + 212 bytes; upstream's committed images were built before its last GM change, so they differ from its
+own source by 80 bytes); mapd untouched. Brings firestar's fix for the live-video encoder crash we reported
+(`e4fe937283`, with the rebuilt encoderd), so patch 87 / fork fix 9 was dropped right after; Galaxy's Offroad button
+back in Force drive state (StarView's drive state already had offroad), themes editable in Park, StarPort playing
+comma alerts through the car's speakers, faster speed-sign reads, the 2018 Volt with conventional cruise. Galaxy
+parity unchanged; nothing for StarView to port. No other fork fix is fixed upstream (updated.py, power_monitoring.py,
+hardwared.py, uploader.py, custom.capnp, modeld.py, controlsd.py, mapd untouched).
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -370,24 +385,6 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    van's swing 0.3 s later. Upstream fixed = upstream's low-speed steering itself stops that loop on the Sienna (its
    action floor - comma's #39182 put it at 2.5 m/s - or damping reaching 10 mph, or the Sienna's own tune): test
    with Galaxy's Low Speed Smoothing off in stop-and-go; no wobble -> remove ours, tell the owner patch 81 was dropped.
-9. **The video chip crashes when the live video starts mid-drive** (patch 87): in `openpilot/system/loggerd/encoderd.cc`
-   the one line marked `// fork` right after the live encoders' skipped `sync_encoders`, and
-   `starview/tests/test_encoder_restart.py::test_encoderd_live_segments_count_from_the_first_frame`. Upstream's Nov 28
-   `d832394fe` "encoderd: no wait on live stream encoder" (comma's #39220) lets the live encoders skip
-   `sync_encoders`, the only thing that set `start_frame_id`; left at 0, the rotation check
-   (`frame_id >= (cur_seg + 1) * 1200 + start_frame_id`) catches up one segment per frame, so a live video started N
-   minutes after the cameras closes and reopens every live chip session N times on N back-to-back frames (the first
-   ENC_CMD_STOP on a session with no frame queued) - Dec 1 (2 min in) the recording stopped at that moment and msm_vidc
-   reported SYS_ERROR, Dec 2 again mid-drive (Sep 24's silence came with both encoders starting together at ignition -
-   since then the drive hold waits 30 s -, a different start). Started within a minute (the drive hold's 30 s start)
-   nothing happens, which is why not every drive. Reproduced Dec 2 in Park on the code before this line, tablet offline,
-   only IsLiveStreaming set by hand (the switch connect's livestream uses): 3+ min after the car came on, the recording
-   stopped within 1 s, the live encoder never put out a frame, msm_vidc "Failed STOP Streaming" (patch 85 brought the
-   recording back at 21 s); 15 s after the car came on, same code: recording and live video both at 20 fps, the live
-   segment 0 -> 1 at the usual minute. Our line sets `start_frame_id` to
-   the first live frame (compare-and-set from 0, as the sync did; rotation once a minute after). Comma's master still has
-   it (Dec 2). Upstream fixed = the live encoders set their own segment base, or no longer rotate by `start_frame_id`.
-   Patch 85's recovery stays either way.
 
 # Fork history
 
@@ -764,8 +761,8 @@ Paths are under `openpilot/` unless noted.
     SYS_ERROR; both encoderds kept running on dead sessions - no video in the drive's files (from segment 2 on), no
     camera video on the tablet - until the owner went offroad and back onroad (fresh encoders worked at once). Sep 24
     the same, also as the live video started. Suspect: upstream's Nov 28 `d832394fe` "encoderd: no wait on live stream
-    encoder" (#39220: the live encoders start encoding at once, no subscriber wait / sync) - found Dec 2, fork fix 9 /
-    patch 87. `starview/encoder_restart.py`: starviewd's video health stall (road frames, no narrowRoadEncodeData for
+    encoder" (#39220: the live encoders start encoding at once, no subscriber wait / sync) - found Dec 2 and fixed
+    upstream the same day (see "No longer carried": patch 87). `starview/encoder_restart.py`: starviewd's video health stall (road frames, no narrowRoadEncodeData for
     10 s) -> live video off at once (IsLiveStreaming, no 10 min hold), then at the first moment openpilot isn't
     steering (in Park by card's DRIVER_DOOR, or the tablet's fresh carControl neither enabled nor latActive /
     longActive, without it hardwared's IsEngaged and the AOL check; `Hub._steering_now`, no new carControl reader) /dev/shm/starview_encoder_restart is
@@ -789,8 +786,8 @@ Paths are under `openpilot/` unless noted.
     now lets AOL alone (not enabled, not longActive) through while the van stands still (the tablet's fresh carState:
     standstill or under 0.3 m/s; no speed -> wait): at a stop AOL has nothing to steer. Engaged, a stop still waits
     (openpilot holds the van there). The tablet's banner text (2.91.1) still says "disengage, or shift to Park".
-    Test: `test_encoder_restart.test_always_on_lateral_alone_lets_it_restart_at_a_stop`. The cause itself: fork fix 9
-    (history 50).
+    Test: `test_encoder_restart.test_always_on_lateral_alone_lets_it_restart_at_a_stop`. The cause itself: fixed
+    upstream Dec 2 (`e4fe937283`; patch 87 dropped).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
@@ -817,11 +814,16 @@ Paths are under `openpilot/` unless noted.
     On, changeable while driving. Not a param (the comma's list is compiled in): Off = /data/starview/low_speed_smoothing_off,
     which controlsd looks at once a second from a thread of its own (`low-speed-smoothing`). Export tool for steering
     data: starview-data `docs/tools/steer/sv_steer_export.py`. Not yet driven.
-50. A live video started mid-drive crashes the video chip (patch 87, Dec 2; fork fix 9): upstream's live encoders skip
-    the sync that set encoderd's segment base, so their first frame reopened every live chip session once per minute of
-    drive, back to back; one line in `system/loggerd/encoderd.cc` sets the base at the first live frame.
-
 **No longer carried**
+- A live video started mid-drive crashed the video chip (patch 87, fork fix 9, Dec 2): comma's Nov 28 `d832394fe`
+  (#39220) let the live encoders skip `sync_encoders`, the only thing that set `start_frame_id`, so a live video
+  started N minutes after the cameras closed and reopened every live chip session N times on back-to-back frames.
+  Reproduced in Park, tablet offline, only IsLiveStreaming set by hand: 3+ min after the car came on the recording
+  stopped within 1 s and the live encoder never put out a frame (msm_vidc "Failed STOP Streaming"; patch 85 brought
+  the recording back at 21 s); 15 s after, same code, both at 20 fps. Our line set `start_frame_id` at the first
+  live frame, but only in encoderd.cc - the comma runs the committed prebuilt binary, so it never ran. Reported to
+  firestar; his `e4fe937283` "encoderd: skip segment rotation for livestreams" (`!live` in the rotation check, with
+  the rebuilt binary) came the same day and our line was removed at the Dec 2 sync. Patches 85 and 88 stay.
 - AGNOS downloads from Dropbox (patches 82 and 83, Nov 22, never pushed): upstream `0db704125` put Dropbox first for
   the AGNOS boot and system images and Dropbox disabled those links the same day ("Link Temporarily Disabled"); 82 let
   Dropbox's block (162.125.0.0/16) through offline mode, 83 put files.firestar.link first. Upstream `91683efbf`

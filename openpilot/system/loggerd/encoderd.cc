@@ -128,7 +128,6 @@ void encoder_thread(EncoderdState *s, const LogCameraInfo &cam_info) {
       if (!live && !sync_encoders(s, cam_info.stream_type, extra.frame_id)) {
         continue;
       }
-      if (live) { uint32_t unset = 0; s->start_frame_id.compare_exchange_strong(unset, extra.frame_id); }  // fork: StarView patch 87, live segments count from the first frame
       if (do_exit) break;
 
       // do rotation if required
