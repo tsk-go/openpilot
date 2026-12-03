@@ -530,3 +530,49 @@ def test_extra_boost_respects_deceleration_and_recovers_after_a_brief_model_dip(
   assert values[0] == .03
   assert (values[-1] > .03) is retain
   assert all(b - a <= BOOST_RATE * .05 + 1e-9 for a, b in zip(values, values[1:], strict=False))
+
+
+@pytest.mark.parametrize('condition', ['steady', 'slowing', 'curve', 'lead', 'stop', 'strong_braking', 'speed_cap', 'off'])
+def test_extra_boost_qualifies_model_coasting_against_the_road_forecast(condition):
+  params = HyundaiInterface.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+  params.openpilotLongitudinalControl = True
+  planner = LongitudinalPlanner(params, init_v=20.)
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].vCruise = 27. * 3.6
+    sm['carState'].aEgo = .08
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33 if condition != 'slowing' else [20. - i * .08 for i in range(33)]
+    model.orientationRate.z = [.05 if condition == 'curve' else .001] * 33
+    model.action.desiredAcceleration = -.25 if condition == 'strong_braking' else -.04
+    model.action.shouldStop = condition == 'stop'
+    if condition == 'lead':
+      lead = sm['radarState'].leadOne
+      lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 20., 17., 17., -3.
+    ceiling = CruiseCeiling(23., ACTIVE) if condition == 'speed_cap' else None
+    planner.update(sm, now_ns=now, cruise_ceiling=ceiling, experimental_speed_nudge=condition != 'off')
+    assert planner.output_a_target <= planner.a_cruise + 1e-6
+  if condition == 'steady':
+    assert planner.output_a_target >= .5
+  else:
+    assert planner.encouragement.boost == 0.
+    assert planner.output_a_target <= 0.
+  if condition == 'stop':
+    assert planner.output_should_stop
+
+
+@pytest.mark.parametrize('gap,recovers_early', [(1.7, False), (1.9, True), (2.5, True)])
+def test_extra_boost_shortens_steady_road_coast_at_moderate_speed_gap(gap, recovers_early):
+  owner = Encouragement()
+  params = cp()
+  for tick in range(25):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = 0.
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    output = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap,
+                          model_accel=-.08, mpc_accel=.8, cruise_accel=.8, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True)
+    assert output <= .8
+  assert (output > 0.) is recovers_early
