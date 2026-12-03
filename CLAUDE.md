@@ -814,6 +814,7 @@ Paths are under `openpilot/` unless noted.
     On, changeable while driving. Not a param (the comma's list is compiled in): Off = /data/starview/low_speed_smoothing_off,
     which controlsd looks at once a second from a thread of its own (`low-speed-smoothing`). Export tool for steering
     data: starview-data `docs/tools/steer/sv_steer_export.py`. Not yet driven.
+
 **No longer carried**
 - A live video started mid-drive crashed the video chip (patch 87, fork fix 9, Dec 2): comma's Nov 28 `d832394fe`
   (#39220) let the live encoders skip `sync_encoders`, the only thing that set `start_frame_id`, so a live video
@@ -824,6 +825,8 @@ Paths are under `openpilot/` unless noted.
   live frame, but only in encoderd.cc - the comma runs the committed prebuilt binary, so it never ran. Reported to
   firestar; his `e4fe937283` "encoderd: skip segment rotation for livestreams" (`!live` in the rotation check, with
   the rebuilt binary) came the same day and our line was removed at the Dec 2 sync. Patches 85 and 88 stay.
+  Confirmed on the car that evening on `a87da2bca8`: the same Park test, live video started 3+ min after the car
+  came on - recording and live video both at 20 fps for 45 s, the live segment steady at 0, no msm_vidc errors.
 - AGNOS downloads from Dropbox (patches 82 and 83, Nov 22, never pushed): upstream `0db704125` put Dropbox first for
   the AGNOS boot and system images and Dropbox disabled those links the same day ("Link Temporarily Disabled"); 82 let
   Dropbox's block (162.125.0.0/16) through offline mode, 83 put files.firestar.link first. Upstream `91683efbf`
