@@ -822,8 +822,8 @@ Paths are under `openpilot/` unless noted.
     (upstream's onroad_curve / onroad_conditional / runtime_snapshot rules, without its plan timestamp pairing).
     starviewd `edge_tick` (relay loop, 10x a second) -> `edge` in the "i" block; the params pusher now wakes every 0.1 s
     and sends a fresh snapshot at once when the cue changes (else once a second as before). The app side: StarView
-    2.92.0 (`EdgeMath.kt` / `StatusEdge.kt`, AGSL; Settings › Effects › "New border animations"), starview-data
-    `border-edge`, waits for the owner's OK. Test: `starview/tests/test_border_cues.py`.
+    2.92.0 (`EdgeMath.kt` / `StatusEdge.kt`, AGSL; Settings › Effects › "New border animations"), released Dec 6
+    (starview-data `main` `0d4d54d`). Test: `starview/tests/test_border_cues.py`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
