@@ -66,11 +66,13 @@ from openpilot.starpilot.models.warmup import BigModelWarmup
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
 from openpilot.starpilot.models.runner import CatalogModelState, load_verified_model
+from openpilot.starpilot.models.chronos import ChronosModelState, light_warp_matrix
 from openpilot.starpilot.models import jetlink_adapter
 import uuid
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
+from openpilot.selfdrive.modeld.loop_timing import ModelLoopTiming
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS, ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, modeld_pkl_path, load_oob, wait_for_chestnut
 
@@ -554,7 +556,9 @@ def main(demo=False):
 
   lane_preferences = LiveLaneChangePolicy(params, now_ns=time.monotonic_ns())
   saved_lane_policy = lane_preferences.applied
-  auto_vehicle_capable = steering_capable(CP)
+  from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
+  lane_change_available = not niro_hda2_alpha_disables_bsm(CP)
+  auto_vehicle_capable = lane_change_available and steering_capable(CP)
   runtime_lane_policy = session_policy(saved_lane_policy, auto_vehicle_capable)
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
@@ -563,8 +567,10 @@ def main(demo=False):
   starview = DH.starview = StarViewLanes(CP.brand, navigation_turn)  # fork: the tablet's lane changes and turns
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
+  loop_timing = ModelLoopTiming(cloudlog.event)
 
   while True:
+    loop_started = time.perf_counter()
     if big_warmup is not None and big_warmup.finished(time.monotonic()):
       params.put_bool("ChestnutLoading", False)
       cloudlog.event("chestnut.warmup", **big_warmup.summary(time.monotonic()))
@@ -602,6 +608,7 @@ def main(demo=False):
       buf_extra = buf_main
       meta_extra = meta_main
 
+    received = time.perf_counter()
     sm.update(0)
     turn_models = (model.lateral, model.longitudinal) if isinstance(model, LaboratoryPair) else (model,)
     turn_supported = all(state.npy.get('desire') is not None and state.npy['desire'].shape[-1] == 8 for state in turn_models)
@@ -625,6 +632,9 @@ def main(demo=False):
       has_wide_camera = use_extra_client or main_wide_camera
       extra_intrinsics = dc.wide_road.intrinsics if has_wide_camera else dc.narrow_road.intrinsics
       model_transform_extra = get_warp_matrix(device_from_calib_euler, extra_intrinsics, True).astype(np.float32)
+      for running in (model, small_model):
+        if isinstance(running, ChronosModelState):
+          running.light_transform = light_warp_matrix(device_from_calib_euler, main_intrinsics)
       extrinsics_calibration_seen = True
 
     traffic_convention = np.zeros(2)
@@ -666,6 +676,7 @@ def main(demo=False):
 
     model.lat_delay = lat_delay
     model.frame_drop_ratio = frame_drop_ratio
+    inference_cpu_start = time.thread_time()
     mt1 = time.perf_counter()
     try:
       send_chestnut = (chestnut_state is not None and
@@ -694,6 +705,7 @@ def main(demo=False):
       run_count = 0
       model_output = None
     mt2 = time.perf_counter()
+    inference_cpu = time.thread_time() - inference_cpu_start
     model_execution_time = mt2 - mt1
     if big_warmup is not None and model_output is not None:
       big_warmup.record(model_execution_time, vipc_dropped_frames)
@@ -706,7 +718,8 @@ def main(demo=False):
         receipt_owner.loaded(small_prepared, ModelVariant.SMALL, model_id=small_model.model_id)
       cloudlog.event("jetlinkHandover", state=HOOKS.state(model), handovers=model.handovers)
 
-    if model_output is not None and vipc_dropped_frames == 0:
+    published = model_output is not None and vipc_dropped_frames == 0
+    if published:
       modelv2_send = messaging.new_message('modelV2')
       drivingdata_send = messaging.new_message('drivingModelData')
       posenet_send = messaging.new_message('cameraOdometry')
@@ -744,7 +757,7 @@ def main(demo=False):
       engaged = bool(sm['carControl'].latActive)
       starview.before_lane_change(sm, modelv2_send, direction, runtime_lane_policy, lane_clock_guard,  # fork
                                   auto_vehicle_capable, mono_now_ns, boot_now_ns, clock_skew_ns)
-      DH.update(car_state, sm['carControl'].latActive, lane_change_prob,
+      DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
                 auto_evidence=auto_ready, engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn, route_turn=matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled))
@@ -775,6 +788,9 @@ def main(demo=False):
         pm.send('laneChangeAssistWire', lane_status_msg)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+    loop_timing.observe(meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof, vipc_dropped_frames,
+                        published, loop_started, received, mt1, mt2, time.perf_counter(), inference_cpu,
+                        warmed_up=run_count > 10)
     last_vipc_frame_id = meta_main.frame_id
 
 if __name__ == "__main__":
