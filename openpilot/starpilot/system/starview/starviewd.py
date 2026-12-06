@@ -62,7 +62,7 @@ from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.system.starview import compat, doorbelt, encoder_restart, offline as offline_mode, pairing, replay
+from openpilot.starpilot.system.starview import border_cues, compat, doorbelt, encoder_restart, offline as offline_mode, pairing, replay
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -875,6 +875,7 @@ class Hub:
     self.enc_stall_s = 0.0    # > 0: cameras deliver frames but the recording encoder has put out nothing for this long
     # a stall: live video off, encoderd restarted when openpilot isn't steering (encoder_restart.py, patch 85)
     self.enc_fix = encoder_restart.Recovery(log=cloudlog.warning)
+    self.edge_cue, self._edge_t = border_cues.NONE, 0.0   # the status border's pulse for the tablet (border_cues.py)
     self.live_off_at = None   # monotonic time the livestream encoder may be switched off (hold after the last video client)
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
@@ -1196,6 +1197,7 @@ class Hub:
       with self.lock:
         socks = dict(self.socks)
       if not socks:
+        self.edge_cue = border_cues.NONE
         time.sleep(0.2)
         now = time.monotonic()
         self.replay_tick(now)
@@ -1243,6 +1245,7 @@ class Hub:
       self.replay_tick(now)
       self.tablet_flag_tick(now)
       self.gpu_quiet_tick(now)
+      self.edge_tick(now)
       if self.live and self.live_off_at is not None and now >= self.live_off_at:
         self.recompute_wanted()
       # cpu accounting
@@ -1588,6 +1591,15 @@ class Hub:
         return None
     return v
 
+  EDGE_EVERY = 0.1
+
+  def edge_tick(self, now: float) -> None:
+    """10x a second from the relay loop: which pulse the comma's border would show (curve / boost / none)."""
+    if now - self._edge_t < self.EDGE_EVERY:
+      return
+    self._edge_t = now
+    self.edge_cue = border_cues.cue(self.last_raw, now) if not self._replaying() else border_cues.NONE
+
   def params_snapshot(self):
     """Every data client asks once a second; build it at most once per ~second for all of them."""
     with self._snap_lock:
@@ -1683,6 +1695,7 @@ class Hub:
     fix = getattr(self, "enc_fix", None)
     out["i"] = dict(self._info, engaged=self.engaged, onroad=self.started, encStall=round(self.enc_stall_s),
                     encFix=fix.report() if fix is not None else "",   # patch 85: what the encoder restart is doing
+                    edge=getattr(self, "edge_cue", border_cues.NONE),   # the status border's pulse (border_cues.py)
                     openpilot=not self.openpilot_down, sp7=True)   # sp7: StarPilot 7 meanings (the tablet adapts a few cards)
     name = self._model_label()
     if name:
@@ -2402,18 +2415,26 @@ async def ws_data(request):
       await ws.send_bytes(frame)
 
   async def params_pusher():
-    last = None
+    """Once a second; at once when the status border's pulse changes (border_cues.py: \"i\" edge)."""
+    last, last_t, cue = None, -1e9, None
     while True:
       try:
-        snap = await asyncio.get_running_loop().run_in_executor(None, hub.params_snapshot)
-        js = json.dumps(snap, default=str)
-        if js != last or c.force_params:
-          c.force_params = False
-          last = js
-          await ws.send_str(js)
+        now = time.monotonic()
+        new_cue = getattr(hub, "edge_cue", border_cues.NONE)
+        if new_cue != cue or c.force_params or now - last_t >= 1.0:
+          if new_cue != cue and cue is not None:
+            hub.invalidate_params_snapshot()
+          cue, last_t = new_cue, now
+          snap = await asyncio.get_running_loop().run_in_executor(None, hub.params_snapshot)
+          js = json.dumps(snap, default=str)
+          if js != last or c.force_params:
+            c.force_params = False
+            last = js
+            await ws.send_str(js)
       except Exception as e:
         cloudlog.warning(f"starview: params push: {e}")
-      await asyncio.sleep(1.0)
+        await asyncio.sleep(1.0)
+      await asyncio.sleep(0.1)
 
   async def rtk_pusher():
     """The RTK receiver's fix 10x a second (the params snapshot has it once a second): the tablet's lane position."""

@@ -811,6 +811,20 @@ Paths are under `openpilot/` unless noted.
     Test: `test_encoder_restart.test_always_on_lateral_alone_lets_it_restart_at_a_stop`. The cause itself: fixed
     upstream Dec 2 (`e4fe937283`; patch 87 dropped).
 
+51. The comma's new status border on the tablet (patch 89, Dec 6; owner: "add the new curve-slowdown and Boost border
+    animations, to tablet too with a toggle for it"): upstream's Dec 3 - 6 border (`starpilot/ui/status_edge.py`) pulses
+    red / orange / yellow five times when a curve slowdown starts and green while Extra Boost pushes; the tablet draws the
+    border itself, so `starview/border_cues.py` works out the comma's cue from what starviewd already relays to the tablet
+    (slcState, starpilotLongitudinalPlan, longitudinalPlan, carState, carControl, selfdriveState - no new reader):
+    "curve" = the curve controller's glow (configured + glow) while openpilot drives the pedals, or Conditional Mode's
+    curve hold more than 1 m/s under the set speed; "boost" = End to End, Extra Boost >= 0.08 m/s2 while the plan
+    accelerates, no gas override, not Traffic Mode, no CEM stop; a curve wins; an alert or anything stale = none
+    (upstream's onroad_curve / onroad_conditional / runtime_snapshot rules, without its plan timestamp pairing).
+    starviewd `edge_tick` (relay loop, 10x a second) -> `edge` in the "i" block; the params pusher now wakes every 0.1 s
+    and sends a fresh snapshot at once when the cue changes (else once a second as before). The app side: StarView
+    2.92.0 (`EdgeMath.kt` / `StatusEdge.kt`, AGSL; Settings › Effects › "New border animations"), starview-data
+    `border-edge`, waits for the owner's OK. Test: `starview/tests/test_border_cues.py`.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.
