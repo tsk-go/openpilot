@@ -264,6 +264,28 @@ comma alerts through the car's speakers, faster speed-sign reads, the 2018 Volt 
 parity unchanged; nothing for StarView to port. No other fork fix is fixed upstream (updated.py, power_monitoring.py,
 hardwared.py, uploader.py, custom.capnp, modeld.py, controlsd.py, mapd untouched).
 
+Dec 6: synced `testing` up to upstream `testing` `2e6ddebd95` (124 commits, Dec 3 - 6), from firestar's GitLab mirror.
+Three source conflicts, all at our hook lines, both sides kept: card.py - upstream's Hyundai ADAS interceptor AEB
+check (`interceptor.emergency_active`) after our `car_doors.update` (our hook stays right after `CI.update`, as
+test_car_doors checks); modeld.py - upstream's `loop_started` loop timing before our big-model warmup check, and our
+`starview.before_lane_change` hook before upstream's `lane_change_available and ...` in `DH.update`; ui.py - upstream's
+replay-safe `pm` and deferred ignition wake (`after_present=device.finish_display_wake`) with our tablet mode lines
+(tablet mode's `_set_awake(False)` also clears a pending deferred wake, so the comma's screen stays off). Panda images
+rebuilt from the merged source (upstream changed Hyundai CAN-FD / ADAS interceptor and Toyota RAV4 SmartDSU safety and
+the bootstubs, which follow upstream; upstream's own source rebuilt gives its committed image byte for byte, ours are
+it + 212 bytes); the mapd provider rebuilt from the merged source in its own commit (upstream's faster offline
+catalog; fork fix 7 kept, `go test ./...` passes, `validate_provider` OK). Brings upstream's encoderd / loggerd rebuilt,
+the testing channel's one-time End to End + Extra Boost enrollment (`testing_driving_defaults.py`, run by the manager -
+only for firestar's own origins, so not on this comma; the new param defaults (ExperimentalMode and ConvergeToSetSpeed
+on, Traffic jerk 50 %) are only written for keys a comma doesn't have yet), per-personality Boost strength, lead
+following over Enhanced Stops, Boost tapering near the set speed, the large onroad HUD refresh, the new status border
+(`starpilot/ui/status_edge.py`: gradient roles, the engagement "Slingshot" sweep, the red curve-slowdown pulses and
+the green Boost pulse - asked for on the tablet the same night), FLM kept alive through its re-exec, model deadline
+misses in route logs, the updater's shallow-history fix. Galaxy parity unchanged. No fork fix is fixed upstream
+(still no phone `GpsSource`; updated.py's change is the shallow-history check). Tests here: ours as before; the
+new failures (Laboratory, Volt torque, GM / Ford discovery, borrowed authority, device settings) fail the same on
+pure upstream here; the x86 params library rebuilt (with `-Icereal/gen/cpp`) for the new keys.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already

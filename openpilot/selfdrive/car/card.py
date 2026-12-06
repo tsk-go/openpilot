@@ -549,9 +549,9 @@ class Car:
       interceptor.observe(can_list)
     observe_controller_can(self.CI, can_list)
     CS = self.CI.update(can_list)
+    car_doors.update(self, CS, can_list)  # fork: StarView's lock / unlock, lock state, driver's door (starview/car_doors.py)
     if interceptor is not None:
       CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
-    car_doors.update(self, CS, can_list)  # fork: StarView's lock / unlock, lock state, driver's door (starview/car_doors.py)
     self.RI.v_ego = CS.vEgo   # the Honda Bosch-A decoder bounds a reversing coast with it
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner
     cancel_boot_ns = (time.clock_gettime_ns(time.CLOCK_BOOTTIME)
