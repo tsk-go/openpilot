@@ -200,6 +200,11 @@ def _nm_split(line, nfields):
   return out
 
 
+# the tablet's Software page after a fast update stopped at untracked files it would overwrite (upstream Dec 6
+# "Allow confirmed updates to back up conflicting untracked files": Galaxy offers "Update anyway")
+UPDATE_ANYWAY_TEXT = "The update would overwrite files that aren't part of openpilot. Tap Update again to back them up and continue."
+
+
 class DeviceOps:
   def __init__(self, params, params_mem):
     self.params = params
@@ -541,17 +546,26 @@ class DeviceOps:
       ops = sw.snapshot(include_history=False)
     except Exception as e:
       return {"ok": False, "error": str(e) or "Software status is unavailable"}
-    keep = ("progress", "parked", "canFastUpdate", "canCheck", "reason", "request", "updaterAvailable")
-    return {"ok": True, "installed": st["installed"], "updater": st["updater"], "operations": {k: ops.get(k) for k in keep}}
+    keep = ("progress", "parked", "canFastUpdate", "canCheck", "reason", "request", "updaterAvailable", "canUpdateAnyway")
+    out = {k: ops.get(k) for k in keep}
+    if out.get("canUpdateAnyway") and isinstance(out.get("request"), dict):
+      # Galaxy shows "Update anyway" here (Dec 7); the tablet's page shows this error with its Update button, which
+      # then means the same (software_fast)
+      out["request"] = dict(out["request"], error=UPDATE_ANYWAY_TEXT)
+    return {"ok": True, "installed": st["installed"], "updater": st["updater"], "operations": out}
 
   def software_fast(self):
     from openpilot.starpilot.galaxy.software_operations import SoftwareOperationError
     try:
       sw = self._software()
       branch = sw.status.snapshot()["installed"]["branch"]
+      ops = sw.snapshot(include_history=False)
+      req = ops.get("request") or {}
       # "update" like Galaxy's Update button: fast when it can be, else the full update (this fork's commits change files
-      # outside the fast-update allowlist, which "fast" alone refuses: "Native build inputs or artifacts changed ...")
-      sw.action("update", {"action": "update", "branch": branch}, authorized=lambda: True)
+      # outside the fast-update allowlist, which "fast" alone refuses: "Native build inputs or artifacts changed ...").
+      # After the fast update stopped at untracked files it would overwrite: Galaxy's "Update anyway" (back them up)
+      action = "update-anyway" if ops.get("canUpdateAnyway") and req.get("target") == branch else "update"
+      sw.action(action, {"action": action, "branch": branch}, authorized=lambda: True)
     except SoftwareOperationError as e:
       return {"ok": False, "error": str(e.args[0]) if e.args else "Update refused"}
     except Exception as e:

@@ -52,3 +52,36 @@ def test_fast_update_of_the_installed_branch(monkeypatch):
 def test_refused_update_says_why(monkeypatch):
   d = ops(monkeypatch, FakeOwner(refuse="Vehicle is not safely parked"))
   assert d.software_fast() == {"ok": False, "error": "Vehicle is not safely parked"}
+
+
+class ConflictOwner(FakeOwner):
+  """A fast update that stopped at untracked files it would overwrite (upstream Dec 6: Galaxy's "Update anyway")."""
+
+  def __init__(self, target="SecretGoodStarPilot_v2"):
+    super().__init__()
+    self.target = target
+
+  def snapshot(self, include_history=True):
+    return dict(super().snapshot(include_history), canUpdateAnyway=True,
+                request={"action": "update", "target": self.target, "state": "failed",
+                         "error": software_operations.CONFLICT_WARNING})
+
+
+def test_update_anyway_is_the_next_update_tap(monkeypatch):
+  owner = ConflictOwner()
+  d = ops(monkeypatch, owner)
+  st = d.software_status()
+  assert st["operations"]["canUpdateAnyway"] is True
+  assert st["operations"]["request"]["error"] == starviewd.UPDATE_ANYWAY_TEXT     # says what the tablet's button does
+  assert d.software_fast() == {"ok": True, "branch": "SecretGoodStarPilot_v2"}
+  assert owner.calls == [("update-anyway", {"action": "update-anyway", "branch": "SecretGoodStarPilot_v2"})]
+  other = ConflictOwner(target="stable")
+  d = ops(monkeypatch, other)
+  d.software_fast()
+  assert other.calls == [("update", {"action": "update", "branch": "SecretGoodStarPilot_v2"})]   # another branch's warning
+
+
+def test_upstream_still_offers_update_anyway():
+  from pathlib import Path
+  src = Path(software_operations.__file__).read_text()
+  assert '"update-anyway"' in src and '"canUpdateAnyway"' in src

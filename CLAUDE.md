@@ -438,7 +438,10 @@ Paths are under `openpilot/` unless noted.
 10. Lane-change nudge strength from the tablet (patch 18): `starview/nudge.py`, applied by `starview/lanes.py`
     (`LaneInputs.pre_lane_change`; Toyota only; no file = stock rule).
 11. Update from the tablet on 7.0 (patches 19, 23): starviewd `software_status` / `software_fast` (7.0's software owner;
-    action "update" like Galaxy's Update button: fast when allowed, else the full update).
+    action "update" like Galaxy's Update button: fast when allowed, else the full update). Dec 7 sync: a fast update
+    now stops when it would overwrite untracked files and Galaxy offers "Update anyway" (back them up, go on;
+    `canUpdateAnyway`); the tablet's page shows `UPDATE_ANYWAY_TEXT` ("Tap Update again ...") instead of upstream's
+    error, and its next Update tap sends "update-anyway" (same branch only). No app change. Test: `test_software.py`.
 15. RTK receiver on the hub (patch 25): `starview/rtk.py` reads a u-blox (ZED-F9R) for the tablet's GPS card (params "k")
     and writes the RTCM corrections the tablet fetches from an NTRIP caster (`rtk_rtcm`). Not used for localization.
 16. RTK position for navigation (patch 27): `starview/rtk.py` `handoff_fix` / `_hand_off` write the receiver's fix (5 Hz,
