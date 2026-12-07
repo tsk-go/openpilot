@@ -297,8 +297,7 @@ StarPort's touch reset, firestar's "Reduce reinforcing steering corrections in s
 smoothing on the comma four, a smoother onroad UI, and two things that needed us: webrtcd's start-up teardown of
 IsLiveStreaming (would have cut the tablet's live video every 30 s: patch 90, fork history 52), and fast updates
 stopping at untracked files with Galaxy's "Update anyway" (the tablet's Update button does it on the next tap: fork
-history 11). The tablet's border follows the new Boost (fork history 51; app 2.92.1 on starview-data `border-boost`,
-waits for the owner's OK). Galaxy parity unchanged. No fork fix is fixed upstream (updated.py's change is the
+history 11). The tablet's border follows the new Boost (fork history 51; app 2.92.1, released the same day). Galaxy parity unchanged. No fork fix is fixed upstream (updated.py's change is the
 untracked-file retry; modeld.py, power_monitoring.py, hardwared.py, uploader.py, custom.capnp, mapd untouched;
 controlsd's change is VW's Chronos). Tests here: our 714 StarView tests pass; the only new failures are the flaky Ford
 discovery tests and test_adjacent_radar_schema, which fails the same on pure upstream here; the x86 params library
@@ -853,8 +852,8 @@ Paths are under `openpilot/` unless noted.
     checks it is still upstream's) and sends "off" when Boost isn't allowed (the tablet stops a breath at once) and ""
     when it is but none shows (the tablet finishes the breath); upstream's slowdown display rules (a stop, a slower
     lead, a plain slowdown at -0.45 m/s2 or held at -0.30 for 0.75 s) and the steering / brake presses count too.
-    StarView 2.92.0 treats "off" like "". The app's breath timing: StarView 2.92.1 (starview-data `border-boost`,
-    waits for the owner's OK).
+    StarView 2.92.0 treats "off" like "". The app's breath timing: StarView 2.92.1, released Dec 7 (starview-data
+    `main` `99e992d`).
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a
