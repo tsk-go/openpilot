@@ -876,6 +876,7 @@ class Hub:
     # a stall: live video off, encoderd restarted when openpilot isn't steering (encoder_restart.py, patch 85)
     self.enc_fix = encoder_restart.Recovery(log=cloudlog.warning)
     self.edge_cue, self._edge_t = border_cues.NONE, 0.0   # the status border's pulse for the tablet (border_cues.py)
+    self.edge_cues = border_cues.Cues()                   # its Boost on / off timing between ticks
     self.live_off_at = None   # monotonic time the livestream encoder may be switched off (hold after the last video client)
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
@@ -1600,7 +1601,7 @@ class Hub:
     if now - self._edge_t < self.EDGE_EVERY:
       return
     self._edge_t = now
-    self.edge_cue = border_cues.cue(self.last_raw, now) if not self._replaying() else border_cues.NONE
+    self.edge_cue = self.edge_cues.update(self.last_raw, now) if not self._replaying() else border_cues.OFF
 
   def params_snapshot(self):
     """Every data client asks once a second; build it at most once per ~second for all of them."""

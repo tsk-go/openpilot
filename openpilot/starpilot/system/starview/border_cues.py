@@ -1,31 +1,64 @@
-"""The comma's new status border on the tablet: which pulse to show (Dec 6, asked with the sync).
+"""The comma's new status border on the tablet: which pulse to show (patch 89, Dec 6; upstream's Dec 7 rules).
 
-Upstream's Dec 3 - 6 border (starpilot/ui/status_edge.py) pulses red / orange / yellow five times when a curve
-slowdown starts and green while Extra Boost pushes. The tablet draws the border itself; what it can't see is when the
-comma's own UI would pulse, so starviewd works that out here, 10x a second, from the messages it already relays to
-the tablet, and sends it as "edge" in the params snapshot's "i" block - pushed at once when it changes.
+Upstream's border (starpilot/ui/status_edge.py) pulses red / orange / yellow five times when a curve slowdown starts
+and breathes green while Extra Boost pushes. The tablet draws the border itself; what it can't see is when the comma's
+own UI would pulse, so starviewd works that out here, 10x a second, from the messages it already relays to the tablet,
+and sends it as "edge" in the params snapshot's "i" block - pushed at once when it changes.
 
-Upstream's rules (onroad_curve.active_curve_curvature, onroad_conditional.boost_displayed / curve_slowing,
-runtime_snapshot's extra_boost_active), from slcState, starpilotLongitudinalPlan, longitudinalPlan, carState,
-carControl and selfdriveState:
+Upstream's rules as the comma four draws them (onroad.py `_compact`: `compact_edge_state`, `_boost_state`;
+onroad_conditional's `boost_display_allowed`, `BoostDisplay`; runtime_snapshot's `extra_boost_valid` and
+`e2e_slowdown`), from slcState, starpilotLongitudinalPlan, longitudinalPlan, carState, carControl and selfdriveState:
   curve  the curve controller's glow (configured + glow) while openpilot drives the pedals, or Conditional Mode
          holding the van under the set speed for a curve (CEM "curve" hold, more than 1 m/s under the set speed);
-  boost  End to End with Extra Boost adding at least 0.08 m/s2 while the plan accelerates (not stopping), openpilot
-         on the pedals with no gas override, not in Traffic Mode, no CEM stop.
-A curve wins over Boost (upstream's glow() checks the curve first). An alert clears both (the tablet hides the cue
-during alerts too). Anything stale or unreadable -> no cue. Upstream's timestamp pairing between the plans is left
-out: the tablet's pulse is a picture, not a control input.
+  boost  Boost shown: Extra Boost at least 0.12 m/s2 for 1.25 s turns it on, under 0.06 m/s2 for 0.5 s turns it off
+         (upstream's BoostDisplay, Dec 6 "Smooth the comma four Boost indicator"); any moment Boost isn't valid (End to
+         End off, a slowdown shown, the plan not accelerating, a brake / gas press...) turns it off at once;
+  ""     no pulse, but a Boost breath under way may finish (upstream's glow finishes the breath it is in);
+  off    Boost not allowed now (openpilot off the pedals, the driver's foot or hands, Traffic Mode, a slowdown or stop
+         shown, an alert, a curve): a breath under way stops at once.
+A curve wins over Boost. Alerts stop both, except the notices the comma four keeps its border animated through (a
+personality or drive-mode change, a bookmark: small or mid, not critical, no prompt, no visual alert; upstream Dec 6
+"Keep the comma four border animated through informational notices"). Anything stale or unreadable -> "off".
+Upstream's timestamp pairing between the plans is left out: the tablet's pulse is a picture, not a control input.
 """
 from __future__ import annotations
 
+import math
+
 from openpilot.cereal import messaging
 
-NONE, CURVE, BOOST = "", "curve", "boost"
+NONE, CURVE, BOOST, OFF = "", "curve", "boost", "off"
 FRESH_S = 1.0                   # every input is 10 - 100 Hz; older = not driving / not known
 CURVE_SLOWING_DELTA_MPS = 1.0   # upstream's onroad_conditional.CURVE_SLOWING_DELTA_MPS
-BOOST_MIN_MPS2 = 0.08           # upstream's extra_boost_active threshold
 CEM_HOLD_CURVE, CEM_HOLD_STOP = 3, 8   # onroad_conditional._CEM_HOLD_REASONS
+SLOWDOWN_A = -0.15              # runtime_snapshot: a plan target under this is a slowdown shown ...
+GENERIC_SHOW_A, GENERIC_HOLD_A, GENERIC_HOLD_S = -0.45, -0.30, 0.75   # ... a plain one only this deep / this long
+INFO_NOTICES = ("personalityChanged/warning", "driveModeChanged/warning", "userBookmark/permanent")
 SOURCES = ("slcState", "starpilotLongitudinalPlan", "longitudinalPlan", "carState", "carControl", "selfdriveState")
+
+
+class BoostDisplay:
+  """Upstream's onroad_conditional.BoostDisplay (Dec 6), copied as it is: that module pulls in raylib."""
+
+  def __init__(self) -> None:
+    self.active = False
+    self.edge_ns: int | None = None
+    self.last_ns: int | None = None
+
+  def update(self, now_ns: int, boost: float) -> bool:
+    if (self.last_ns is not None and not 0 <= now_ns - self.last_ns <= 250_000_000) or not 0. < boost < float('inf'):
+      self.active = False
+      self.edge_ns = None
+    self.last_ns = now_ns
+    eligible = 0. < boost < float('inf') and (boost < .06 if self.active else boost >= .12)
+    if not eligible:
+      self.edge_ns = None
+    elif self.edge_ns is None:
+      self.edge_ns = now_ns
+    elif now_ns - self.edge_ns >= (500_000_000 if self.active else 1_250_000_000):
+      self.active = not self.active
+      self.edge_ns = None
+    return self.active
 
 
 def _decode(last_raw: dict, name: str, now: float):
@@ -48,45 +81,100 @@ def _cem_reason(slc) -> str:
     return ""
 
 
-def _curve_glowing(slc) -> bool:
+def _curve(slc):
   try:
     from openpilot.starpilot.curve_speed.status import observation
-    curve = observation(slc, int(slc.curve.observedMonoTime))   # judged when it was made; freshness is checked above
-    return bool(curve is not None and curve.configured and curve.glow)
+    return observation(slc, int(slc.curve.observedMonoTime))   # judged when it was made; freshness is checked above
   except Exception:
+    return None
+
+
+def alert_shown(selfdrive) -> bool:
+  """An alert that stops the border's pulses (compact_edge_state: the comma four keeps pulsing through notices)."""
+  size = str(selfdrive.alertSize)
+  if size == "none":
     return False
+  status = int(selfdrive.alertStatus.raw) if hasattr(selfdrive.alertStatus, "raw") else int(selfdrive.alertStatus)
+  visual = selfdrive.alertHudVisual
+  visual = int(visual.raw) if hasattr(visual, "raw") else int(visual)
+  notice = (str(selfdrive.alertType) in INFO_NOTICES and size in ("small", "mid") and status == 0 and visual == 0)
+  return not notice
 
 
-def cue(last_raw: dict, now: float) -> str:
-  """last_raw: starviewd's {service: (arrival monotonic s, raw Event bytes)}."""
-  try:
+class Cues:
+  """starviewd's border cue, kept between ticks (Boost's on / off timing)."""
+
+  def __init__(self) -> None:
+    self.boost = BoostDisplay()
+    self._deep_since: float | None = None   # a plain slowdown at -0.30 m/s2 or more since (upstream's 0.75 s)
+
+  def update(self, last_raw: dict, now: float) -> str:
+    """last_raw: starviewd's {service: (arrival monotonic s, raw Event bytes)}; now: monotonic s."""
+    try:
+      cue, sample = self._judge(last_raw, now)
+    except Exception:
+      cue, sample = OFF, 0.
+    active = self.boost.update(int(now * 1e9), sample)
+    if cue == NONE and active:
+      return BOOST
+    return cue
+
+  def _slowdown(self, plan, car, now: float) -> bool:
+    """runtime_snapshot's e2e_slowdown while openpilot drives the pedals in End to End (the force-stop branch is
+    covered by "Slowing"): a stop, a slower lead, a curve, or a plain slowdown deep or long enough."""
+    if plan.shouldStop:
+      self._deep_since = None
+      return True
+    target = float(plan.aTarget)
+    if not math.isfinite(target) or target >= SLOWDOWN_A:
+      self._deep_since = None
+      return False
+    source = str(plan.longitudinalPlanSource)
+    if source in ("lead0", "lead1"):
+      return True
+    v_cruise = float(car.vCruise) / 3.6
+    if source == "cruise" and 0 < v_cruise and float(car.vEgo) > v_cruise:
+      self._deep_since = None
+      return False                                       # coming down to the set speed: no slowdown shown
+    if target > GENERIC_HOLD_A:
+      self._deep_since = None
+      return False
+    if self._deep_since is None:
+      self._deep_since = now
+    return target <= GENERIC_SHOW_A or now - self._deep_since >= GENERIC_HOLD_S
+
+  def _judge(self, last_raw: dict, now: float) -> tuple[str, float]:
     selfdrive = _decode(last_raw, "selfdriveState", now)
     control = _decode(last_raw, "carControl", now)
     car = _decode(last_raw, "carState", now)
     if selfdrive is None or control is None or car is None:
-      return NONE
-    if str(selfdrive.alertSize) != "none" or not control.longActive:
-      return NONE
+      self._deep_since = None
+      return OFF, 0.
+    if alert_shown(selfdrive) or not control.longActive:
+      self._deep_since = None
+      return OFF, 0.
     overridden = bool(car.gasPressed)
     slc = _decode(last_raw, "slcState", now)
     reason = _cem_reason(slc) if slc is not None else ""
-    if slc is not None and _curve_glowing(slc):
-      return CURVE
+    curve = _curve(slc) if slc is not None else None
+    if curve is not None and curve.configured and curve.glow:
+      return CURVE, 0.
     v_cruise = float(car.vCruise)   # km/h
     if (reason == "cem_curve" and not overridden and 0 < v_cruise < 250 and
         float(car.vEgo) < v_cruise / 3.6 - CURVE_SLOWING_DELTA_MPS):
-      return CURVE
-    if overridden or not selfdrive.experimentalMode or reason == "cem_stop":
-      return NONE
-    if slc is not None and slc.trafficMode.effective:
-      return NONE
-    lp = _decode(last_raw, "starpilotLongitudinalPlan", now)
+      return CURVE, 0.
     plan = _decode(last_raw, "longitudinalPlan", now)
-    if lp is None or plan is None or lp.version != 1:
-      return NONE
+    lp = _decode(last_raw, "starpilotLongitudinalPlan", now)
+    e2e = bool(selfdrive.experimentalMode)
+    slowdown = e2e and not overridden and plan is not None and self._slowdown(plan, car, now)
+    steering = bool(control.latActive and car.steeringPressed)
+    if (overridden or steering or slowdown or reason == "cem_stop" or
+        (slc is not None and slc.trafficMode.effective)):
+      return OFF, 0.
+    # allowed: what Extra Boost adds now (0 = none, Boost goes off at once)
+    if not e2e or plan is None or lp is None or lp.version != 1 or car.brakePressed:
+      return NONE, 0.
     boost = float(lp.extraBoostMps2)
-    if boost >= BOOST_MIN_MPS2 and boost == boost and not plan.shouldStop and float(plan.aTarget) > 0.0:
-      return BOOST
-    return NONE
-  except Exception:
-    return NONE
+    if not (math.isfinite(boost) and boost > 0.) or plan.shouldStop or not float(plan.aTarget) > 0.:
+      return NONE, 0.
+    return NONE, boost

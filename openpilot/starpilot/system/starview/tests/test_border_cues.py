@@ -1,4 +1,4 @@
-"""The status border's pulse for the tablet (border_cues.py): upstream's curve-slowdown and Boost cues (Dec 6)."""
+"""The status border's pulse for the tablet (border_cues.py): upstream's curve-slowdown and Boost cues (Dec 6 - 7)."""
 from pathlib import Path
 
 from openpilot.cereal import messaging
@@ -14,23 +14,29 @@ def ev(service, fill=None, t=NOW):
   return (t, m.to_bytes())
 
 
-def base(*, long_active=True, experimental=True, alert="none", gas=False, v_ego=20.0, v_cruise_kph=100.0):
+def base(*, t=NOW, long_active=True, experimental=True, alert="none", alert_type="", alert_status="normal", gas=False,
+         steering=False, brake=False, v_ego=20.0, v_cruise_kph=100.0):
   def sd(s):
     s.experimentalMode = experimental
     s.alertSize = alert
+    s.alertType = alert_type
+    s.alertStatus = alert_status
 
   def cc(c):
     c.longActive = long_active
+    c.latActive = long_active
     c.enabled = long_active
 
   def cs(c):
     c.gasPressed = gas
+    c.steeringPressed = steering
+    c.brakePressed = brake
     c.vEgo = v_ego
     c.vCruise = v_cruise_kph
-  return {"selfdriveState": ev("selfdriveState", sd), "carControl": ev("carControl", cc), "carState": ev("carState", cs)}
+  return {"selfdriveState": ev("selfdriveState", sd, t), "carControl": ev("carControl", cc, t), "carState": ev("carState", cs, t)}
 
 
-def boost_plans(raw, *, boost=0.3, a_target=0.5, should_stop=False, version=1):
+def plans(raw, *, t=NOW, boost=0.3, a_target=0.5, should_stop=False, version=1, source="cruise"):
   def lp(p):
     p.version = version
     p.extraBoostMps2 = boost
@@ -38,12 +44,13 @@ def boost_plans(raw, *, boost=0.3, a_target=0.5, should_stop=False, version=1):
   def plan(p):
     p.aTarget = a_target
     p.shouldStop = should_stop
-  raw["starpilotLongitudinalPlan"] = ev("starpilotLongitudinalPlan", lp)
-  raw["longitudinalPlan"] = ev("longitudinalPlan", plan)
+    p.longitudinalPlanSource = source
+  raw["starpilotLongitudinalPlan"] = ev("starpilotLongitudinalPlan", lp, t)
+  raw["longitudinalPlan"] = ev("longitudinalPlan", plan, t)
   return raw
 
 
-def slc(raw, *, glow=False, configured=True, reason="", status_code=0, choice="conditionalExperimental", traffic=False):
+def slc(raw, *, t=NOW, glow=False, configured=True, reason="", status_code=0, choice="conditionalExperimental", traffic=False):
   def fill(s):
     c = s.curve
     c.version, c.sessionId, c.sequence = 1, "abc", 5
@@ -56,63 +63,127 @@ def slc(raw, *, glow=False, configured=True, reason="", status_code=0, choice="c
     m.reason = reason
     m.statusCode = status_code
     s.trafficMode.effective = traffic
-  raw["slcState"] = ev("slcState", fill)
+  raw["slcState"] = ev("slcState", fill, t)
   return raw
 
 
+def run(cues, make, start, seconds, step=0.1):
+  """Tick the cue keeper 10x a second like starviewd; the cue at each tick."""
+  out = []
+  t = start
+  while t < start + seconds - 1e-9:
+    out.append(cues.update(make(t), t))
+    t = round(t + step, 6)
+  return out
+
+
+def boosting(t, **kw):
+  return plans(base(t=t), t=t, **kw)
+
+
 def test_nothing_without_the_drive():
-  assert bc.cue({}, NOW) == bc.NONE
-  assert bc.cue(base(long_active=False), NOW) == bc.NONE
+  assert bc.Cues().update({}, NOW) == bc.OFF
+  assert bc.Cues().update(base(long_active=False), NOW) == bc.OFF
 
 
-def test_boost_while_end_to_end_pushes():
-  assert bc.cue(boost_plans(base()), NOW) == bc.BOOST
-  assert bc.cue(boost_plans(base(), boost=0.05), NOW) == bc.NONE          # under upstream's 0.08 m/s2
-  assert bc.cue(boost_plans(base(), a_target=-0.2), NOW) == bc.NONE       # the plan slows
-  assert bc.cue(boost_plans(base(), should_stop=True), NOW) == bc.NONE
-  assert bc.cue(boost_plans(base(), version=0), NOW) == bc.NONE
-  assert bc.cue(boost_plans(base(experimental=False)), NOW) == bc.NONE   # Chill: no Boost
-  assert bc.cue(boost_plans(base(gas=True)), NOW) == bc.NONE             # the driver's foot
-  assert bc.cue(boost_plans(base(alert="small")), NOW) == bc.NONE
-  assert bc.cue(slc(boost_plans(base()), traffic=True), NOW) == bc.NONE  # Traffic Mode
-  assert bc.cue(slc(boost_plans(base()), reason="cem_hold", status_code=8), NOW) == bc.NONE   # CEM stop
+def test_boost_shows_after_a_steady_push_and_goes_after_a_steady_lull():
+  cues = bc.Cues()
+  first = run(cues, boosting, NOW, 1.2)
+  assert set(first) == {bc.NONE}                                   # under 1.25 s at 0.12 m/s2 and more: not yet
+  assert run(cues, boosting, NOW + 1.2, 0.3)[-1] == bc.BOOST
+  weak = run(cues, lambda t: boosting(t, boost=0.05), NOW + 1.5, 0.7)
+  assert weak[0] == bc.BOOST and weak[-1] == bc.NONE               # under 0.06 m/s2 for 0.5 s: off
+  # between 0.06 and 0.12 nothing changes either way
+  cues = bc.Cues()
+  assert set(run(cues, lambda t: boosting(t, boost=0.1), NOW, 3.0)) == {bc.NONE}
+
+
+def test_boost_ends_at_once_when_it_isnt_valid():
+  cues = bc.Cues()
+  run(cues, boosting, NOW, 1.5)
+  assert cues.update(boosting(NOW + 1.5, a_target=-0.1), NOW + 1.5) == bc.NONE        # the plan stops pushing
+  run(cues, boosting, NOW + 1.6, 1.5)
+  assert cues.update(boosting(NOW + 3.1, boost=0.0), NOW + 3.1) == bc.NONE
+  run(cues, boosting, NOW + 3.2, 1.5)
+  assert cues.update(plans(base(t=NOW + 4.7, brake=True), t=NOW + 4.7), NOW + 4.7) == bc.NONE
+
+
+def test_not_allowed_stops_a_breath_at_once():
+  for raw in (plans(base(gas=True)), plans(base(steering=True)), plans(base(alert="small", alert_type="x/warning")),
+              plans(base(long_active=False)), slc(plans(base()), traffic=True),
+              slc(plans(base()), reason="cem_hold", status_code=8),
+              plans(base(), a_target=-0.2, source="lead0"), plans(base(), should_stop=True)):
+    assert bc.Cues().update(raw, NOW) == bc.OFF
+
+
+def test_chill_has_no_boost_but_no_stop_either():
+  assert set(run(bc.Cues(), lambda t: plans(base(t=t, experimental=False), t=t), NOW, 3.0)) == {bc.NONE}
+
+
+def test_notices_keep_it_going():
+  cues = bc.Cues()
+  run(cues, boosting, NOW, 1.5)
+  for kind in ("personalityChanged/warning", "driveModeChanged/warning", "userBookmark/permanent"):
+    raw = plans(base(t=NOW + 1.5, alert="small", alert_type=kind), t=NOW + 1.5)
+    assert cues.update(raw, NOW + 1.5) == bc.BOOST
+  raw = plans(base(t=NOW + 1.6, alert="small", alert_type="personalityChanged/warning", alert_status="critical"), t=NOW + 1.6)
+  assert cues.update(raw, NOW + 1.6) == bc.OFF
+
+
+def test_a_plain_slowdown_counts_when_deep_or_long():
+  cues = bc.Cues()
+  soft = run(cues, lambda t: boosting(t, a_target=-0.35), NOW, 1.0)
+  assert soft[0] == bc.NONE and soft[-1] == bc.OFF                # -0.30 m/s2 for 0.75 s
+  assert bc.Cues().update(boosting(NOW, a_target=-0.5), NOW) == bc.OFF
+  # above the set speed, slowing to it is no slowdown shown
+  assert bc.Cues().update(plans(base(v_ego=30.0), a_target=-0.5), NOW) == bc.NONE
 
 
 def test_curve_glow_and_cem_curve():
-  assert bc.cue(slc(base(), glow=True), NOW) == bc.CURVE
-  assert bc.cue(slc(base(), glow=True, configured=False), NOW) == bc.NONE
-  assert bc.cue(slc(base(long_active=False), glow=True), NOW) == bc.NONE
+  assert bc.Cues().update(slc(base(), glow=True), NOW) == bc.CURVE
+  assert bc.Cues().update(slc(base(), glow=True, configured=False), NOW) != bc.CURVE
+  assert bc.Cues().update(slc(base(long_active=False), glow=True), NOW) == bc.OFF
   # Conditional Mode holding for a curve, under the set speed by more than 1 m/s
-  assert bc.cue(slc(base(v_ego=20.0, v_cruise_kph=100.0), reason="cem_hold", status_code=3), NOW) == bc.CURVE
-  assert bc.cue(slc(base(v_ego=27.5, v_cruise_kph=100.0), reason="cem_hold", status_code=3), NOW) == bc.NONE
-  assert bc.cue(slc(base(), reason="cem_curve"), NOW) == bc.CURVE
-  assert bc.cue(slc(base(gas=True), reason="cem_curve"), NOW) == bc.NONE
+  assert bc.Cues().update(slc(base(v_ego=20.0, v_cruise_kph=100.0), reason="cem_hold", status_code=3), NOW) == bc.CURVE
+  assert bc.Cues().update(slc(base(v_ego=27.5, v_cruise_kph=100.0), reason="cem_hold", status_code=3), NOW) != bc.CURVE
+  assert bc.Cues().update(slc(base(), reason="cem_curve"), NOW) == bc.CURVE
+  assert bc.Cues().update(slc(base(gas=True), reason="cem_curve"), NOW) == bc.OFF
 
 
-def test_curve_wins_over_boost():
-  assert bc.cue(slc(boost_plans(base()), glow=True), NOW) == bc.CURVE
+def test_curve_wins_over_boost_and_ends_it():
+  cues = bc.Cues()
+  run(cues, boosting, NOW, 1.5)
+  assert cues.update(slc(boosting(NOW + 1.5), t=NOW + 1.5, glow=True), NOW + 1.5) == bc.CURVE
+  assert cues.update(boosting(NOW + 1.6), NOW + 1.6) == bc.NONE   # Boost starts over after a curve
 
 
-def test_stale_inputs_give_nothing():
-  raw = boost_plans(base())
+def test_stale_or_unreadable_inputs_give_off():
+  raw = plans(base())
   raw["carControl"] = (NOW - 5, raw["carControl"][1])
-  assert bc.cue(raw, NOW) == bc.NONE
-  raw = boost_plans(base())
-  raw["starpilotLongitudinalPlan"] = (NOW - 5, raw["starpilotLongitudinalPlan"][1])
-  assert bc.cue(raw, NOW) == bc.NONE
-
-
-def test_unreadable_bytes_give_nothing():
-  raw = base()
+  assert bc.Cues().update(raw, NOW) == bc.OFF
+  raw = plans(base())
   raw["carState"] = (NOW, b"\x00garbage")
-  assert bc.cue(raw, NOW) == bc.NONE
+  assert bc.Cues().update(raw, NOW) == bc.OFF
+
+
+def test_boost_display_is_upstreams():
+  """Our copy of upstream's BoostDisplay (onroad_conditional imports raylib, so it can't be imported here)."""
+  src = Path(__file__).parents[5].joinpath("openpilot/starpilot/ui/onroad_conditional.py").read_text()
+  theirs = src[src.index("class BoostDisplay:"):]
+  theirs = theirs[:theirs.index("\n\n\n")]
+  ours = Path(bc.__file__).read_text()
+  ours = ours[ours.index("class BoostDisplay:"):]
+  ours = ours[:ours.index("\n\n\n")]
+  body = lambda s: s[s.index("  def __init__"):]  # noqa: E731
+  assert body(theirs) == body(ours)
 
 
 def test_starviewd_sends_the_cue():
   """10x a second from the relay loop into the params snapshot's \"i\" block, pushed at once when it changes."""
   src = Path(starviewd.__file__).read_text()
   assert "self.edge_tick(now)" in src
-  assert "border_cues.cue(self.last_raw, now)" in src
+  assert "self.edge_cues = border_cues.Cues()" in src
+  assert "self.edge_cues.update(self.last_raw, now)" in src
   assert 'edge=getattr(self, "edge_cue", border_cues.NONE)' in src     # in the "i" block
   assert "hub.invalidate_params_snapshot()" in src                    # a new cue goes out at once
   assert set(bc.SOURCES) <= set(starviewd.compat.BUILT["starpilotPlan"]) | {"longitudinalPlan", "carState", "carControl",

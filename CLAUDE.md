@@ -824,6 +824,15 @@ Paths are under `openpilot/` unless noted.
     and sends a fresh snapshot at once when the cue changes (else once a second as before). The app side: StarView
     2.92.0 (`EdgeMath.kt` / `StatusEdge.kt`, AGSL; Settings › Effects › "New border animations"), released Dec 6
     (starview-data `main` `0d4d54d`). Test: `starview/tests/test_border_cues.py`.
+    Dec 7 sync: upstream smoothed Boost on the comma four (onroad_conditional `BoostDisplay`: on after 1.25 s at
+    >= 0.12 m/s2, off after 0.5 s under 0.06, off at once when not valid; one breath a second, the breath under way
+    finished when Boost ends but not when it isn't allowed; personality / drive-mode / bookmark notices no longer stop
+    the border). `border_cues.Cues` keeps BoostDisplay between ticks (copied: that module imports raylib; a test
+    checks it is still upstream's) and sends "off" when Boost isn't allowed (the tablet stops a breath at once) and ""
+    when it is but none shows (the tablet finishes the breath); upstream's slowdown display rules (a stop, a slower
+    lead, a plain slowdown at -0.45 m/s2 or held at -0.30 for 0.75 s) and the steering / brake presses count too.
+    StarView 2.92.0 treats "off" like "". The app's breath timing: StarView 2.92.1 (starview-data `border-boost`,
+    waits for the owner's OK).
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a
