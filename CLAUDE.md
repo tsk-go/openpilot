@@ -286,6 +286,25 @@ misses in route logs, the updater's shallow-history fix. Galaxy parity unchanged
 new failures (Laboratory, Volt torque, GM / Ford discovery, borrowed authority, device settings) fail the same on
 pure upstream here; the x86 params library rebuilt (with `-Icereal/gen/cpp`) for the new keys.
 
+Dec 7: synced `testing` up to upstream `testing` `9c2cf7f51d` (78 commits, Dec 6 - 7), from firestar's GitLab mirror
+(GitHub asked for a login). No source conflicts; only the panda images, rebuilt from the merged source (upstream changed
+Chrysler / Chrysler AOL safety for Pacifica Hybrid eco pacing, and the bootstubs, which follow upstream; ours are
+upstream's + 212 bytes); mapd untouched. Brings AGNOS 20.8 (comma) / 20.8.1 (firestar), comma's longitudinal MPC on
+both leads, its measured-accel fallback (also from 0 m/s), cruise accel from the predicted speed, full braking kept for
+an unresponsive driver, driver monitoring's always-on sleep policy with a lockout after too many sleep alerts, separate
+Always On Lateral / cruise engage chime volumes (`AolEngageVolume`, `AccEngageVolume`), Pacifica Hybrid eco pacing,
+StarPort's touch reset, firestar's "Reduce reinforcing steering corrections in shared lane centering", Boost border
+smoothing on the comma four, a smoother onroad UI, and two things that needed us: webrtcd's start-up teardown of
+IsLiveStreaming (would have cut the tablet's live video every 30 s: patch 90, fork history 52), and fast updates
+stopping at untracked files with Galaxy's "Update anyway" (the tablet's Update button does it on the next tap: fork
+history 11). The tablet's border follows the new Boost (fork history 51; app 2.92.1 on starview-data `border-boost`,
+waits for the owner's OK). Galaxy parity unchanged. No fork fix is fixed upstream (updated.py's change is the
+untracked-file retry; modeld.py, power_monitoring.py, hardwared.py, uploader.py, custom.capnp, mapd untouched;
+controlsd's change is VW's Chronos). Tests here: our 714 StarView tests pass; the only new failures are the flaky Ford
+discovery tests and test_adjacent_radar_schema, which fails the same on pure upstream here; the x86 params library
+rebuilt for the new keys. After AGNOS 20.8.1 installs, check the Pico, the RTK receiver, the USB stick and the tablet's
+link, as after 20.6.1.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
