@@ -43,7 +43,7 @@ hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
-  `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`; panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
 - Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`,
   `opendbc/safety/tests/test_toyota_starview.py`, `mapd_repo/fork_road_test.go` - on upstream's fixtures where they
@@ -824,6 +824,16 @@ Paths are under `openpilot/` unless noted.
     and sends a fresh snapshot at once when the cue changes (else once a second as before). The app side: StarView
     2.92.0 (`EdgeMath.kt` / `StatusEdge.kt`, AGSL; Settings › Effects › "New border animations"), released Dec 6
     (starview-data `main` `0d4d54d`). Test: `starview/tests/test_border_cues.py`.
+52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
+    car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
+    and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a
+    livestream nobody asked for") makes webrtcd clear IsLiveStreaming 30 s after it starts when no WebRTC stream
+    connected - with the tablet that is always, so its video would stop every ~30 s (starviewd asks again a second
+    later, webrtcd starts again, the encoder restarts each time). `starview/live_hold.py`: starviewd renews
+    /dev/shm/starview_live_hold once a second while it has the live video on (`openpilot_tick`), and webrtcd's
+    teardown (`schedule_teardown`'s clear: an import and a two-line early return) leaves IsLiveStreaming alone while
+    the hold is under 5 s old; starviewd gone, it acts as upstream's. Drop it if upstream's start-up teardown goes (the
+    test checks for it). Test: `starview/tests/test_live_hold.py` (upstream's own teardown on a real event loop).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

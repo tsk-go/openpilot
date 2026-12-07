@@ -21,6 +21,7 @@ from openpilot.system.webrtc.schema import generate_field
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.cereal import messaging, log
+from openpilot.starpilot.system.starview import live_hold  # fork
 
 SESSION_TIMEOUT_SECONDS = 300
 
@@ -224,6 +225,8 @@ def schedule_teardown(state: ServerState, delay: float = 5.0):
     state.teardown.cancel()
 
   def clear():
+    if live_hold.held():  # fork: StarView's tablet video uses the live encoder too
+      return
     if not state.streams:
       Params().put_bool("IsLiveStreaming", False)
 

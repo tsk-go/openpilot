@@ -62,7 +62,7 @@ from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.system.starview import border_cues, compat, doorbelt, encoder_restart, offline as offline_mode, pairing, replay
+from openpilot.starpilot.system.starview import border_cues, compat, doorbelt, encoder_restart, live_hold, offline as offline_mode, pairing, replay
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -1155,6 +1155,8 @@ class Hub:
       cloudlog.info("starview: openpilot restarted - asking for the live stream again")
       self.live = False
       self.recompute_wanted()
+    # webrtcd's start-up teardown would switch the tablet's live video off after 30 s (patch 90): hold it while on
+    live_hold.mark(bool(self.live) and not down)
 
   def drive_hold_tick(self):
     """Warm start: with the tablet attached, switch the video encoder on as the car turns on (still parked) and keep it
