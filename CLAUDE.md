@@ -46,18 +46,19 @@ hooks - an import and one-line calls, each marked `# fork`:
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`; panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
 - Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`,
-  `opendbc/safety/tests/test_toyota_starview.py`, `mapd_repo/fork_road_test.go` - on upstream's fixtures where they
+  `opendbc/safety/tests/test_toyota_starview.py` - on upstream's fixtures where they
   help. Upstream's test files change only where they must fake one of our names (test_uploader_preferences'
   namespace, the modeld startup tests). Each hook has a test that it is in place.
 - Still inline (temporary or tied to upstream's loop): fork fixes 1 and 2 in modeld.py (the big model's load and
-  warmup), the live-traffic refresh's state in navigation/runtime.py, mapbox_budget.py's shared counting, mapd's Go
-  fix (fork fix 7), Low Speed Smoothing's Galaxy row. (Tablet mode in ui.py became hook lines on Nov 29.)
+  warmup), the live-traffic refresh's state in navigation/runtime.py, mapbox_budget.py's shared counting, Low Speed
+  Smoothing's Galaxy row. (Tablet mode in ui.py became hook lines on Nov 29; mapd's Go fix, fork fix 7, was dropped
+  Dec 9 for upstream's own matching - mapd_repo and the mapd provider are upstream's again.)
 - Every new patch follows the same rule: the logic in our file, a hook line in upstream's, a test for the hook.
 - Native code: the comma never compiles. `prebuilt` is tracked (launch_chffrplus.sh skips build.py when it exists)
   and updates only copy the tree, so the comma runs the aarch64 binaries committed upstream (firestar's "Build"
   commits). A change to C / C++ source (encoderd, camerad, pandad...) does nothing on the device unless that binary is
   rebuilt for the comma and committed too - Dec 2: our encoderd.cc line (patch 87) was pushed without it and never ran.
-  Our own native parts are built by us for that reason: the panda images and the mapd provider.
+  Our own native parts are built by us for that reason: the panda images (and the mapd provider until Dec 9).
 - On a sync conflict at a hook: keep upstream's lines as they are and put our hook line back beside them (still stop and
   ask the owner first, as below).
 Nov 24 the fork's changes to upstream's files went from 41 files / 1641 lines to about 35 files / 400 lines (most of
@@ -420,23 +421,6 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    number either way.) Check at every sync: if upstream's `MapdOut.GpsSource` has its own entry for 4 and its
    `GPS_MAX_AGE_NS` its own 'phone' entry, remove ours (keep upstream's lines, drop our tests if upstream tests it),
    move fork history 43 to "No longer carried" and tell the owner patch 74 was dropped.
-7. **The map speed limit drops beside service roads and at every stop on the RTK fix** (patch 79): in `mapd_repo/way.go`
-   `clearlyNearestWay` and its call in `GetCurrentWay`; in `mapd_repo/state.go` `unknownBearing`, `holdStoppedRoad` and
-   its check in `ProcessGps`; the two tests in `mapd_repo/fork_road_test.go`; and the provider built
-   from that source (`openpilot/starpilot/maps/provider/mapd` + `manifest.json`). (a) A boulevard's main road and its
-   service road both fall inside the 2x match envelope and mapd called it ambiguous - `unknown`, no map limit, for
-   minutes on a 0.2 m RTK fix; now with a horizontal accuracy up to 10 m the nearest road wins when every other one
-   is at least max(6 m, 3 x accuracy) farther. (b) The phone handoff has no heading while stopped, so every stop was
-   `noMatch`; a phone fix without heading, under 1 m/s, still within the matched road's match distance keeps it
-   (Nov 16). Upstream fixed = mapd resolves close parallel roads by distance on a precise fix, and keeps the road
-   while stopped without heading. At every sync that touches `mapd_repo/`, `upstream-sync.json`'s mapd pin or the
-   provider: keep our lines in the merged source, never keep upstream's `mapd` / `manifest.json`, run `go test ./...`
-   in mapd_repo and rebuild the provider from the merged source in a commit of its own (HEAD = the merge, so the
-   manifest stamps it), then check `tools/release/stage_mapd_provider.py`'s `validate_provider` passes. The build:
-   Go 1.25.1 as `go` on PATH, `GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc` (apt
-   `gcc-aarch64-linux-gnu`) and a static ARM64 zlib in `CGO_CFLAGS` / `CGO_LDFLAGS`, then
-   `PYTHONPATH=$PWD python3 openpilot/starpilot/maps/package_shadow.py` from the repo root. The binary's sha differs
-   from upstream's build (other toolchain); only the manifest's fields are checked.
 8. **The Sienna's steering wheel wobbles in stop-and-go** (patch 81): `openpilot/starpilot/lateral/low_speed_smoothing.py`,
    in `openpilot/selfdrive/controls/controlsd.py` the import, `self.low_speed_smoothing` (made in `__init__`) and the
    `low_speed_smoothing.controls_curvature(...)` line right after the model's `desiredCurvature` is taken, in `openpilot/starpilot/ui/feature_settings_owner.py` the TORQUE page's
@@ -931,9 +915,6 @@ Paths are under `openpilot/` unless noted.
     shutdown makes a CAN wake with no drive since shut down again after 2 minutes instead of an hour; a drive clears it.
 43. Map speed limits with the phone GPS handoff (patch 74): `MapdOut.GpsSource` `phone @4` and map_source's 'phone'
     age limit, so mapd's matches made on the RTK fix reach the speed-limit side.
-46. Map speed limit beside service roads and at stops (patch 79): mapd matches the clearly nearest road on a precise
-    fix instead of calling a boulevard and its service road ambiguous, and keeps the matched road while standing still
-    on the phone handoff (no heading there). Our own mapd provider build ships with it (see fork fix 7).
 48. Low Speed Smoothing (patch 81, Nov 19; fork fix 8): in stop-and-go the Sienna's wheel swung back and forth (owner:
     "zigzag, wobble, back and forth ... only in stop and go"). The model asks for the same small sideways push at every
     speed (about 0.01 m/s2 when calm) and the curvature for it grows as 1 / speed squared, so at a crawl it needs big
@@ -948,6 +929,17 @@ Paths are under `openpilot/` unless noted.
     data: starview-data `docs/tools/steer/sv_steer_export.py`. Not yet driven.
 
 **No longer carried**
+- The map speed limit beside service roads and at stops on the RTK fix (patch 79, fork fix 7, fork history 46; dropped
+  Dec 9 at the sync, owner: "our speed limits is not good, I have a lot of times on the highway it shows me 20 speed
+  limit when it's 50 so let's try upstream"): `clearlyNearestWay` in mapd_repo/way.go (on a fix within 10 m the
+  nearest road won when every other one was at least max(6 m, 3 x accuracy) farther - a boulevard and its service road
+  were ambiguous otherwise), `unknownBearing` / `holdStoppedRoad` in state.go (a phone-handoff fix without heading under
+  1 m/s kept the matched road), `fork_road_test.go`, and our own mapd provider build. Upstream's `1979ee9b58` ("Tighten
+  mapd road matching and hand over cleanly at way splits": `resolveCandidate` - the one aligned road when every other
+  one crosses it, a road matched only past its end yields to one covering the fix, a new road across crossings only
+  moving with a reliable heading; a way split continues the same road) rewrote the same lines. Two roads side by side
+  are still ambiguous upstream, and a stop without a heading still loses the road; if the map limit goes missing
+  beside service roads or at stops again, the patch is in the history (`clearlyNearestWay`, `holdStoppedRoad`).
 - A live video started mid-drive crashed the video chip (patch 87, fork fix 9, Dec 2): comma's Nov 28 `d832394fe`
   (#39220) let the live encoders skip `sync_encoders`, the only thing that set `start_frame_id`, so a live video
   started N minutes after the cameras closed and reopened every live chip session N times on back-to-back frames.
