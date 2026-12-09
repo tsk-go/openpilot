@@ -304,6 +304,29 @@ discovery tests and test_adjacent_radar_schema, which fails the same on pure ups
 rebuilt for the new keys. After AGNOS 20.8.1 installs, check the Pico, the RTK receiver, the USB stick and the tablet's
 link, as after 20.6.1.
 
+Dec 8: synced `testing` up to upstream `testing` `a7bccb036c` (67 commits, Dec 7 - 8; GitHub answered again). No source
+conflicts; only the panda images, rebuilt from the merged source (upstream changed Hyundai / CAN-FD / AOL safety for
+MISRA and Kona EV LABEL11 cruise, and the bootstubs, which follow upstream; ours are upstream's + 212 bytes); mapd
+untouched. Brings AGNOS 20.8.2 / 20.8.3 (StarPilot's UI on software Raylib, tuned for the high-resolution screens; the
+status border's glow now alpha-blended there, as the tablet already does - no app change), AGNOS images from Hugging
+Face first with firestar's host as `fallback_urls` (the installed downloader rotates through them, so with offline mode
+on the blocked Hugging Face CDN redirect fails once and files.firestar.link, in UPDATE_HOSTS, serves it - no change),
+"Match Toyota Dash Distance" (`ToyotaDashDistanceSync`, Galaxy's Vehicle page, off, parked only, next start: on SecOC
+Toyotas with openpilot longitudinal - the 4th-gen Sienna - the car's own distance setting from PCM_CRUISE_2 becomes the
+personality, far / medium / close = Relaxed / Standard / Aggressive, openpilot stops pressing the distance button and
+Galaxy's / the tablet's personality changes don't apply while on; the row reaches the tablet by itself), creeping
+turns kept below 2.5 m/s in modeld (all cars; adds the planned turn's curvature, so it doesn't meet Low Speed
+Smoothing's small corrections), a smoother release of clipped Lane Centering corrections, SmartDSU (3rd-gen) Sienna
+highway smoothing, Big UI speed-limit sign / Horizon cluster changes, Uniden alerts opt-in, Galaxy layout previews and
+local routes list, StarPort's GPU car view and SLC, an emergency update source (firestar's origins only), Hyundai / Kona
+/ Bolt / Subaru fixes. Our hooks all merged by themselves (card.py, carcontroller.py, modeld.py,
+longitudinal_planner.py, updated.py, webrtcd.py; upstream's start-up teardown still there). Galaxy parity unchanged;
+nothing for StarView to port. No fork fix is fixed upstream (custom.capnp's change is `toyotaDashGap`, still no phone
+`GpsSource`; power_monitoring.py, hardwared.py, uploader.py, controlsd.py, mapd untouched; updated.py's change is the
+emergency source). Tests here: our 716 StarView tests pass; the new failures are upstream's new Sienna torque policy and
+dash distance tests (no visionipc here), the flaky Ford / Subaru discovery tests and test_onroad_layout's widget colors
+test, which fails the same on pure upstream; the x86 params library rebuilt for the new key.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
