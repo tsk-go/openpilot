@@ -328,6 +328,23 @@ emergency source). Tests here: our 716 StarView tests pass; the new failures are
 dash distance tests (no visionipc here), the flaky Ford / Subaru discovery tests and test_onroad_layout's widget colors
 test, which fails the same on pure upstream; the x86 params library rebuilt for the new key.
 
+Dec 9: synced `testing` up to upstream `testing` `cb00583273` (43 commits, Dec 8 - 9). One source conflict,
+mapd_repo/way.go - upstream's `1979ee9b58` ("Tighten mapd road matching and hand over cleanly at way splits",
+`resolveCandidate`) in fork fix 7's lines; by the owner's choice ("on the highway it shows me 20 speed limit when it's
+50 so let's try upstream and don't keep both") fork fix 7 was dropped in a commit of its own before the merge
+(`b621442410`: way.go, state.go, the provider and its manifest back to upstream's, fork_road_test.go removed), so the
+merge took upstream's mapd source and provider as they are (`validate_provider` OK, identical to upstream's). No panda
+/ safety change, so our images stand. Brings StarPilot 7.1.0 (testing 7.1.1), mapd's tighter road matching with a clean
+handover where a road is split into several map ways, a Big UI toggle to hide the current speed (onroad layout - a
+Galaxy tool page, in StarView's Tools by itself), the comma's small navigation card only when needed, closed tips on
+the on-road arrows, the car's GPS logged while the comma's own waits for a fix, the Prius radar stop hold
+(`toyotaRadarBrakeHold`), Bolt / EV6 / Palisade / Rivian / Subaru fixes, catalog model timing, Bugsink compression and
+test cleanup. Our hooks all merged by themselves (card.py, carcontroller.py, modeld.py, controlsd.py,
+longitudinal_planner.py, feature_settings_owner.py, the modeld startup test). Galaxy parity unchanged; nothing for
+StarView to port. No other fork fix is fixed upstream (no new params; updated.py, power_monitoring.py, hardwared.py,
+uploader.py, map_source.py untouched; custom.capnp's change is the Prius hold, still no phone `GpsSource`). Tests here:
+our 576 StarView tests pass, the Low Speed Smoothing, modeld startup and Toyota door tests too.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
