@@ -877,6 +877,14 @@ Paths are under `openpilot/` unless noted.
     lead, a plain slowdown at -0.45 m/s2 or held at -0.30 for 0.75 s) and the steering / brake presses count too.
     StarView 2.92.0 treats "off" like "". The app's breath timing: StarView 2.92.1, released Dec 7 (starview-data
     `main` `99e992d`).
+    Dec 9 (owner: "different on the device and the tablet"): the comma four's frame is thick and round - stroke
+    round(7 x borderWidth %) of its 240-pixel-high road view (onroad_border.compact_border, Galaxy's onroad layout
+    "Border width", 80 by default), outer corner 36.53 pixels (pip_shaders.COMPACT_CORNER_FRACTION) - and since the
+    Dec 7 software renderer its glow is laid over with alpha |pulse| x amount (status_edge._glow_tile); the tablet had
+    the old 6 dp line, 29 dp corners and a 1.6x glow. starviewd now sends `edgeW` (that border width, read from
+    OnroadCustomizations every 5 s, `border_cues.BorderWidth`; not through onroad_customization, which imports raylib)
+    and StarView 2.92.2 scales the comma four's frame to the tablet by height with the comma's glow (starview-data
+    `border-match`, waits for the owner's OK). Test: `test_border_cues.test_border_width_for_the_tablets_frame`.
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a

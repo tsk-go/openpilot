@@ -891,6 +891,7 @@ class Hub:
     self.enc_fix = encoder_restart.Recovery(log=cloudlog.warning)
     self.edge_cue, self._edge_t = border_cues.NONE, 0.0   # the status border's pulse for the tablet (border_cues.py)
     self.edge_cues = border_cues.Cues()                   # its Boost on / off timing between ticks
+    self.edge_width = border_cues.BorderWidth()           # Galaxy's border width, read every 5 s
     self.live_off_at = None   # monotonic time the livestream encoder may be switched off (hold after the last video client)
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
@@ -1713,6 +1714,7 @@ class Hub:
     out["i"] = dict(self._info, engaged=self.engaged, onroad=self.started, encStall=round(self.enc_stall_s),
                     encFix=fix.report() if fix is not None else "",   # patch 85: what the encoder restart is doing
                     edge=getattr(self, "edge_cue", border_cues.NONE),   # the status border's pulse (border_cues.py)
+                    edgeW=border_cues.width_for(self),   # Galaxy's border width, for the tablet's frame (2.92.2)
                     openpilot=not self.openpilot_down, sp7=True)   # sp7: StarPilot 7 meanings (the tablet adapts a few cards)
     name = self._model_label()
     if name:

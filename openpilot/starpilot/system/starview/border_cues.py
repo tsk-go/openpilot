@@ -23,9 +23,12 @@ Upstream's timestamp pairing between the plans is left out: the tablet's pulse i
 """
 from __future__ import annotations
 
+import json
 import math
+import time
 
 from openpilot.cereal import messaging
+from openpilot.starpilot.saved_source import read_saved
 
 NONE, CURVE, BOOST, OFF = "", "curve", "boost", "off"
 FRESH_S = 1.0                   # every input is 10 - 100 Hz; older = not driving / not known
@@ -35,6 +38,40 @@ SLOWDOWN_A = -0.15              # runtime_snapshot: a plan target under this is 
 GENERIC_SHOW_A, GENERIC_HOLD_A, GENERIC_HOLD_S = -0.45, -0.30, 0.75   # ... a plain one only this deep / this long
 INFO_NOTICES = ("personalityChanged/warning", "driveModeChanged/warning", "userBookmark/permanent")
 SOURCES = ("slcState", "starpilotLongitudinalPlan", "longitudinalPlan", "carState", "carControl", "selfdriveState")
+LAYOUT_KEY, LAYOUT_MAX_BYTES = "OnroadCustomizations", 512 * 1024   # Galaxy's onroad layout (onroad_customization.py)
+COMPACT_WIDTH = 80              # onroad_border.compact_border's default "borderWidth" (the comma four)
+WIDTH_EVERY_S = 5.0
+
+
+class BorderWidth:
+  """Galaxy's onroad layout "Border width" (50 - 100 %, steps of 5) for the tablet's frame (StarView 2.92.2 scales the
+  comma four's border to the tablet with it, "edgeW" in the "i" block). Read at most every 5 s; unset or unreadable ->
+  the comma four's 80. Not through onroad_customization: that module pulls in raylib."""
+
+  def __init__(self) -> None:
+    self.value, self._t = COMPACT_WIDTH, -1e9
+
+  def get(self, params, now: float | None = None) -> int:
+    now = time.monotonic() if now is None else now
+    if now - self._t >= WIDTH_EVERY_S:
+      self._t = now
+      self.value = self.read(params)
+    return self.value
+
+  @staticmethod
+  def read(params) -> int:
+    try:
+      raw, readable = read_saved(params, LAYOUT_KEY, LAYOUT_MAX_BYTES)
+      width = json.loads(raw).get("borderWidth", COMPACT_WIDTH) if readable and raw else COMPACT_WIDTH
+    except (AttributeError, OSError, TypeError, ValueError, UnicodeError, RecursionError):
+      return COMPACT_WIDTH
+    return width if type(width) is int and 50 <= width <= 100 and width % 5 == 0 else COMPACT_WIDTH
+
+
+def width_for(hub) -> int:
+  """starviewd's "i" block: the hub's BorderWidth (a hub built without one, as some tests do, gets the default)."""
+  keeper = getattr(hub, "edge_width", None)
+  return keeper.get(getattr(hub, "params", None)) if keeper is not None else COMPACT_WIDTH
 
 
 class BoostDisplay:

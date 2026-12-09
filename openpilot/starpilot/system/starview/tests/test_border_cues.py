@@ -188,3 +188,40 @@ def test_starviewd_sends_the_cue():
   assert "hub.invalidate_params_snapshot()" in src                    # a new cue goes out at once
   assert set(bc.SOURCES) <= set(starviewd.compat.BUILT["starpilotPlan"]) | {"longitudinalPlan", "carState", "carControl",
                                                                               "selfdriveState"}
+
+
+class FakeParams:
+  def __init__(self, path):
+    self.path = path
+
+  def get_param_path(self, key):
+    assert key == bc.LAYOUT_KEY
+    return str(self.path)
+
+
+def test_border_width_for_the_tablets_frame(tmp_path):
+  """Galaxy's onroad layout "Border width" goes to the tablet ("edgeW"); unset or odd values give the comma four's 80."""
+  path = tmp_path / "OnroadCustomizations"
+  params = FakeParams(path)
+  assert bc.BorderWidth.read(params) == 80                      # no layout saved
+  path.write_text('{"version": 4, "borderWidth": 60}')
+  assert bc.BorderWidth.read(params) == 60
+  for bad in ('{"borderWidth": 62}', '{"borderWidth": 120}', '{"borderWidth": "70"}', 'not json', '{}'):
+    path.write_text(bad)
+    assert bc.BorderWidth.read(params) == 80
+  keeper = bc.BorderWidth()
+  path.write_text('{"borderWidth": 100}')
+  assert keeper.get(params, now=10.0) == 100
+  path.write_text('{"borderWidth": 50}')
+  assert keeper.get(params, now=12.0) == 100                    # read at most every 5 s
+  assert keeper.get(params, now=15.1) == 50
+  assert bc.width_for(object()) == 80
+
+
+def test_starviewd_sends_the_border_width():
+  src = Path(starviewd.__file__).read_text()
+  assert "self.edge_width = border_cues.BorderWidth()" in src
+  assert "edgeW=border_cues.width_for(self)" in src
+  # upstream's comma four border: its width setting and default (onroad_border.compact_border)
+  upstream = Path(__file__).parents[5].joinpath("openpilot/starpilot/ui/onroad_border.py").read_text()
+  assert 'round(7 * document.get("borderWidth", 80) / 100)' in upstream
