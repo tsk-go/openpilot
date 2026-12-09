@@ -184,8 +184,10 @@ def test_starviewd_sends_the_cue():
   assert "self.edge_tick(now)" in src
   assert "self.edge_cues = border_cues.Cues()" in src
   assert "self.edge_cues.update(self.last_raw, now)" in src
-  assert 'edge=getattr(self, "edge_cue", border_cues.NONE)' in src     # in the "i" block
-  assert "hub.invalidate_params_snapshot()" in src                    # a new cue goes out at once
+  assert '"edge": getattr(self, "edge_cue", border_cues.NONE)' in src   # live_info, in the "i" block ...
+  assert "**self.live_info()," in src
+  assert "live = hub.live_info()" in src                               # a new cue goes out at once ...
+  assert 'snap = dict(snap, i=dict(snap["i"], **live))' in src          # ... laid over the cached snapshot
   assert set(bc.SOURCES) <= set(starviewd.compat.BUILT["starpilotPlan"]) | {"longitudinalPlan", "carState", "carControl",
                                                                               "selfdriveState"}
 

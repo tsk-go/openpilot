@@ -906,6 +906,19 @@ Paths are under `openpilot/` unless noted.
     notes the newest carControl (`latActive and not enabled`, what controlsd sets while AOL steers) and sets the flag in
     the starpilotCarState it relays while that holds (fresh within 0.5 s; otherwise the message goes out as it is; a
     replayed 7.0 drive the same). No app change. Test: `test_compat.test_always_on_lateral_reaches_the_tablets_border`.
+54. The comma four's model confidence on the tablet (patch 92, Dec 9; owner: "under device something that it's not on
+    the tablet ... confidence ball"; on the mock-ups: not a ball on the tablet, and "a toggle in the cards ... so I can
+    reposition it resize it"): `starview/confidence.py` works out what the comma four's rail ball shows
+    (runtime_snapshot `_model_confidence`, copied line for line: (1 - max brake disengage) x (1 - max steer override) of
+    modelV2; engaged = selfdriveState.enabled or carControl.latActive; overriding = preEnabled / overriding; the 0.5 s
+    filter sinking to -0.5 when not engaged; mici's colours: over 0.5 green, over 0.2 yellow, else red, grey off, white
+    overriding) from what starviewd already relays (modelV2, selfdriveState, carControl), 10x a second in `edge_tick`,
+    and sends `confLv` (hi / mid / lo / off / over, "" = no drive) and `conf` (0 - 1) in the "i" block. starviewd's
+    params pusher now lays the fast fields (`Hub.live_info`: edge, confLv, conf) over the cached snapshot at every push
+    - a new border cue or colour at once, the value at most twice a second when it moves 0.02 - instead of rebuilding
+    the snapshot (~150 param reads) as the border cue did. The tablet draws it as its own screen-editor widget "Model
+    confidence" (Ring / Card / Meter; starview-data side branch, waits for the owner's OK). Tests:
+    `starview/tests/test_confidence.py` (also that upstream's lines are still the copied ones, and a real data socket).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
