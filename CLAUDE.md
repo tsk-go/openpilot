@@ -883,8 +883,11 @@ Paths are under `openpilot/` unless noted.
     Dec 7 software renderer its glow is laid over with alpha |pulse| x amount (status_edge._glow_tile); the tablet had
     the old 6 dp line, 29 dp corners and a 1.6x glow. starviewd now sends `edgeW` (that border width, read from
     OnroadCustomizations every 5 s, `border_cues.BorderWidth`; not through onroad_customization, which imports raylib)
-    and StarView 2.92.2 scales the comma four's frame to the tablet by height with the comma's glow (released Dec 9,
-    starview-data `main` `9ea0ef8`). Test: `test_border_cues.test_border_width_for_the_tablets_frame`.
+    and StarView 2.92.2 scaled the comma four's frame to the tablet by height with the comma's glow (released Dec 9,
+    `9ea0ef8`) - owner, on the tablet: "It looks horrible what a thick border in the corners are too rounded" - so
+    2.92.3 (released the same hour, `2ce282e`) has the tablet's own 6 dp border and 29 dp corners again, with the comma
+    four's glow strength. `edgeW` is still sent; the tablet doesn't use it. Test:
+    `test_border_cues.test_border_width_for_the_tablets_frame`.
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a
