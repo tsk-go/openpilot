@@ -81,6 +81,7 @@ class CarController(CarControllerBase):
     from opendbc.car.toyota.starview_doors import StarViewDoorLocks  # fork: upstream's DoorLocks + StarView's
     self.door_locks = StarViewDoorLocks(CP)  # fork: lock / unlock from the tablet and the lock state (starview_doors.py)
     self.reverse_cruise_input = None
+    self.sync_dashboard_gap = False
     self.prius_filter_input = None
     self.original_prius_sdsu = prius_sdsu.configured(CP) or prius_longitudinal.eps73_status_configured(CP)
     self.original_prius_filter = self.original_prius_sdsu or prius_advert_filter.configured(CP)
@@ -389,7 +390,7 @@ class CarController(CarControllerBase):
         # Press distance button until we are at the correct bar length. Only change while enabled to avoid skipping startup popup
         if self.frame % 6 == 0 and self.CP.openpilotLongitudinalControl:
           desired_distance = 4 - hud_control.leadDistanceBars
-          if CS.out.cruiseState.enabled and CS.pcm_follow_distance != desired_distance:
+          if not self.sync_dashboard_gap and CS.out.cruiseState.enabled and CS.pcm_follow_distance != desired_distance:
             self.distance_button = not self.distance_button
           else:
             self.distance_button = 0
