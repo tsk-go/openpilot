@@ -917,8 +917,8 @@ Paths are under `openpilot/` unless noted.
     params pusher now lays the fast fields (`Hub.live_info`: edge, confLv, conf) over the cached snapshot at every push
     - a new border cue or colour at once, the value at most twice a second when it moves 0.02 - instead of rebuilding
     the snapshot (~150 param reads) as the border cue did. The tablet draws it as its own screen-editor widget "Model
-    confidence" - a smooth bar in a pill, the owner's pick of the mock-ups (StarView 2.93.0, starview-data
-    `confidence-widget`, waits for the owner's OK). Tests:
+    confidence" - a smooth bar in a pill, the owner's pick of the mock-ups (StarView 2.93.0, released Dec 9,
+    starview-data `main` `8df9b47`). Tests:
     `starview/tests/test_confidence.py` (also that upstream's lines are still the copied ones, and a real data socket).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
