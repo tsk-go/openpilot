@@ -898,6 +898,14 @@ Paths are under `openpilot/` unless noted.
     teardown (`schedule_teardown`'s clear: an import and a two-line early return) leaves IsLiveStreaming alone while
     the hold is under 5 s old; starviewd gone, it acts as upstream's. Drop it if upstream's start-up teardown goes (the
     test checks for it). Test: `starview/tests/test_live_hold.py` (upstream's own teardown on a real event loop).
+53. The tablet's Always On Lateral colours (patch 91, Dec 9; owner: with cruise on but not set the comma has a border,
+    the tablet none): the tablet shows its teal AOL border (with upstream's teal gradient and sweep), the AOL path and
+    wheel colours only from `starpilotCarState.alwaysOnLateralEnabled`, which 7.0 still has in its schema but never
+    writes - so with AOL steering the tablet showed the dark "off" border while the comma four's was teal (onroad.py
+    `axis_status_color`: latActive without longitudinal = teal; green only for stock cruise). `compat.Translator`
+    notes the newest carControl (`latActive and not enabled`, what controlsd sets while AOL steers) and sets the flag in
+    the starpilotCarState it relays while that holds (fresh within 0.5 s; otherwise the message goes out as it is; a
+    replayed 7.0 drive the same). No app change. Test: `test_compat.test_always_on_lateral_reaches_the_tablets_border`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

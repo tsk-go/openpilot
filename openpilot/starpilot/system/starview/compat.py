@@ -12,6 +12,9 @@ What 7.0 removed is rebuilt here, from what replaced it:
   memory params        7.0 has none. CEStatus, NavInstructionState and SwitchbackModeEnabled come from slcState and
                        starpilotNavigation; the few the tablet writes are kept here (in this process only).
   IsOnroad             gone: not IsOffroad.
+  starpilotCarState.alwaysOnLateralEnabled
+                       never written on 7.0; the tablet's Always On Lateral border, path and wheel colours read it.
+                       Set from carControl: openpilot steering (latActive) while disengaged, the comma's own teal edge.
 """
 from __future__ import annotations
 
@@ -113,6 +116,7 @@ class Translator:
 
   PLAN_MIN_DT = 0.05   # starpilotPlan at most 20 Hz (slcState's rate)
   TOGGLES_EVERY = 2.0
+  AOL_FRESH_S = 0.5    # no carControl for this long: no Always On Lateral flag
 
   def __init__(self, params=None, toggles=None):
     self.params = params
@@ -125,6 +129,7 @@ class Translator:
     self._toggles_t = -1e9
     self._v_ego = 0.0
     self._v_ego_t = -1e9
+    self._aol = (-1e9, False)   # (time, Always On Lateral steering) from the newest carControl
     self.lock = threading.Lock()
 
   def route(self, wanted: set[str]) -> set[str]:
@@ -153,10 +158,39 @@ class Translator:
         sats = [m for m in msgs if sat_report(m)]
         if sats:
           out.append((name, sats))
+      elif name == "starpilotCarState":
+        out.append((name, self._with_aol(msgs, now)))
       else:
         if name == "carState":
           self._note_v_ego(msgs[-1], now)
+        elif name == "carControl":
+          self._note_aol(msgs[-1], now)
         out.append((name, msgs))
+    return out
+
+  def _note_aol(self, raw, now):
+    """Always On Lateral steers now: latActive while disengaged - the comma's border is teal then (onroad.py
+    axis_status_color's lateral-only edge)."""
+    try:
+      cc = messaging.log_from_bytes(raw).carControl
+      self._aol = (now, bool(cc.latActive and not cc.enabled))
+    except Exception:
+      pass
+
+  def _with_aol(self, msgs, now):
+    """The tablet's starpilotCarState with alwaysOnLateralEnabled set while AOL steers (7.0 leaves it false, so the
+    tablet showed the gray "off" border with AOL on). Untouched otherwise."""
+    t, on = self._aol
+    if not on or now - t > self.AOL_FRESH_S:
+      return msgs
+    out = []
+    for raw in msgs:
+      try:
+        b = messaging.log_from_bytes(raw).as_builder()
+        b.starpilotCarState.alwaysOnLateralEnabled = True
+        out.append(b.to_bytes())
+      except Exception:
+        out.append(raw)
     return out
 
   def _note_v_ego(self, raw, now):

@@ -193,3 +193,41 @@ def test_gps_card_gets_only_the_satellite_reports():
   sats, meas = ublox("sats"), ublox("meas")
   assert t.feed("ubloxGnss", [meas, sats, meas], now=1.0) == [("ubloxGnss", [sats])]
   assert t.feed("ubloxGnss", [meas, meas, b"junk"], now=1.1) == []
+
+
+def _cc(lat, enabled):
+  m = messaging.new_message("carControl")
+  m.carControl.latActive = lat
+  m.carControl.enabled = enabled
+  return m.to_bytes()
+
+
+def _spcs():
+  m = messaging.new_message("starpilotCarState")
+  m.starpilotCarState.pauseLateral = True
+  return m.to_bytes()
+
+
+def test_always_on_lateral_reaches_the_tablets_border():
+  """7.0 never writes starpilotCarState.alwaysOnLateralEnabled; the tablet's AOL border reads it. It is set while
+  openpilot steers disengaged (the comma's teal edge), and the message is otherwise left as it is."""
+  t = compat.Translator()
+  t.route({"carControl", "starpilotCarState"})
+  raw = _spcs()
+
+  def aol(out):
+    return messaging.log_from_bytes(out[0][1][0]).starpilotCarState
+
+  assert t.feed("starpilotCarState", [raw], 1.0) == [("starpilotCarState", [raw])]     # no carControl yet
+
+  t.feed("carControl", [_cc(True, False)], 1.0)          # cruise main on, not set: AOL steering
+  s = aol(t.feed("starpilotCarState", [raw], 1.01))
+  assert s.alwaysOnLateralEnabled and s.pauseLateral    # the rest kept
+
+  assert t.feed("starpilotCarState", [raw], 1.0 + t.AOL_FRESH_S + 0.1) == [("starpilotCarState", [raw])]  # stale
+  t.feed("carControl", [_cc(True, True)], 2.0)           # engaged: the tablet's own colours
+  assert t.feed("starpilotCarState", [raw], 2.01) == [("starpilotCarState", [raw])]
+  t.feed("carControl", [_cc(False, False)], 3.0)         # not steering (blinker pause, under the steer speed)
+  assert t.feed("starpilotCarState", [raw], 3.01) == [("starpilotCarState", [raw])]
+  t.feed("carControl", [b"junk"], 3.02)                  # unreadable: the last state stands
+  assert t.feed("starpilotCarState", [raw, b"junk"], 3.03)[0][1] == [raw, b"junk"]
