@@ -345,6 +345,33 @@ StarView to port. No other fork fix is fixed upstream (no new params; updated.py
 uploader.py, map_source.py untouched; custom.capnp's change is the Prius hold, still no phone `GpsSource`). Tests here:
 our 576 StarView tests pass, the Low Speed Smoothing, modeld startup and Toyota door tests too.
 
+Dec 11: synced `testing` up to upstream `testing` `25cbeeff` (42 commits, Dec 9 - 10). Two source conflicts, both sides
+kept: updated.py - upstream's unified software updates (`4e7898a0`: one update record, `operation`, shared by Galaxy,
+the comma's screen and the updater, marked failed when the updater restarts while it is pending; Galaxy's scheduled
+auto-install, `software/auto_install.py`, removed) with fork fix 3's import and its line at the top of
+recover_fast_state - upstream now completes the request itself before the reboot (outcome "restarting"), but the stage
+still reads "rebooting" and recover_fast_state still turns it into an error, so fork fix 3 stays; navigation/runtime.py -
+upstream's iPhone routes when the comma can't route (`f1a1d0ef`: `phone_trip` / `phone_route` / `phone_dropped`,
+`_adopt_phone_trip`) with our live-traffic refresh's state; the refresh now leaves a route the iPhone sent alone
+(`self.route is not self.phone_route`: otherwise, once the comma could route again, it would swap the iPhone's trip for
+Mapbox's after 5 min). Panda images rebuilt from the merged source (upstream changed GM / GM AOL and Volvo safety; its
+Volvo cleanup reached `testing` through a merge after its last Build, so upstream's committed images are 12 bytes
+smaller than its own source built; ours are its source built + 212 bytes; the bootstubs follow upstream); mapd
+untouched. Brings the shared software update record across Galaxy and the comma's screens (a failed update shows
+LastUpdateException), the curve slowdown preview in Always On Lateral and before the first engagement (the comma
+four's rail icon only - the status border doesn't read it, so the tablet's border is unchanged), Crumbly Cheddar's
+camera input kept on the GPU and fewer calibration copies, CPU / GPU / memory-bus clocks in the logs, Bluetooth
+controller fixes, StarPort's Ford toggle and single-finger touch, Wi-Fi history in connection captures, FLM review of
+one segment, Corolla (gas) steering / launch / Traffic Mode / radar lead, EV6 / Sportage / i30 / Ioniq 5 PE / Volt /
+XT5 / Ford Lightning fixes, the Volvo cleanup and VW's Chronos 1.1. Our hooks all merged by themselves (card.py
+untouched; carcontroller.py, longitudinal_planner.py, hardwared.py, owner.py, feature_settings_owner.py,
+models/manager.py). Galaxy parity unchanged; nothing for StarView to port (starviewd's Software page reads only fields
+upstream kept; the iPhone route is for upstream's iPhone companion). No fork fix is fixed upstream (no new params;
+modeld.py, controlsd.py, power_monitoring.py, uploader.py, custom.capnp, map_source.py untouched). Tests here: our 494
+StarView tests pass and the same 11 fail as on the unmerged branch (no raylib_nb or compiled solver here); navigation,
+updater, uploader, Low Speed Smoothing and modeld start-up tests 665 pass (2 need the solver, the same before); the
+Toyota door and door-safety tests pass.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -474,7 +501,8 @@ Paths are under `openpilot/` unless noted.
    `navigation/relay.py` sends Mapbox requests through the tablet when the comma has no internet (since Nov 16 it wraps
    upstream's pooled session; Google's requests never go through the tablet, its relay passes Mapbox only). Since Nov 24
    our additions to upstream's route_engine / owner / runtime / google_places are in `starview/nav_routes.py`, called
-   from one-line hooks; runtime.py keeps the live-traffic refresh's state in its update loop.
+   from one-line hooks; runtime.py keeps the live-traffic refresh's state in its update loop (since Dec 11 never on a route
+   upstream's iPhone companion sent).
 8. GPU icon state + quiet mode while the big model loads (patch 13): starviewd `ChestnutState`, `gpu_quiet_tick`.
 9. Satellite reports for the tablet's GPS card (patch 15): `starview/compat.py` passes only `ubloxGnss.satReport`.
 10. Lane-change nudge strength from the tablet (patch 18): `starview/nudge.py`, applied by `starview/lanes.py`

@@ -37,7 +37,7 @@ from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SE
 
 from openpilot.starpilot.longitudinal.profile_document import (
   ACCELERATION_SPEEDS_MPH, CURVE_BOUNDS,
-  DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, PERSONALITY_PROFILES_PARAM, default_personality_profiles, FOLLOWING_SPEEDS_MPH, is_truck_fingerprint,
+  DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, PERSONALITY_PROFILES_PARAM, default_personality_profiles, FOLLOWING_SPEEDS_MPH, is_ev_fingerprint, is_truck_fingerprint,
   personality_reference_curves, serialize_personality_profiles,
   synchronise_profile_document_enabled,
 )
@@ -1176,7 +1176,8 @@ class FeatureSettingsOwner:
       force_enabled, _, _ = self._value("ForceStops")
       rows.append(self._bool_row(
         "ForceStops", "Enhanced Stops", allowed or (force_enabled == "1" and self.authority("preferences")),
-        reason="Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue."))
+        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue."
+                if system_long else "Inactive with factory cruise. Enhanced Stops requires StarPilot longitudinal control.")))
       offset_row = self._number_row("ForceStopDistanceOffset", "Stop Distance Adjustment", allowed and force_enabled == "1")
       rows.append(replace(offset_row, default_reset_available=allowed and parked and offset_row.step > 0,
                           reason="Positive values stop farther forward; negative values stop earlier"))
@@ -1309,7 +1310,7 @@ class FeatureSettingsOwner:
         if config["preset"] == "custom" and valid:
           curve = config["curve"]
           cp = self.vehicle_params()
-          ev = cp is not None and cp.transmissionType == car.CarParams.TransmissionType.direct
+          ev = (cp is not None and cp.transmissionType == car.CarParams.TransmissionType.direct) or is_ev_fingerprint(self.vehicle_fingerprint())
           truck = is_truck_fingerprint(self.vehicle_fingerprint() or "") and not ev
           if name != "traffic":
             default_curve = personality_reference_curves(ev, truck)[name][category]
