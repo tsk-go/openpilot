@@ -8,7 +8,11 @@
   - main key: private key in the environment variable `GIT_SIGNING_KEY_B64` (base64 of the OpenSSH private key file;
     Claude Code cloud sessions), fingerprint `SHA256:ituxS1NO/VJowXXhvOv/nUdnZQYSQkHbkSL4fQIDC2E`.
   - "StarView chat" key: `~/.ssh/chat_signing` in the owner's claude.ai StarView chat workspace (no environment
-    variables there), fingerprint `SHA256:98d19r36BEJtwbf8sddMlMqnjrmEf1dEHMqNcT3u9ww`.
+    variables there), fingerprint `SHA256:W5HYjuUyKm4g6UWYUJfwsNy6nvXz7n5hdxyj2Xt5iBo`. A new key on Dec 11: the chat's first one
+    (`SHA256:98d19r36BEJtwbf8sddMlMqnjrmEf1dEHMqNcT3u9ww`) was lost when its workspace was reset; it no longer signs, and the hook
+    keeps its public half in `allowed_signers` so the commits it signed still check. If the workspace loses the key
+    again, make a new one there, the owner adds it on GitHub as a Signing Key, and it replaces this one here and in
+    both repos' hooks.
   Set it up once per session (in the chat: skip the `printf` line and use `chat_signing` instead of `claude_signing`):
   ```
   mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -16,7 +20,7 @@
   ssh-keygen -y -f ~/.ssh/claude_signing > ~/.ssh/claude_signing.pub
   printf 'cmc686@gmail.com %s\ncmc686@gmail.com %s\n' \
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFgAaE174fTZQ1Z9Ks/WMMnBHjM3lUsvrsvamI7ZrNXL" \
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGAojto2C+2H/F8PZ7pC8QIrNzCzuVbYf11rVhZub9UH" > ~/.ssh/allowed_signers
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN5cEu1nPKAS5PgmMg8Qh68NwuF4hopwHpSWolky/Swq" > ~/.ssh/allowed_signers
   git config gpg.format ssh && git config gpg.ssh.program ssh-keygen
   git config user.signingkey ~/.ssh/claude_signing.pub && git config gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
   git config commit.gpgsign true && git config tag.gpgsign true

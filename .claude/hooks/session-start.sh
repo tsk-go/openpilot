@@ -16,8 +16,11 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 # Both are Signing Keys on the tsk-go GitHub account; only these two may sign here.
 MAIN_PUB="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFgAaE174fTZQ1Z9Ks/WMMnBHjM3lUsvrsvamI7ZrNXL"   # private key: GIT_SIGNING_KEY_B64
 MAIN_FP="SHA256:ituxS1NO/VJowXXhvOv/nUdnZQYSQkHbkSL4fQIDC2E"
-CHAT_PUB="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGAojto2C+2H/F8PZ7pC8QIrNzCzuVbYf11rVhZub9UH"   # "StarView chat": ~/.ssh/chat_signing
-CHAT_FP="SHA256:98d19r36BEJtwbf8sddMlMqnjrmEf1dEHMqNcT3u9ww"
+CHAT_PUB="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN5cEu1nPKAS5PgmMg8Qh68NwuF4hopwHpSWolky/Swq"   # "StarView chat": ~/.ssh/chat_signing
+CHAT_FP="SHA256:W5HYjuUyKm4g6UWYUJfwsNy6nvXz7n5hdxyj2Xt5iBo"
+# The chat's first key (until Dec 11, lost when its workspace was reset): no longer signs, kept in allowed_signers so
+# `git log --show-signature` still checks the commits it signed.
+OLD_CHAT_PUB="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGAojto2C+2H/F8PZ7pC8QIrNzCzuVbYf11rVhZub9UH"
 g() { git -C "$REPO" config "$@"; }
 
 block() {
@@ -52,7 +55,7 @@ fi
 
 FP="$(ssh-keygen -lf "$KEY.pub" | awk '{print $2}')"
 [ "$FP" = "$WANT" ] || block "$KEY is $FP, not the owner's $WANT."
-printf 'cmc686@gmail.com %s\ncmc686@gmail.com %s\n' "$MAIN_PUB" "$CHAT_PUB" > "$HOME/.ssh/allowed_signers"
+printf 'cmc686@gmail.com %s\ncmc686@gmail.com %s\ncmc686@gmail.com %s\n' "$MAIN_PUB" "$CHAT_PUB" "$OLD_CHAT_PUB" > "$HOME/.ssh/allowed_signers"
 
 g user.name tsk-go
 g user.email cmc686@gmail.com
