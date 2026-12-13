@@ -307,8 +307,6 @@ class CarInterface(CarInterfaceBase):
     apply_defaults(ret)
     from opendbc.car.toyota.ars510_preferences import configure_radar
     configure_radar(ret)
-    from opendbc.car.toyota import starview_eps  # fork
-    starview_eps.configure(ret, candidate)  # fork: the flashed Sienna EPS's limit (starview_eps.py)
     return ret
 
   @staticmethod

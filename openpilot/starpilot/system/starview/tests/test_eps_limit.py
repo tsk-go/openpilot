@@ -104,6 +104,20 @@ def test_the_lateral_controller_may_ask_for_the_limit(files):
   assert Plain(cp.as_reader(), None, 0.01).steer_max == 1.0
 
 
+def test_always_on_lateral_still_qualifies(files):
+  # Dec 13: the limit in two spare CarParams.flags bits made Toyota AOL's flag check refuse the van (AOL only came on
+  # with cruise set). The CarParams card builds for the van must still pass it, at every limit.
+  from opendbc.car.toyota.interface import CarInterface
+  from openpilot.starpilot.car.toyota import aol
+  for saved in ("2000", "1600", "1500"):
+    Path(starview_eps.SETTING).write_text(saved)
+    cp = CarInterface.get_params(CAR.TOYOTA_SIENNA_4TH_GEN, {0: {}, 1: {}, 2: {}}, [], False, False, False)
+    cp.secOcKeyAvailable = True
+    reader = cp.as_reader()
+    assert starview_eps.limit(reader) == int(saved)
+    assert aol.secoc_qualified(reader), saved
+
+
 def test_the_hooks_are_in_place():
   latcontrol = (OPENPILOT / "selfdrive/controls/lib/latcontrol.py").read_text()
   assert ("    self.steer_max = 1.0\n    from opendbc.car.toyota import starview_eps  # fork\n" +

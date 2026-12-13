@@ -49,7 +49,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
-  interface, carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
+  carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
 - Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`, `test_starview_eps.py`,
   `opendbc/safety/tests/test_toyota_starview.py` - on upstream's fixtures where they
@@ -962,9 +962,11 @@ Paths are under `openpilot/` unless noted.
     1600 -> 1800 -> 2000). The van's EPS (8965B4509100) now has both LKA caps at 2000, its over-limit fault at 2000
     (claude/sienna-steering-torque-limit.md); before, openpilot at 2000 made the stock EPS fault (LKA_STATE 25) and drop
     steering for 2 s (Oct 28). `opendbc/car/toyota/starview_eps.py`: the limit (1500 / 1600 / 1800 / 2000) is
-    /data/starview/eps_limit, no file = 2000, TOYOTA_SIENNA_4TH_GEN with torque steering only; `configure` (the last
-    line of the toyota interface's `_get_params`) puts it in CarParams.flags bits 29 - 30 (no ToyotaFlags member uses
-    them; a test checks), so card and controlsd use the same limit all drive. The scale stays 1500 = 1.0 torque (every
+    /data/starview/eps_limit, no file = 2000, TOYOTA_SIENNA_4TH_GEN with torque steering only; card's CarController and
+    controlsd's lateral controller each read it once as they start, and nothing goes into CarParams (patch 94, the
+    same day: it first rode in CarParams.flags bits 29 - 30, and Toyota AOL's `aol.secoc_qualified` refuses any flag bit
+    it doesn't know - owner: "Aol stopped working it only engaged after pressing set"; the test
+    `test_eps_limit.test_always_on_lateral_still_qualifies` runs that check at every limit). The scale stays 1500 = 1.0 torque (every
     tune, learned torque, FLM and Auto Learn record keeps its meaning): `latcontrol.py` gets `steer_max` = limit / 1500
     (1.33), the Toyota carcontroller's torque limiter gets `starview_eps.Limits` (its params with STEER_MAX = the
     limit) - the scaling lines stay upstream's; rates 15 up / 25 down and the 350 allowance over the EPS's measured

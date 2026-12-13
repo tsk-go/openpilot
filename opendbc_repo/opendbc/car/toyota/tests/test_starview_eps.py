@@ -1,5 +1,5 @@
-"""The flashed Sienna EPS's steering limit (starview_eps.py): which cars, the setting, CarParams.flags, the car
-controller's cap with the 1500 scale kept, the fallback, and the hook lines in upstream's files."""
+"""The flashed Sienna EPS's steering limit (starview_eps.py): which cars, the setting, CarParams left as upstream's,
+the car controller's cap with the 1500 scale kept, the fallback, and the hook lines in upstream's files."""
 import json
 import os
 from pathlib import Path
@@ -28,10 +28,19 @@ def params(car):
   return CarInterface.get_params(car, {0: {}, 1: {}, 2: {}}, [], False, False, False)
 
 
-def test_flag_bits_are_free():
+def test_carparams_stay_upstreams(files):
+  # Dec 13: the limit rode in two spare CarParams.flags bits, and Toyota AOL (which refuses flag bits it doesn't
+  # know) switched off. Nothing of ours goes into CarParams: same bytes whatever the setting.
+  built = {}
+  for saved in ("1500", "2000"):
+    Path(starview_eps.SETTING).write_text(saved)
+    built[saved] = params(CAR.TOYOTA_SIENNA_4TH_GEN).to_bytes()
+  assert built["1500"] == built["2000"]
+  cp = params(CAR.TOYOTA_SIENNA_4TH_GEN)
+  known = 0
   for flag in ToyotaFlags:
-    assert not int(flag) & starview_eps.FLAG_MASK, flag
-  assert starview_eps.FLAG_MASK < 1 << 32           # CarParams.flags is UInt32
+    known |= int(flag)
+  assert int(cp.flags) & ~known == 0
 
 
 def test_only_the_4th_gen_sienna_gets_more(files):
@@ -40,7 +49,7 @@ def test_only_the_4th_gen_sienna_gets_more(files):
   assert starview_eps.limit(cp) == starview_eps.DEFAULT == 2000      # no file: the owner's default
   for car in (CAR.TOYOTA_RAV4_PRIME, CAR.TOYOTA_SIENNA, CAR.TOYOTA_COROLLA_TSS2, CAR.TOYOTA_CAMRY_TSS2):
     other = params(car)
-    assert starview_eps.limit(other) == 1500 and not other.flags & starview_eps.FLAG_MASK, car
+    assert starview_eps.limit(other) == 1500, car
     assert starview_eps.steer_max(other) == 1.0
 
 
@@ -106,7 +115,7 @@ def test_a_fault_just_above_1500_falls_back_for_good(files):
   note = wait_for_note()
   assert note["limit"] == 2000 and note["command"] == 0
   assert starview_eps.setting() == 1500             # the next start too
-  assert params(CAR.TOYOTA_SIENNA_4TH_GEN).flags & starview_eps.FLAG_MASK == 0
+  assert starview_eps.limit(params(CAR.TOYOTA_SIENNA_4TH_GEN)) == 1500
 
 
 def test_faults_that_are_not_the_limit_change_nothing(files):
@@ -125,9 +134,7 @@ def test_faults_that_are_not_the_limit_change_nothing(files):
 
 def test_the_hooks_are_in_place():
   interface = (TOYOTA / "interface.py").read_text()
-  # the last thing _get_params does, after every other flag is set
-  assert ("    starview_eps.configure(ret, candidate)  # fork: the flashed Sienna EPS's limit (starview_eps.py)\n" +
-          "    return ret\n\n  @staticmethod\n  def init(") in interface
+  assert "starview_eps" not in interface     # CarParams are upstream's (test_carparams_stay_upstreams)
   controller = (TOYOTA / "carcontroller.py").read_text()
   assert ("    self.params = CarControllerParams(self.CP)\n    from opendbc.car.toyota import starview_eps  # fork\n" +
           "    self.eps_limits = starview_eps.Limits(self.CP, self.params)") in controller

@@ -5,9 +5,11 @@ over-limit fault, and the output clamp); the over-limit fault still fires, at th
 it, on TOYOTA_SIENNA_4TH_GEN with torque steering only - every other car keeps 1500:
 
 - The limit (1500 / 1600 / 1800 / 2000) is /data/starview/eps_limit, written by Galaxy's Driving controls row
-  (starview/eps_limit.py; parked only, used from the next start). No file = 2000.
-- configure() puts it in CarParams.flags (two bits no ToyotaFlags member uses), so card's CarController and
-  controlsd's lateral controller use the same limit for the whole drive.
+  (starview/eps_limit.py; parked only, used from the next start). No file = 2000. card's CarController and controlsd's
+  lateral controller each read it once as they start. CarParams stay upstream's: the limit is never stored there -
+  Dec 13 it was, in two spare CarParams.flags bits, and Toyota AOL's checks (starpilot/car/toyota/aol.py refuses any
+  flag bit it doesn't know) switched Always On Lateral off. If the two ever read different values (the file changed
+  in between), either the car caps lower than the controller asks or the controller asks less: both safe.
 - The scale stays 1500 = 1.0 torque, so every tune, learned torque value and Auto Learn record keeps its meaning: the
   lateral controller may go up to limit / 1500 (steer_max, 1.33 at 2000) and the car controller's cap is the limit
   (Limits, in place of CarControllerParams for the torque limiter only). The rate limits (15 up / 25 down a frame) and
@@ -27,8 +29,6 @@ import time
 STOCK = 1500
 LIMITS = (STOCK, 1600, 1800, 2000)          # by flag code 0 - 3
 DEFAULT = 2000                               # the owner's choice, Dec 13: the full limit from the first drive
-FLAG_SHIFT = 29
-FLAG_MASK = 3 << FLAG_SHIFT                  # CarParams.flags bits 29 and 30 (checked unused by a test)
 SETTING = "/data/starview/eps_limit"
 FAULT_NOTE = "/data/starview/eps_limit_fault.json"
 FAULT_FRAMES = 20                            # 0.2 s at 100 Hz: the stock EPS faulted within a few frames (Oct 28)
@@ -70,18 +70,10 @@ def save(value: int) -> bool:
   return setting() == value
 
 
-def configure(ret, candidate) -> None:
-  """CarInterface._get_params' hook: the drive's limit into CarParams.flags."""
-  ret.flags = int(ret.flags) & ~FLAG_MASK
-  if supported(ret, candidate):
-    ret.flags |= LIMITS.index(setting()) << FLAG_SHIFT
-
-
 def limit(CP) -> int:
+  """This drive's limit: the setting on the 4th-gen Sienna, else 1500. Read when card / controlsd start."""
   try:
-    if str(CP.brand) != "toyota":
-      return STOCK
-    return LIMITS[(int(CP.flags) & FLAG_MASK) >> FLAG_SHIFT]
+    return setting() if str(CP.brand) == "toyota" and supported(CP) else STOCK
   except Exception:
     return STOCK
 
