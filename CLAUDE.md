@@ -48,8 +48,10 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
-  `opendbc_repo/opendbc/car/toyota/starview_doors.py`; panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
-- Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`,
+  `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
+  interface, carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
+  feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
+- Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`, `test_starview_eps.py`,
   `opendbc/safety/tests/test_toyota_starview.py` - on upstream's fixtures where they
   help. Upstream's test files change only where they must fake one of our names (test_uploader_preferences'
   namespace, the modeld startup tests). Each hook has a test that it is in place.
@@ -385,7 +387,8 @@ Never rebase or force-push for a sync: the local commits must be kept as they ar
 # Panda firmware (ours, not upstream's)
 
 This fork ships its own panda firmware: its Toyota safety lets through the 4th-gen Sienna's UDS door lock / unlock
-frames (fork history 29) and StarLock's lock-state reads (fork history 33). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
+frames (fork history 29) and StarLock's lock-state reads (fork history 33), and allows a steering command up to 2000
+on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
 that lands upstream's images there silently removes the door lock.
 
@@ -400,7 +403,8 @@ that lands upstream's images there silently removes the door lock.
   Then commit `panda/board/obj/*.bin.signed`, `gitversion.h`, `version`. Don't change the bootstubs.
 - Before committing, check the safety change is still in the merged source (`TOYOTA_STARVIEW_DOOR_START` /
   `TOYOTA_STARVIEW_DOOR_RETURN` used in `toyota_tx_hook`'s 0x750 block in `opendbc_repo/opendbc/safety/modes/toyota.h`;
-  the frame lists are in `toyota_starview.h`, macros so the image is the one built when they sat in toyota.h), and that
+  the frame lists are in `toyota_starview.h`, macros so the image is the one built when they sat in toyota.h), and
+  `TOYOTA_STARVIEW_MAX_TORQUE(1500)` as `.max_torque` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
@@ -953,6 +957,31 @@ Paths are under `openpilot/` unless noted.
     confidence" - a smooth bar in a pill, the owner's pick of the mock-ups (StarView 2.93.0, released Dec 9,
     starview-data `main` `8df9b47`). Tests:
     `starview/tests/test_confidence.py` (also that upstream's lines are still the copied ones, and a real data socket).
+55. The flashed Sienna EPS's steering limit (patch 93, Dec 13; owner: "Eps steering torque limits was flashed from 1500 to
+    2,000 let's change it also in panda in everywhere it has the limits"; first drive straight at 2000, his choice over
+    1600 -> 1800 -> 2000). The van's EPS (8965B4509100) now has both LKA caps at 2000, its over-limit fault at 2000
+    (claude/sienna-steering-torque-limit.md); before, openpilot at 2000 made the stock EPS fault (LKA_STATE 25) and drop
+    steering for 2 s (Oct 28). `opendbc/car/toyota/starview_eps.py`: the limit (1500 / 1600 / 1800 / 2000) is
+    /data/starview/eps_limit, no file = 2000, TOYOTA_SIENNA_4TH_GEN with torque steering only; `configure` (the last
+    line of the toyota interface's `_get_params`) puts it in CarParams.flags bits 29 - 30 (no ToyotaFlags member uses
+    them; a test checks), so card and controlsd use the same limit all drive. The scale stays 1500 = 1.0 torque (every
+    tune, learned torque, FLM and Auto Learn record keeps its meaning): `latcontrol.py` gets `steer_max` = limit / 1500
+    (1.33), the Toyota carcontroller's torque limiter gets `starview_eps.Limits` (its params with STEER_MAX = the
+    limit) - the scaling lines stay upstream's; rates 15 up / 25 down and the 350 allowance over the EPS's measured
+    torque unchanged (2000 takes 1.33 s from 0). Fallback: a temporary steering fault within 0.2 s of a command above
+    1500 with the wheel under 90 deg/s (the over-limit fault fires on the command alone) -> 1500 for the rest of the
+    drive, the setting written back to 1500 and /data/starview/eps_limit_fault.json for Galaxy's row (a stock EPS again,
+    e.g. a dealer update, faults once and stays at 1500). Galaxy: Driving controls › Steering & Torque, "Steering force
+    limit" (Stock (1500) / 1600 / 1800 / 2000) under Low Speed Smoothing, `starview/eps_limit.py`, parked only, from the
+    next start; the tablet draws it from Galaxy's catalog. Panda: `TOYOTA_STARVIEW_MAX_TORQUE` in toyota_starview.h,
+    2000 for SecOC Toyotas with EPS factor 73 (RAV4 Prime, Yaris SecOC, 4th-gen Sienna) - the panda can't tell the
+    Sienna by its safety param, and an alternative-experience bit would end AOL (toyota_aol.h wants exactly 32; 124
+    exact checks in Python too); openpilot only goes above 1500 on the Sienna. Untouched: the LTA path, Low Speed
+    Smoothing's thresholds, torqued (it learns from |torque| <= 0.5), FLM's assist (it skips frames above 1.0; GM /
+    Ioniq only). The tablet's torque shading (OverlayView / LaneTracks) still reads full at 1500. Tests:
+    `opendbc/car/toyota/tests/test_starview_eps.py`, `starview/tests/test_eps_limit.py`, the two SecOC torque classes in
+    `opendbc/safety/tests/test_toyota_starview.py` (upstream's whole motor-torque set at 2000, and 1500 for another EPS
+    factor). Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

@@ -1016,6 +1016,8 @@ class FeatureSettingsOwner:
         rows.append(self._highway_smoothing_row(configurable))
       from openpilot.starpilot.lateral import low_speed_smoothing  # tsk-go: Sienna only
       rows.extend(low_speed_smoothing.rows(self, configurable))
+      from openpilot.starpilot.system.starview import eps_limit  # fork: the flashed Sienna EPS
+      rows.extend(eps_limit.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
       if setup_row is not None:
         rows.append(setup_row)
@@ -1411,6 +1413,9 @@ class FeatureSettingsOwner:
     if key == "starview:low_speed_smoothing":  # tsk-go: Sienna only
       from openpilot.starpilot.lateral import low_speed_smoothing
       return low_speed_smoothing.apply(self, request)
+    if key == "starview:eps_limit":  # fork: the flashed Sienna EPS
+      from openpilot.starpilot.system.starview import eps_limit  # fork
+      return eps_limit.apply(self, request)  # fork
     if key == 'LateralControllerSelection':
       return self.controller.apply(request)
     if key == SETUP_ACTION:

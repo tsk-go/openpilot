@@ -3,7 +3,7 @@
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/toyota_aol.h"
-#include "opendbc/safety/modes/toyota_starview.h"  // fork: StarView's door frames
+#include "opendbc/safety/modes/toyota_starview.h"  // fork: StarView's door frames and the flashed Sienna EPS's torque ceiling
 
 // Stock longitudinal
 #define TOYOTA_BASE_TX_MSGS \
@@ -396,7 +396,7 @@ static void toyota_rx_hook(const CANPacket_t *msg) {
 
 static bool toyota_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits TOYOTA_TORQUE_STEERING_LIMITS = {
-    .max_torque = 1500,
+    .max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),  // fork: 2000 for the flashed Sienna EPS (toyota_starview.h)
     .max_rate_up = 15,          // ramp up slow
     .max_rate_down = 25,        // ramp down fast
     .max_torque_error = 350,    // max torque cmd in excess of motor torque

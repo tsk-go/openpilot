@@ -1,9 +1,15 @@
 """StarView's door frames in the Toyota safety (modes/toyota_starview.h, fork patches 46-49 and 53): the start frames
 behind upstream's stationary gate, the hand-back and lock-state read frames always (relay fine), nothing else. Moved
 here from test_toyota.py's TestToyotaSafetyBase so upstream's file stays as it is; they run on every Toyota safety
-variant test_toyota.py runs (as they did there), and only ours - upstream's own run in test_toyota.py."""
+variant test_toyota.py runs (as they did there), and only ours - upstream's own run in test_toyota.py.
+
+Also the flashed Sienna EPS's torque ceiling (TOYOTA_STARVIEW_MAX_TORQUE): 2000 on a SecOC Toyota with EPS factor 73,
+with upstream's whole torque test set (rate up / down, real-time limit, the 350 allowance over the measured torque,
+the steer request cut) - and 1500 as before everywhere else (upstream's TestToyotaSafetyTorque checks that one)."""
 import unittest
 
+import opendbc.safety.tests.common as common
+from opendbc.car.toyota.values import ToyotaSafetyFlags
 from opendbc.safety.tests import test_toyota
 
 
@@ -78,6 +84,39 @@ for _name, _cls in _variants():
   _hidden = {test: None for test in dir(_cls) if test.startswith("test") and test not in OURS}
   globals()[_name + "StarView"] = type(_name + "StarView", (StarViewDoorFrames, _cls), _hidden)
 del _name, _cls, _hidden
+
+
+class TestToyotaSecOcFlashedEpsTorque(test_toyota.TestToyotaSecOcSafety, common.MotorTorqueSteeringSafetyTest,
+                                      common.SteerRequestCutSafetyTest):
+  """The 4th-gen Sienna's SecOC profile: up to 2000, every other torque limit as upstream's TestToyotaSafetyTorque."""
+  MAX_RATE_UP = 15
+  MAX_RATE_DOWN = 25
+  MAX_TORQUE_LOOKUP = [0], [2000]
+  MAX_RT_DELTA = 450
+  MAX_TORQUE_ERROR = 350
+  TORQUE_MEAS_TOLERANCE = 1
+  MIN_VALID_STEERING_FRAMES = 17
+  MAX_INVALID_STEERING_FRAMES = 1
+
+
+class TestToyotaSecOcOtherEpsFactorTorque(TestToyotaSecOcFlashedEpsTorque):
+  """A SecOC profile with another EPS factor keeps the stock 1500."""
+  EPS_SCALE = 88
+  MAX_TORQUE_LOOKUP = [0], [1500]
+
+  @property
+  def SAFETY_PARAM(self):
+    return self.EPS_SCALE | ToyotaSafetyFlags.SECOC
+
+
+# Only the torque tests in these two: upstream's SecOC set runs as it is in test_toyota.py.
+_TORQUE = {test for mixin in (common.MotorTorqueSteeringSafetyTest, common.SteerRequestCutSafetyTest)
+           for test in dir(mixin) if test.startswith("test")}
+for _cls in (TestToyotaSecOcFlashedEpsTorque, TestToyotaSecOcOtherEpsFactorTorque):
+  for _test in dir(test_toyota.TestToyotaSecOcSafety):
+    if _test.startswith("test") and _test not in _TORQUE:
+      setattr(_cls, _test, None)
+del _cls, _test
 
 
 if __name__ == "__main__":

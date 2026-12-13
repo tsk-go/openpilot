@@ -91,6 +91,8 @@ class CarController(CarControllerBase):
     self.rav4h_filter_input = None
     self.advert_filter_input = None
     self.params = CarControllerParams(self.CP)
+    from opendbc.car.toyota import starview_eps  # fork
+    self.eps_limits = starview_eps.Limits(self.CP, self.params)  # fork: the flashed Sienna EPS's cap (starview_eps.py)
     self.last_torque = 0
     self.last_angle = 0
     self.alert_active = False
@@ -279,7 +281,7 @@ class CarController(CarControllerBase):
     new_torque = int(round(actuators.torque * self.params.STEER_MAX))
     if _projection is not None:
       _projection.input(new_torque, self.params.STEER_MAX, self.last_torque, CS.out.steeringTorqueEps, self.params, limiter='measured')
-    apply_torque = apply_meas_steer_torque_limits(new_torque, self.last_torque, CS.out.steeringTorqueEps, self.params)
+    apply_torque = apply_meas_steer_torque_limits(new_torque, self.last_torque, CS.out.steeringTorqueEps, self.eps_limits)  # fork
 
     # Steering-rate fault prevention
     self.steer_rate_counter, apply_steer_req = common_fault_avoidance(
@@ -304,6 +306,7 @@ class CarController(CarControllerBase):
                                                        CC.latActive, self.params.ANGLE_LIMITS)
 
     self.last_torque = apply_torque
+    self.eps_limits.note(CS, apply_torque)  # fork: back to 1500 if the EPS refuses more
 
     # toyota can trace shows STEERING_LKA at 42Hz, with counter adding alternatively 1 and 2;
     # sending it at 100Hz seem to allow a higher rate limit, as the rate limit seems imposed

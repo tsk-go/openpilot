@@ -11,6 +11,8 @@ class LatControl(ABC):
 
     # we define the steer torque scale as [-1.0...1.0]
     self.steer_max = 1.0
+    from opendbc.car.toyota import starview_eps  # fork
+    self.steer_max = starview_eps.steer_max(CP, self.steer_max)  # fork: 2000 / 1500 on the flashed Sienna EPS
 
   @abstractmethod
   def update(self, active: bool, CS, VM, params, steer_limited_by_safety: bool, desired_curvature: float, curvature_limited: bool, lat_delay: float):
