@@ -43,8 +43,8 @@
 
 Owner, Dec 14, after it was confirmed on the road: "it's working perfectly fine ... this should never be touched". The
 van's EPS is flashed to take 2250, and openpilot uses it (fork history 55, patches 93 - 95; Dec 13, 11:44 pm drive:
-commands at 2250 for 3.7 s, no fault, no fallback, Always On Lateral working). Known good: `63200811`, tag
-`sienna-eps-2250`. Rules for every session:
+commands at 2250 for 3.7 s, no fault, no fallback, Always On Lateral working). Known good: `63200811` (the
+protection itself: the commit after it). Rules for every session:
 - Never change any of it unless the owner asks for that change in the same session - no clean-ups, refactors, renames,
   "improvements", moving it, or folding it into upstream code: `opendbc_repo/opendbc/car/toyota/starview_eps.py`
   (LIMITS, DEFAULT 2250, FALLBACKS, the 1500 scale), its hook lines in the Toyota `carcontroller.py` and
