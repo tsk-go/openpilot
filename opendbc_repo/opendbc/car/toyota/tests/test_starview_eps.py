@@ -178,3 +178,37 @@ def test_the_hooks_are_in_place():
   # the scale lines stay upstream's: 1.0 torque = params.STEER_MAX = 1500
   assert "new_torque = int(round(actuators.torque * self.params.STEER_MAX))" in controller
   assert "new_actuators.torque = apply_torque / self.params.STEER_MAX" in controller
+
+
+PROTECTED = ("The Sienna's steering limit was confirmed on the road (Dec 13: 2250, no faults, Always On Lateral " +
+             "working). Owner, Dec 14: never change it unless he asks for it in that session - see CLAUDE.md, " +
+             "'Protected: the Sienna's steering limit'. If upstream changed this, keep ours and stop and ask the " +
+             "owner; don't edit this test to make it pass.")
+
+
+def test_the_confirmed_setup_is_kept(files):
+  # Every value the working setup rests on, ours and the upstream ones under it, in one place.
+  assert starview_eps.STOCK == 1500, PROTECTED
+  assert starview_eps.LIMITS == (1500, 1600, 1800, 2000, 2250), PROTECTED
+  assert starview_eps.DEFAULT == 2250, PROTECTED
+  assert starview_eps.FALLBACKS == (2000, 1500), PROTECTED
+  assert (starview_eps.FAULT_FRAMES, starview_eps.FAULT_RATE_DEG) == (20, 90.), PROTECTED
+  assert 'SETTING = "/data/starview/eps_limit"' in (TOYOTA / "starview_eps.py").read_text(), PROTECTED
+  # upstream's scale and limiter under it: 1.0 torque = 1500, 15 up / 25 down, 350 over the measured torque
+  cp = params(CAR.TOYOTA_SIENNA_4TH_GEN)
+  car = CarControllerParams(cp)
+  assert (CarControllerParams.STEER_MAX, car.STEER_DELTA_UP, car.STEER_DELTA_DOWN, car.STEER_ERROR_MAX) == \
+    (1500, 15, 25, 350), PROTECTED
+  assert starview_eps.limit(cp) == 2250 and starview_eps.steer_max(cp) == 1.5, PROTECTED
+  # the panda: 2250 for SecOC Toyotas with EPS factor 73, upstream's torque limits beside it
+  safety = TOYOTA.parents[1] / "safety/modes"
+  assert ("#define TOYOTA_STARVIEW_MAX_TORQUE(stock) ((toyota_secoc && (toyota_dbc_eps_torque_factor == 73)) ? 2250 : " +
+          "(stock))") in (safety / "toyota_starview.h").read_text(), PROTECTED
+  toyota_h = (safety / "toyota.h").read_text()
+  limits = toyota_h[toyota_h.index("TOYOTA_TORQUE_STEERING_LIMITS = {"):]
+  limits = limits[:limits.index("};")]
+  for line in (".max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),", ".max_rate_up = 15,", ".max_rate_down = 25,",
+               ".max_torque_error = 350,", ".max_rt_delta = 450,", ".type = TorqueMotorLimited,"):
+    assert line in limits, (line, PROTECTED)
+  # nothing of ours in CarParams: Toyota AOL refuses flag bits it doesn't know (Dec 13, patch 94)
+  assert "starview_eps" not in (TOYOTA / "interface.py").read_text(), PROTECTED

@@ -39,6 +39,29 @@
   Upstream has no `.claude` folder but its `.gitignore` ignores `.claude/`, so the two files are tracked with
   `git add -f` (like `panda/board/obj`): changes to them need `git add -f` too.
 
+# Protected: the Sienna's steering limit (owner, Dec 14)
+
+Owner, Dec 14, after it was confirmed on the road: "it's working perfectly fine ... this should never be touched". The
+van's EPS is flashed to take 2250, and openpilot uses it (fork history 55, patches 93 - 95; Dec 13, 11:44 pm drive:
+commands at 2250 for 3.7 s, no fault, no fallback, Always On Lateral working). Known good: `63200811`, tag
+`sienna-eps-2250`. Rules for every session:
+- Never change any of it unless the owner asks for that change in the same session - no clean-ups, refactors, renames,
+  "improvements", moving it, or folding it into upstream code: `opendbc_repo/opendbc/car/toyota/starview_eps.py`
+  (LIMITS, DEFAULT 2250, FALLBACKS, the 1500 scale), its hook lines in the Toyota `carcontroller.py` and
+  `selfdrive/controls/lib/latcontrol.py`, `TOYOTA_STARVIEW_MAX_TORQUE` (2250) in `safety/modes/toyota_starview.h` and
+  its `.max_torque` line in `toyota.h`, Galaxy's row `starview/eps_limit.py`, and the tests' expected values.
+- Never put anything of ours into CarParams (flags, safetyParam, alternativeExperience): Toyota AOL refuses what it
+  doesn't know - that broke Always On Lateral on Dec 13 (patch 94).
+- `opendbc/car/toyota/tests/test_starview_eps.py::test_the_confirmed_setup_is_kept` pins all of it, and upstream's
+  limits under it (Toyota STEER_MAX 1500, rates 15 / 25, the 350 allowance, the panda's rt delta 450). If it fails -
+  above all after a sync - don't edit it to pass: keep ours, and stop and tell the owner what changed.
+- Every sync and every panda rebuild: `test_starview_eps.py`, `starview/tests/test_eps_limit.py` (AOL's own checks at
+  every limit) and `opendbc/safety/tests/test_toyota_starview.py` (the panda at 2250) must pass before anything is
+  pushed. If upstream touches Toyota's steering limits, `apply_meas_steer_torque_limits`, the Toyota carcontroller's
+  torque lines, `latcontrol.py`'s steer_max, AOL's `secoc_qualified` or `toyota_aol.h`, stop and ask the owner first.
+- Don't change the setting on the comma (/data/starview/eps_limit) either: the owner chooses it in Galaxy; only the
+  fallback writes it by itself (an EPS fault just above 2000 or 1500).
+
 # Staying close to upstream (hooks only)
 
 Owner, Nov 24: keep this fork as close to upstream as possible, so syncs meet few conflicts; fork fixes stay until
