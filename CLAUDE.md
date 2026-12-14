@@ -401,6 +401,34 @@ StarView tests pass and the same 11 fail as on the unmerged branch (no raylib_nb
 updater, uploader, Low Speed Smoothing and modeld start-up tests 665 pass (2 need the solver, the same before); the
 Toyota door and door-safety tests pass.
 
+Dec 14: synced `testing` up to upstream `testing` `562193e2` (183 commits, Dec 10 - 13; the first sync under "Protected:
+the Sienna's steering limit" - upstream touched protected files, so the owner was asked first: the Toyota AOL panda file
+and aol.py's AOL_WORDS gained the Avalon SmartDSU pedal profile 0xBC49 (the 4th-gen Sienna is 0x0849), the Toyota
+carcontroller an Avalon pedal ramp (not its torque lines), latcontrol_torque a 2018-Crosstrek-only trim; nothing of
+the Sienna's limit, its torque lines, `latcontrol.py` or `secoc_qualified`). One source conflict, both sides kept:
+controlsd.py - our Low Speed Smoothing line right after the model's desiredCurvature, then upstream's Prius TSS2 path
+reconciliation (`reconcile_prius_path`, Prius only; the two never both apply). Panda images rebuilt from the merged
+source (upstream changed Toyota for the Avalon profile, Tesla, GM / Volt and the bootstubs, which follow upstream;
+ours are upstream's + 232 bytes: the door frames' 212 and the 2250 ceiling's 20). mapd untouched. Brings speed signs
+read on the comma's DSP (a new sign proposal model), less CAN parsing in the driving loop, Extra Boost recovering the
+set speed on gentle bends (all cars), new params `OnroadScreenOffMinutes` (an on-road screen-off timer),
+`RetainCameraSaturation` (full road-camera colour) and `NAPNoPedalACCEnabled` (pre-AP Tesla), End Navigation in Quick
+Select, North Up / Heading Up for the comma's map overlay (StarView's own map has had both), a Bluetooth lateral
+disengage action and controller AOL toggles, Galaxy's live camera over WebRTC with an optional Cloudflare relay, route
+footage away from home, Sentry's redesigned events page, Theme Maker additions, the comma four's Small UI refresh
+("Operation Redshift") and Prius / Avalon / Tesla / Hyundai-Kia / Bolt / Subaru / Ram fixes. Our hooks merged by
+themselves (carcontroller.py, card.py, ui.py, webrtcd.py - upstream's start-up teardown still there,
+test_live_hold passes - longitudinal_planner.py, feature_settings_owner.py, models/manager.py). Galaxy parity
+unchanged; nothing for StarView to port. No fork fix is fixed upstream (custom.capnp's change is controller buttons,
+still no phone `GpsSource`; updated.py, power_monitoring.py, hardwared.py, uploader.py, modeld.py untouched;
+controlsd's change is the Prius). Tests here: the protected set passes (test_starview_eps with the guard,
+test_eps_limit's AOL checks at every limit, test_toyota_starview at 2250), and the guard was re-checked to fail on a
+changed panda rt delta, Toyota STEER_MAX or our default; our 502 StarView tests pass with the same 11 environment
+failures; the Toyota / lateral / AOL set has 2 new failures (EV6 gain and G70 damping tests) that fail the same on pure
+upstream; the x86 params library rebuilt for the new keys. When editing a .py file to check that a test catches it,
+run with PYTHONDONTWRITEBYTECODE=1 (or clear its __pycache__): put back within the same second, the stale compiled
+copy kept being imported and made the protected tests fail.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
