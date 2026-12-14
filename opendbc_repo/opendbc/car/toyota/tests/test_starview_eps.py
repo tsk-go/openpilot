@@ -32,10 +32,10 @@ def test_carparams_stay_upstreams(files):
   # Dec 13: the limit rode in two spare CarParams.flags bits, and Toyota AOL (which refuses flag bits it doesn't
   # know) switched off. Nothing of ours goes into CarParams: same bytes whatever the setting.
   built = {}
-  for saved in ("1500", "2000"):
+  for saved in ("1500", "2000", "2250"):
     Path(starview_eps.SETTING).write_text(saved)
     built[saved] = params(CAR.TOYOTA_SIENNA_4TH_GEN).to_bytes()
-  assert built["1500"] == built["2000"]
+  assert built["1500"] == built["2000"] == built["2250"]
   cp = params(CAR.TOYOTA_SIENNA_4TH_GEN)
   known = 0
   for flag in ToyotaFlags:
@@ -46,7 +46,7 @@ def test_carparams_stay_upstreams(files):
 def test_only_the_4th_gen_sienna_gets_more(files):
   cp = params(CAR.TOYOTA_SIENNA_4TH_GEN)
   assert cp.flags & ToyotaFlags.SECOC and cp.steerControlType == structs.CarParams.SteerControlType.torque
-  assert starview_eps.limit(cp) == starview_eps.DEFAULT == 2000      # no file: the owner's default
+  assert starview_eps.limit(cp) == starview_eps.DEFAULT == 2250      # no file: the owner's default
   for car in (CAR.TOYOTA_RAV4_PRIME, CAR.TOYOTA_SIENNA, CAR.TOYOTA_COROLLA_TSS2, CAR.TOYOTA_CAMRY_TSS2):
     other = params(car)
     assert starview_eps.limit(other) == 1500, car
@@ -54,7 +54,8 @@ def test_only_the_4th_gen_sienna_gets_more(files):
 
 
 @pytest.mark.parametrize("saved,expected", (("1500", 1500), ("1600\n", 1600), ("1800", 1800), ("2000", 2000),
-                                            ("2100", 1500), ("1700", 1500), ("lots", 1500), ("", 1500)))
+                                            ("2250", 2250), ("2100", 1500), ("2500", 1500), ("1700", 1500),
+                                            ("lots", 1500), ("", 1500)))
 def test_the_setting(files, saved, expected):
   Path(starview_eps.SETTING).write_text(saved)
   cp = params(CAR.TOYOTA_SIENNA_4TH_GEN)
@@ -71,12 +72,12 @@ def test_the_scale_stays_1500_and_the_cap_moves(files):
   cp = params(CAR.TOYOTA_SIENNA_4TH_GEN)
   controller = CarController(DBC[cp.carFingerprint], cp)
   assert controller.params.STEER_MAX == CarControllerParams.STEER_MAX == 1500    # 1.0 torque = 1500, as always
-  assert controller.eps_limits.STEER_MAX == 2000
+  assert controller.eps_limits.STEER_MAX == 2250
   assert (controller.eps_limits.STEER_DELTA_UP, controller.eps_limits.STEER_DELTA_DOWN,
           controller.eps_limits.STEER_ERROR_MAX) == (15, 25, 350)                     # rates and allowance unchanged
 
 
-@pytest.mark.parametrize("car,top", ((CAR.TOYOTA_SIENNA_4TH_GEN, 2000), (CAR.TOYOTA_RAV4_PRIME, 1500)))
+@pytest.mark.parametrize("car,top", ((CAR.TOYOTA_SIENNA_4TH_GEN, 2250), (CAR.TOYOTA_RAV4_PRIME, 1500)))
 def test_a_full_request_climbs_at_the_usual_rate_to_the_cap(files, car, top):
   cp = params(car)
   controller = CarController(DBC[cp.carFingerprint], cp)
@@ -88,7 +89,7 @@ def test_a_full_request_climbs_at_the_usual_rate_to_the_cap(files, car, top):
     seen.append(last)
   assert max(seen) == top
   assert all(b - a <= 15 for a, b in zip([0] + seen, seen, strict=False))
-  assert seen.index(top) == -(-top // 15) - 1                     # 1.33 s to 2000, 1 s to 1500
+  assert seen.index(top) == -(-top // 15) - 1                     # 1.5 s to 2250, 1 s to 1500
   assert top / controller.params.STEER_MAX == pytest.approx(request)   # what the car reports back, in the same scale
 
 
@@ -105,28 +106,60 @@ def wait_for_note():
   return None
 
 
-def test_a_fault_just_above_1500_falls_back_for_good(files):
+def ramp(limits, start, stop, step=15):
+  """Commands rising at the usual rate, no fault: what the car controller hands note() frame by frame."""
+  for cmd in range(start, stop + 1, step):
+    limits.note(car_state(), cmd)
+
+
+def test_a_fault_just_above_2000_steps_back_to_2000(files):
+  # an EPS that still has the 2000 flash: it faults at the first command over 2000 - 2000 keeps working
   limits = starview_eps.Limits(params(CAR.TOYOTA_SIENNA_4TH_GEN), CarControllerParams)
-  limits.note(car_state(), 1520)
+  ramp(limits, 1400, 2015)
+  limits.note(car_state(fault=True), 0)            # LKA dropped: the command is 0 by then
+  for _ in range(150):
+    limits.note(car_state(fault=True), 0)          # the fault lasts ~2 s: one step back, not two
+  assert limits.STEER_MAX == 2000 and limits.fell_back
+  note = wait_for_note()
+  assert (note["limit"], note["back_to"], note["command"]) == (2250, 2000, 0)
+  assert starview_eps.setting() == 2000             # the next start too
+  assert starview_eps.limit(params(CAR.TOYOTA_SIENNA_4TH_GEN)) == 2000
+
+
+def test_a_fault_just_above_1500_falls_back_to_stock(files):
+  # a stock EPS (a dealer update): it faults at the first command over 1500, long before 2000 (34 frames at 15)
+  limits = starview_eps.Limits(params(CAR.TOYOTA_SIENNA_4TH_GEN), CarControllerParams)
+  ramp(limits, 1400, 1520)
   for _ in range(5):
     limits.note(car_state(), 1480)
-  limits.note(car_state(fault=True), 0)            # LKA dropped: the command is 0 by then
+  limits.note(car_state(fault=True), 0)
   assert limits.STEER_MAX == 1500 and limits.fell_back
   note = wait_for_note()
-  assert note["limit"] == 2000 and note["command"] == 0
-  assert starview_eps.setting() == 1500             # the next start too
+  assert (note["limit"], note["back_to"]) == (2250, 1500)
+  assert starview_eps.setting() == 1500
   assert starview_eps.limit(params(CAR.TOYOTA_SIENNA_4TH_GEN)) == 1500
+
+
+def test_after_stepping_back_to_2000_a_fault_above_1500_goes_to_stock(files):
+  starview_eps.save(2000)                           # e.g. the drive after a step back
+  limits = starview_eps.Limits(params(CAR.TOYOTA_SIENNA_4TH_GEN), CarControllerParams)
+  ramp(limits, 1400, 1530)
+  limits.note(car_state(fault=True), 0)
+  assert limits.STEER_MAX == 1500
+  assert wait_for_note()["back_to"] == 1500 and starview_eps.setting() == 1500
 
 
 def test_faults_that_are_not_the_limit_change_nothing(files):
   limits = starview_eps.Limits(params(CAR.TOYOTA_SIENNA_4TH_GEN), CarControllerParams)
   limits.note(car_state(fault=True), 1400)          # never above 1500
-  limits.note(car_state(), 1700)
-  limits.note(car_state(fault=True, rate=150.), 1700)   # the wheel spinning: the EPS's fast-steering monitor
+  limits.note(car_state(), 1400)
+  ramp(limits, 1400, 2100)
+  limits.note(car_state(fault=True, rate=150.), 2100)   # the wheel spinning: the EPS's fast-steering monitor
+  limits.note(car_state(), 0)
   for _ in range(starview_eps.FAULT_FRAMES + 1):
     limits.note(car_state(), 0)
   limits.note(car_state(fault=True), 0)            # long after the last command above 1500
-  assert limits.STEER_MAX == 2000 and not limits.fell_back and wait_for_note() is None
+  assert limits.STEER_MAX == 2250 and not limits.fell_back and wait_for_note() is None
   stock = starview_eps.Limits(params(CAR.TOYOTA_RAV4_PRIME), CarControllerParams)
   stock.note(car_state(fault=True), 1500)
   assert stock.STEER_MAX == 1500 and not stock.fell_back

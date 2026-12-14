@@ -387,7 +387,7 @@ Never rebase or force-push for a sync: the local commits must be kept as they ar
 # Panda firmware (ours, not upstream's)
 
 This fork ships its own panda firmware: its Toyota safety lets through the 4th-gen Sienna's UDS door lock / unlock
-frames (fork history 29) and StarLock's lock-state reads (fork history 33), and allows a steering command up to 2000
+frames (fork history 29) and StarLock's lock-state reads (fork history 33), and allows a steering command up to 2250
 on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
 that lands upstream's images there silently removes the door lock.
@@ -959,31 +959,39 @@ Paths are under `openpilot/` unless noted.
     `starview/tests/test_confidence.py` (also that upstream's lines are still the copied ones, and a real data socket).
 55. The flashed Sienna EPS's steering limit (patch 93, Dec 13; owner: "Eps steering torque limits was flashed from 1500 to
     2,000 let's change it also in panda in everywhere it has the limits"; first drive straight at 2000, his choice over
-    1600 -> 1800 -> 2000). The van's EPS (8965B4509100) now has both LKA caps at 2000, its over-limit fault at 2000
+    1600 -> 1800 -> 2000). The van's EPS (8965B4509100) had both LKA caps at 2000, its over-limit fault at 2000
     (claude/sienna-steering-torque-limit.md); before, openpilot at 2000 made the stock EPS fault (LKA_STATE 25) and drop
-    steering for 2 s (Oct 28). `opendbc/car/toyota/starview_eps.py`: the limit (1500 / 1600 / 1800 / 2000) is
-    /data/starview/eps_limit, no file = 2000, TOYOTA_SIENNA_4TH_GEN with torque steering only; card's CarController and
-    controlsd's lateral controller each read it once as they start, and nothing goes into CarParams (patch 94, the
-    same day: it first rode in CarParams.flags bits 29 - 30, and Toyota AOL's `aol.secoc_qualified` refuses any flag bit
-    it doesn't know - owner: "Aol stopped working it only engaged after pressing set"; the test
-    `test_eps_limit.test_always_on_lateral_still_qualifies` runs that check at every limit). The scale stays 1500 = 1.0 torque (every
-    tune, learned torque, FLM and Auto Learn record keeps its meaning): `latcontrol.py` gets `steer_max` = limit / 1500
-    (1.33), the Toyota carcontroller's torque limiter gets `starview_eps.Limits` (its params with STEER_MAX = the
-    limit) - the scaling lines stay upstream's; rates 15 up / 25 down and the 350 allowance over the EPS's measured
-    torque unchanged (2000 takes 1.33 s from 0). Fallback: a temporary steering fault within 0.2 s of a command above
-    1500 with the wheel under 90 deg/s (the over-limit fault fires on the command alone) -> 1500 for the rest of the
-    drive, the setting written back to 1500 and /data/starview/eps_limit_fault.json for Galaxy's row (a stock EPS again,
-    e.g. a dealer update, faults once and stays at 1500). Galaxy: Driving controls › Steering & Torque, "Steering force
-    limit" (Stock (1500) / 1600 / 1800 / 2000) under Low Speed Smoothing, `starview/eps_limit.py`, parked only, from the
-    next start; the tablet draws it from Galaxy's catalog. Panda: `TOYOTA_STARVIEW_MAX_TORQUE` in toyota_starview.h,
-    2000 for SecOC Toyotas with EPS factor 73 (RAV4 Prime, Yaris SecOC, 4th-gen Sienna) - the panda can't tell the
-    Sienna by its safety param, and an alternative-experience bit would end AOL (toyota_aol.h wants exactly 32; 124
-    exact checks in Python too); openpilot only goes above 1500 on the Sienna. Untouched: the LTA path, Low Speed
-    Smoothing's thresholds, torqued (it learns from |torque| <= 0.5), FLM's assist (it skips frames above 1.0; GM /
-    Ioniq only). The tablet's torque shading (OverlayView / LaneTracks) still reads full at 1500. Tests:
+    steering for 2 s (Oct 28). Driven the same day: commands up to 2000 for 11.9 s, no fault, and at the same wheel speed
+    the EPS's own torque reading 25 - 37 % above a 1500 command (all of the extra third: both caps raised, not only the
+    fault). Patch 95 (Dec 13 evening; owner: "Raise it again from 2000 to 2250 but make sure this time not to break aol",
+    the EPS reflashed to 2250 by the owner): 2250 everywhere below. `opendbc/car/toyota/starview_eps.py`: the limit
+    (1500 / 1600 / 1800 / 2000 / 2250) is /data/starview/eps_limit, no file = 2250, TOYOTA_SIENNA_4TH_GEN with torque
+    steering only; card's CarController and controlsd's lateral controller each read it once as they start, and nothing
+    goes into CarParams (patch 94, the same day: it first rode in CarParams.flags bits 29 - 30, and Toyota AOL's
+    `aol.secoc_qualified` refuses any flag bit it doesn't know - owner: "Aol stopped working it only engaged after
+    pressing set"; the test `test_eps_limit.test_always_on_lateral_still_qualifies` runs that check and AOL's whole
+    `aol.qualified` at every limit and with no setting). The scale stays 1500 = 1.0 torque (every tune, learned torque,
+    FLM and Auto Learn record keeps its meaning): `latcontrol.py` gets `steer_max` = limit / 1500 (1.5 at 2250), the
+    Toyota carcontroller's torque limiter gets `starview_eps.Limits` (its params with STEER_MAX = the limit) - the scaling
+    lines stay upstream's; rates 15 up / 25 down and the 350 allowance over the EPS's measured torque unchanged (2250
+    takes 1.5 s from 0). Fallback (patch 95: stepped): a temporary steering fault, as it starts, within 0.2 s of a command
+    above one of the EPS's known levels (`FALLBACKS`: 2000, then 1500) with the wheel under 90 deg/s (the over-limit
+    fault fires on the command alone) -> that level for the rest of the drive, the setting written back to it and
+    /data/starview/eps_limit_fault.json (`back_to`) for Galaxy's row. The command rises at most 15 a frame, so 1500 ->
+    2000 takes 34 frames: an EPS back on the 2000 flash faults just above 2000 and steps back to 2000; a stock one (a
+    dealer update) faults just above 1500, before 2000, and goes to 1500. One step per fault. Galaxy: Driving controls ›
+    Steering & Torque, "Steering force limit" (Stock (1500) / 1600 / 1800 / 2000 / 2250) under Low Speed Smoothing,
+    `starview/eps_limit.py`, parked only, from the next start; the tablet draws it from Galaxy's catalog. Panda:
+    `TOYOTA_STARVIEW_MAX_TORQUE` in toyota_starview.h, 2250 for SecOC Toyotas with EPS factor 73 (RAV4 Prime, Yaris
+    SecOC, 4th-gen Sienna) - the panda can't tell the Sienna by its safety param, and an alternative-experience bit would
+    end AOL (toyota_aol.h wants exactly 32; 124 exact checks in Python too); openpilot only goes above 1500 on the
+    Sienna. Untouched: the LTA path, Low Speed Smoothing's thresholds, torqued (it learns from |torque| <= 0.5), FLM's
+    assist (it skips frames above 1.0; GM / Ioniq only). The tablet's torque shading (OverlayView / LaneTracks) still
+    reads full at 1500. More force turns the wheel faster in sharp corners: the EPS's own hands-off fast-steering check
+    (> 100 deg/s) is met by upstream's one-frame request cut after 17 frames at 100 deg/s, unchanged. Tests:
     `opendbc/car/toyota/tests/test_starview_eps.py`, `starview/tests/test_eps_limit.py`, the two SecOC torque classes in
-    `opendbc/safety/tests/test_toyota_starview.py` (upstream's whole motor-torque set at 2000, and 1500 for another EPS
-    factor). Not yet driven.
+    `opendbc/safety/tests/test_toyota_starview.py` (upstream's whole motor-torque set at 2250 - it fails with the panda
+    at 2000 - and 1500 for another EPS factor). 2250 not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

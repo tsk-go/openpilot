@@ -30,11 +30,12 @@
    ((payload) == 0x0000001B10220340ULL) || ((payload) == 0x0000001C10220340ULL) || \
    ((payload) == 0x0000001E10220340ULL))
 
-// The 4th-gen Sienna's EPS (8965B4509100) was flashed with both LKA caps raised from 1500 to 2000 (Dec 2026); its
-// over-limit fault still fires, at 2000. The panda can't tell the Sienna from the other SecOC Toyotas (RAV4 Prime,
-// Yaris) by the safety param, and a new alternative-experience bit would end Always On Lateral (toyota_aol.h wants
-// exactly 32), so this ceiling is every SecOC Toyota's with the usual EPS factor 73 - in this firmware, which only this
-// fork builds. openpilot itself (opendbc/car/toyota/starview_eps.py) goes above 1500 only on the 4th-gen Sienna, by
-// the owner's setting; on a stock EPS a command over 1500 still faults there, and starview_eps then falls back to
-// 1500. The rate limits and the 350 allowance over the EPS's own measured torque are unchanged.
-#define TOYOTA_STARVIEW_MAX_TORQUE(stock) ((toyota_secoc && (toyota_dbc_eps_torque_factor == 73)) ? 2000 : (stock))
+// The 4th-gen Sienna's EPS (8965B4509100) was flashed with both LKA caps raised from 1500, to 2000 and then to 2250
+// (Dec 13, 2026); its over-limit fault still fires, at 2250. The panda can't tell the Sienna from the other SecOC
+// Toyotas (RAV4 Prime, Yaris) by the safety param, and a new alternative-experience bit would end Always On Lateral
+// (toyota_aol.h wants exactly 32), so this ceiling is every SecOC Toyota's with the usual EPS factor 73 - in this
+// firmware, which only this fork builds. openpilot itself (opendbc/car/toyota/starview_eps.py) goes above 1500 only on
+// the 4th-gen Sienna, by the owner's setting; an EPS that takes less still faults just above its own cap, and
+// starview_eps then steps back (to 2000, or 1500). The rate limits and the 350 allowance over the EPS's own measured
+// torque are unchanged.
+#define TOYOTA_STARVIEW_MAX_TORQUE(stock) ((toyota_secoc && (toyota_dbc_eps_torque_factor == 73)) ? 2250 : (stock))

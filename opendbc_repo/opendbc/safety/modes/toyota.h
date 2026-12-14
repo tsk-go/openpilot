@@ -396,7 +396,7 @@ static void toyota_rx_hook(const CANPacket_t *msg) {
 
 static bool toyota_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits TOYOTA_TORQUE_STEERING_LIMITS = {
-    .max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),  // fork: 2000 for the flashed Sienna EPS (toyota_starview.h)
+    .max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),  // fork: 2250 for the flashed Sienna EPS (toyota_starview.h)
     .max_rate_up = 15,          // ramp up slow
     .max_rate_down = 25,        // ramp down fast
     .max_torque_error = 350,    // max torque cmd in excess of motor torque

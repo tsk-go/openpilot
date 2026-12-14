@@ -3,7 +3,7 @@ behind upstream's stationary gate, the hand-back and lock-state read frames alwa
 here from test_toyota.py's TestToyotaSafetyBase so upstream's file stays as it is; they run on every Toyota safety
 variant test_toyota.py runs (as they did there), and only ours - upstream's own run in test_toyota.py.
 
-Also the flashed Sienna EPS's torque ceiling (TOYOTA_STARVIEW_MAX_TORQUE): 2000 on a SecOC Toyota with EPS factor 73,
+Also the flashed Sienna EPS's torque ceiling (TOYOTA_STARVIEW_MAX_TORQUE): 2250 on a SecOC Toyota with EPS factor 73,
 with upstream's whole torque test set (rate up / down, real-time limit, the 350 allowance over the measured torque,
 the steer request cut) - and 1500 as before everywhere else (upstream's TestToyotaSafetyTorque checks that one)."""
 import unittest
@@ -88,10 +88,10 @@ del _name, _cls, _hidden
 
 class TestToyotaSecOcFlashedEpsTorque(test_toyota.TestToyotaSecOcSafety, common.MotorTorqueSteeringSafetyTest,
                                       common.SteerRequestCutSafetyTest):
-  """The 4th-gen Sienna's SecOC profile: up to 2000, every other torque limit as upstream's TestToyotaSafetyTorque."""
+  """The 4th-gen Sienna's SecOC profile: up to 2250, every other torque limit as upstream's TestToyotaSafetyTorque."""
   MAX_RATE_UP = 15
   MAX_RATE_DOWN = 25
-  MAX_TORQUE_LOOKUP = [0], [2000]
+  MAX_TORQUE_LOOKUP = [0], [2250]
   MAX_RT_DELTA = 450
   MAX_TORQUE_ERROR = 350
   TORQUE_MEAS_TOLERANCE = 1
