@@ -771,6 +771,8 @@ class Rtk:
       temporary = path.with_name(path.name + ".rtk.tmp")
       temporary.write_text(json.dumps(gps))
       temporary.replace(path)
+      from openpilot.starpilot.system.starview import nav_rtk
+      nav_rtk.mark(gps["sourceMonoTime"], path)   # navigation tells the receiver's fix from a phone's
     except OSError as e:
       cloudlog.warning(f"starview: rtk handoff: {e}")
 

@@ -68,7 +68,7 @@ Owner, Nov 24: keep this fork as close to upstream as possible, so syncs meet fe
 upstream fixes them (the owner may ask firestar). So our code lives in files of our own, and upstream's files carry only
 hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
-  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `advice.py` (planner,
+  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -1043,6 +1043,21 @@ Paths are under `openpilot/` unless noted.
     `opendbc/car/toyota/tests/test_starview_eps.py`, `starview/tests/test_eps_limit.py`, the two SecOC torque classes in
     `opendbc/safety/tests/test_toyota_starview.py` (upstream's whole motor-torque set at 2250 - it fails with the panda
     at 2000 - and 1500 for another EPS factor). 2250 not yet driven.
+56. Navigation on the RTK fix (patch 96, Dec 14; owner: the route stayed on a service road while he drove the parkway
+    beside it, the tablet kept asking for the route's lane, "I wanted to reroute faster than 10 seconds"). Upstream
+    counts the car off the route only 40 - 100 m from the line (75 m and 8 s below 5 m/s): the drive's log (navcheck)
+    had the car 30 - 50 m from the route for 4.6 minutes before it rerouted. On the route the RTK fix stayed within
+    8 m of the line, the comma's GPS up to 29 m (36 m when bad), so only the RTK fix can tell side-by-side roads
+    apart. `starview/nav_rtk.py`: the receiver's handoff fix (rtk.py writes `starview_rtk_handoff.json` beside the
+    handoff file with its stamp, so a phone's fix in the same file never counts), fresh (1 s) and precise (<= 3 m),
+    more than 20 m from the route line while moving (>= 2.5 m/s once it was within 10 m of this route, else >= 5 m/s:
+    lots and garages) -> off the route, upstream's "before joining" rule skipped, and the reroute after 2 s at any
+    speed; new routes are planned from that fix; after one of its own reroutes, a new route that still starts more
+    than 20 m away is left to upstream's rules (no reroute loop). Distance over the whole line with numpy (upstream's
+    own progress is pure Python). Hooks in `navigation/runtime.py`: the import, `nav_rtk.origin` before the route
+    request, `nav_rtk.progress` after upstream's progress, `nav_rtk.hold` after upstream's hold. No RTK fix: upstream
+    alone. Tests: `starview/tests/test_nav_rtk.py` (the drive in miniature through the real RouteRuntime, the hooks).
+    Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

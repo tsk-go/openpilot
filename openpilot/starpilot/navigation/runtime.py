@@ -8,6 +8,7 @@ import uuid
 
 from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner, ValidationError, ROUTE_AVOIDANCES
 from openpilot.starpilot.system.starview.nav_routes import REFRESH_NS, fastest_first, keep_road, route_exclusions  # fork
+from openpilot.starpilot.system.starview import nav_rtk  # fork: off the route and new routes by the RTK fix
 from openpilot.starpilot.navigation.route_engine import SLOW_MPS, MapboxRouteEngine, NavigationRoute, distance
 from openpilot.starpilot.navigation.google_routes import (
   GoogleRouteEngine, GoogleRoutesFailed, essentials_budget, route_budget, write_route_status,
@@ -187,11 +188,13 @@ class RouteRuntime:
       result['status'] = 'routeUnavailable' if unavailable else 'routing'
       if self.future is None and now_ns >= self.retry_after:
         self.fetch_key = self.key
+        coordinates = nav_rtk.origin(coordinates, now_ns)  # fork
         moving = speed is not None and speed >= MOVING_MPS
         self.future = self.executor.submit(*self._fetcher(credentials), coordinates, settings['destination'],
                                            bearing if moving or not credentials[1] else None, exclusions)
       return result
     progress = self.route.progress(coordinates, speed, bearing)
+    progress = nav_rtk.progress(self, progress, now_ns)  # fork
     fresh = now_ns <= stamp + GPS_MAX_AGE_NS
     off_route = fresh and progress.off_route and self._may_reroute(coordinates, progress, selected)
     self.off_route_since = (self.off_route_since or now_ns) if off_route else 0
@@ -208,6 +211,7 @@ class RouteRuntime:
       self.fetch_key, self.refreshing = self.key, True
       self.future = self.executor.submit(self.engine.fetch, settings['token'], coordinates, settings['destination'], bearing, exclusions)
     hold = SLOW_OFF_ROUTE_NS if speed is None or speed < SLOW_MPS else OFF_ROUTE_NS
+    hold = nav_rtk.hold(self, hold)  # fork
     if self.off_route_since and now_ns - self.off_route_since >= hold:
       if self.route is self.phone_route:
         self.owner.drop_phone_trip(self.phone_trip)
