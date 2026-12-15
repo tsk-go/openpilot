@@ -51,6 +51,7 @@ from openpilot.starpilot.lateral.auto_lane_change import (
   ClockEpochGuard, auto_evidence, auto_trigger_engaged, paired_clocks_ns, session_policy, steering_capable,
 )
 from openpilot.starpilot.system.starview.lanes import StarViewLanes  # fork: StarView's tablet in lane changes and turns
+from openpilot.starpilot.system.starview.turn_curve import TurnCurve  # fork: the whole curve in slow turns
 from openpilot.starpilot.lateral.lane_change_status_wire import (
   Direction as StatusDirection, LaneChangeStatus, Phase as StatusPhase, encode_optional as encode_lane_status,
 )
@@ -600,6 +601,7 @@ def main(demo=False):
   DH = DesireHelper(runtime_lane_policy)
   navigation_turn = TurnIntent(params, CP)
   starview = DH.starview = StarViewLanes(CP.brand, navigation_turn)  # fork: the tablet's lane changes and turns
+  turn_curve = TurnCurve(CP)  # fork
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
   loop_timing = ModelLoopTiming(cloudlog.event)
@@ -776,6 +778,7 @@ def main(demo=False):
       else:
         action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       filter_action(action, prev_action, v_ego, steering_smoothing)
+      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,

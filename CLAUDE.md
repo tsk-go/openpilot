@@ -1203,7 +1203,27 @@ Paths are under `openpilot/` unless noted.
     `turn_assist_force.reach(...)` after upstream's call in torque_turn_assist.py; a limit of 1.0 (every other car)
     keeps upstream's result. Nothing protected changes (starview_eps is not read: the limit comes from the controller).
     Tests: `starview/tests/test_turn_assist_force.py` (also re-derives the copy from upstream's source: if it fails
-    after a sync, copy upstream's function again). Not yet driven.
+    after a sync, copy upstream's function again). Both torque laws call it (latcontrol_torque.py and
+    hkg_torque_policy.py, through `apply_turn_assist`), so both are covered. Not yet driven.
+61. The whole curve in slow turns (patch 103, Dec 15; owner's slow-turn note, finding 3, "the plan giving up in tight
+    corners", turning onto another street below 35 mph). modeld turns the model's push (action = lateral acceleration)
+    into a curve over max(2.5 m/s, speed) squared since comma's #39182 (our Nov 3 sync): below 5.6 mph the van steers
+    only part of what the model asks - 68 % at 4.6 mph, 51 % at 4 mph - and upstream's creep-turn correction adds back
+    at most 0.016 / m (~50 degrees of wheel), slowly. `starview/turn_curve.py`: on the 4th-gen Sienna, while modeld gives
+    the model a turn desire (Automatic Turn Initiation, the route's turn, the tablet's turn), 0.3 - 2.5 m/s, steering
+    active, hands off, gear drive: the push over the real speed squared (floored at 1 m/s, comma's MIN_SPEED as before
+    #39182), toward the turn only; eases in / out over 0.5 s (toward the same side), equal to upstream's at 2.5 m/s. It
+    only acts when upstream's curve is exactly that push over max(2.5, v) squared (the shipped model, catalog v15 / v16;
+    LAT_SMOOTH_SECONDS 0, no filter), so other models are untouched. Not gated on the brake: these turns start with the
+    driver's foot on it (Turn Assist's turn_admitted is). Hooks in modeld.py: the import, `turn_curve = TurnCurve(CP)`
+    after StarViewLanes, `turn_curve.update(action, model_output, v_ego, desire, sm)` between `filter_action` and
+    `prev_action = action` (so the model's prev_action input is its own push again). Galaxy: Driving controls › Steering
+    & Torque, "Full curve in slow turns" under the steering force limit (rows / apply hooks in feature_settings_owner,
+    `torque` authority: changeable while driving), default On; Off = /data/starview/turn_curve_off, read once a second
+    from modeld's `turn-curve` thread. It doesn't change the model's own fall in the tightest corners (the note's 11:23:42
+    turn): that needs the rlog's desire and shouldStop. Tests: `starview/tests/test_turn_curve.py` (also loads modeld's
+    get_action_from_model the way upstream's test_creep_turn does, and the catalog's, to check the form it expects). Not
+    yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
