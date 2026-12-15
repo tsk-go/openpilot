@@ -56,7 +56,8 @@ protection itself: the commit after it). Rules for every session:
   limits under it (Toyota STEER_MAX 1500, rates 15 / 25, the 350 allowance, the panda's rt delta 450). If it fails -
   above all after a sync - don't edit it to pass: keep ours, and stop and tell the owner what changed.
 - Every sync and every panda rebuild: `test_starview_eps.py`, `starview/tests/test_eps_limit.py` (AOL's own checks at
-  every limit) and `opendbc/safety/tests/test_toyota_starview.py` (the panda at 2250) must pass before anything is
+  every limit) and `opendbc/safety/tests/test_toyota_starview.py` (the panda at 2250, and its door, lock-state and wiper
+  frames) must pass before anything is
   pushed. If upstream touches Toyota's steering limits, `apply_meas_steer_torque_limits`, the Toyota carcontroller's
   torque lines, `latcontrol.py`'s steer_max, AOL's `secoc_qualified` or `toyota_aol.h`, stop and ask the owner first.
 - Don't change the setting on the comma (/data/starview/eps_limit) either: the owner chooses it in Galaxy; only the
@@ -442,7 +443,11 @@ frames (fork history 29), StarLock's lock-state reads (fork history 33) and one 
 not (fork history 57), and allows a steering command up to 2250
 on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
-that lands upstream's images there silently removes the door lock.
+that lands upstream's images there silently removes the door lock, StarLock's lock state and the wipers (owner, Dec 14:
+"whenever there is a panda update firmware it shouldn't be lost like the rest of the stuff locking"): our frames live
+in `toyota_starview.h` and three hook lines of `toyota.h`'s 0x750 block, the images are rebuilt from that source at
+every sync that touches the panda or safety, and `test_toyota_starview.py` must pass first - it fails when the door,
+lock-state or wiper frames stop getting through.
 
 - On a sync, if the merge touches `opendbc_repo/opendbc/safety/`, `panda/` or `panda/board/obj/`: never keep upstream's
   `*.bin.signed`. After the merge, rebuild the app images from the merged source and commit them:
