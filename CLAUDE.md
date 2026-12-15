@@ -1193,6 +1193,17 @@ Paths are under `openpilot/` unless noted.
     it already gets: carOutput.actuatorsOutput.torque x 1500 (the command sent), carControl.actuators.torque x 1500
     (asked). The app: StarView 2.95.0's LED torque wheel in place of the wheel button, released Dec 15 with 2.94.1's
     wipers words (starview-data `main` `57b23ae`). Test: `starview/tests/test_torque_scale.py`.
+60. Turn Assist up to 2250 (patch 102, Dec 15; owner: "Turn Assist caps the force at 1500 where 2250 is allowed", about
+    turning onto another street). Upstream's Turn Assist (`starpilot/lateral/torque_turn_assist.py`, Galaxy's "Turn
+    Assist", on by default for torque cars) runs in a signalled turn openpilot took (controlsd's `turn_admitted`) and
+    uses the Ioniq 6's low-speed angle assist, which clips its result to +-1.0: below ~15 mph every such turn pulled the
+    Sienna's command back to 1500 (asked 1800 -> sent 1500, less than with Turn Assist off). `starview/turn_assist_force.py`
+    is upstream's function line for line with that clip at the controller's limit (1.5 at 2250); its constants come from
+    ioniq6_policy, its tune (how much it adds, its taper near full force) is upstream's. Hook: an import and
+    `turn_assist_force.reach(...)` after upstream's call in torque_turn_assist.py; a limit of 1.0 (every other car)
+    keeps upstream's result. Nothing protected changes (starview_eps is not read: the limit comes from the controller).
+    Tests: `starview/tests/test_turn_assist_force.py` (also re-derives the copy from upstream's source: if it fails
+    after a sync, copy upstream's function again). Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

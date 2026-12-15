@@ -2,6 +2,7 @@ import math
 
 from opendbc.car import structs
 from openpilot.starpilot.lateral.ioniq6_policy import get_ioniq_6_low_speed_angle_assist_torque
+from openpilot.starpilot.system.starview import turn_assist_force  # fork
 
 
 class TorqueTurnAssist:
@@ -18,4 +19,5 @@ class TorqueTurnAssist:
     if not all(math.isfinite(value) for value in (desired, actual, output, limit)) or limit < 0:
       return output
     adjusted = get_ioniq_6_low_speed_angle_assist_torque(desired, actual, output, cs.vEgo)
+    adjusted = turn_assist_force.reach(adjusted, desired, actual, output, cs.vEgo, limit)  # fork: up to 2250 on the Sienna
     return max(-limit, min(limit, adjusted))
