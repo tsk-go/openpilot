@@ -3676,9 +3676,9 @@ def _wip_key(wip):
 
 
 def auto_wipers_thread(hub, period: float = 2.0, rounds=None):
-  """Automatic wipers, watch only for now (auto_wipers.py, fork patch 98): the watcher runs as its own process while
-  openpilot is started (not a drive replay) and /data/starview/auto_wipers isn't "off"; stopped as the car turns off.
-  It reads the road camera and logs to /data/starview/wipers/ - it never wipes."""
+  """Automatic wipers (auto_wipers.py, fork patches 98 - 100): the watcher runs as its own process while openpilot is
+  started (not a drive replay) and its mode isn't "off"; stopped as the car turns off. It reads the road camera, logs
+  to /data/starview/wipers/ and in Auto asks card for wipes through its own request file."""
   from openpilot.starpilot.system.starview import auto_wipers
   sup = auto_wipers.Supervisor(log=cloudlog.warning)
   try:
