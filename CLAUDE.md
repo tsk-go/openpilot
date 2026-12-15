@@ -1086,7 +1086,7 @@ Paths are under `openpilot/` unless noted.
     the camera's rain detection comes after. Tests: `test_starview_doors.py` (wipes parked and driving, confirmed,
     refused, bad, busy, the reads), `test_toyota_starview.py` (the wiper frames moving, the doors still stationary),
     `test_starviewd_control.test_wipe_asks_card_parked_or_driving`, `test_car_doors.test_request_is_handed_over_once`.
-58. Automatic wipers: watch only, then Auto (patches 98 - 99, Dec 14 - 15; owner: "can we make it like fully automated speed and
+58. Automatic wipers: watch only, then Auto (patches 98 - 100, Dec 14 - 15; owner: "can we make it like fully automated speed and
     everything like the luxury cars have", "Can you start building it and we'll finish up when it's possible"). The
     van has no rain sensor; the comma's road camera is inside the wipers' sweep. Found on the owner's van the same
     night (low-res road video): a blade crossing dims one part of the picture 2 - 10 % for a frame or two, parked or
@@ -1132,6 +1132,33 @@ Paths are under `openpilot/` unless noted.
     `test_car_doors.test_automatic_wipers_ask_through_their_own_file_and_get_their_own_answers`,
     `test_starviewd_control.test_auto_wipers_widget_settings_and_status`. Not yet run on the comma; whether the module
     takes a wipe while moving is still untried.
+    Patch 100 (Dec 15, after the first rainy drive in Auto, 9:30 - 10:00 am, stop-and-go; owner: "it's not seeing the
+    rain", "it takes too long ... to go from light rain to heavy rain"; the module took every wipe, moving too): the
+    sharpness measure read daylight rain as dry - in daylight a drop is a soft light blob that leaves the picture as
+    sharp as it was - so Auto sat idle for minutes (once 3.5 min at a light with the glass covered), and it had no
+    clean-glass reference before a drive's first wipe; its four 30 s "stalk" backoffs were the beams of an elevated
+    railway passing overhead (1 - 2 frame dips of 2 - 5 %). Now: BladeWatch counts only passes of at least 3 frames and
+    3 % (the blade: 3 - 7 frames, 10 - 50 % by day, 3 - 10 % at night), and a wipe not ours is the stalk only with its
+    way back seen (a pass of 2 frames 0.35 - 1.2 s later). `DropMeter` replaces GlassMeter and Shadow: standing still,
+    a 1 s mean of the 1/4 picture is the reference once the blade has cleared the glass or the van has settled (only
+    from a still picture), zeroed once its second has nothing in common with the reference (two seconds of the same
+    still picture already differ by 0.02 - 0.05); W = the share of steady lit pixels whose drop-scale detail (a 3 px box
+    against an 11 px one) changed by more than 3, without solid patches (a car that came or went) or pixels that moved
+    within the last second, its reading-to-reading steps capped at 3 x their median (a lone jump hardly counts); no
+    reading while moving (~14 ms per reading on x86, twice a second, standing still only). `Controller` (auto, and
+    watch without sending): times how fast the glass reaches the sensitivity's wipe point at stops (TARGETS 0.14 -
+    0.025, x 1.5 standing with "slower when stopped") and wipes there standing still; driving, every target / (rate x
+    (1 + v / 10 m/s)) s - single wipes up to 45 s apart, Lo under 2.8 s, Hi under 1.3 s, in 10 s holds; each timing
+    moves the rate half the way, it fades with a 10 min half-life while driving and is kept 20 min for the next drive
+    (/data/starview/wipers/state.json); from idle, only a stop where the glass reached the wipe point within 40 s
+    (slower is drift) or the driver's stalk starts it; the stalk: hands off until 30 s after the driver's last wipe,
+    then the driver's pace (a run under 7 s - the washer's - teaches nothing). Replayed on that drive (open loop): the
+    3.5 min stop gets a wipe after ~16 s, light rain single wipes 5 - 25 s apart, the heavy rain at the end Lo, no false
+    stalk; on the night tests the false blade passes from moving lights are gone. The widget's fields are the same
+    (`wet` is W against the wipe point, drawn at the 0.25 mark; null while driving). Limit: driving without stops it
+    goes by the last stop's timing and the speed - rain picking up on a highway needs the stalk once. Tests:
+    `test_auto_wipers.py` (41: the meter on synthetic drops, a car leaving, a creeping van; the controller's timing,
+    speed, holds, pauses, stalk, washer, fade and kept rate; the stricter blade).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

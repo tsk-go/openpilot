@@ -1,25 +1,25 @@
-"""Automatic wipers (fork patches 98 and 99, CLAUDE.md "Fork history" 58).
+"""Automatic wipers (fork patches 98 - 100, CLAUDE.md "Fork history" 58).
 
 The comma's road camera sits inside the wipers' sweep (owner's van, Dec 14). Two things it can see:
-- the blade crossing: one part of the picture dims 2 - 10 % for a frame or two as the blade passes, parked or driving,
-  day or night - so it knows when the wipers run and how fast (the Sienna: Lo one wipe every 1.47 s, Hi every 1.0 s;
-  a single wipe is one Lo cycle). BladeWatch.
-- the glass getting wet between wipes: the lit parts of the picture lose sharpness as drops build up (parked in light
-  rain at night: about 40 % after 45 - 60 s) and a wipe brings it back at once. A car's lights on wet glass blur it
-  too for a few seconds (glare), so those samples don't count. GlassMeter.
+- the blade crossing: a part of the picture dims for a few frames as the blade passes (10 - 50 % in daylight, 3 - 10 %
+  at night), parked or driving - so it knows when the wipers run and how fast (the Sienna: Lo one wipe every 1.47 s, Hi
+  every 1.0 s; a single wipe is one Lo cycle), and when the driver wipes. BladeWatch.
+- new drops landing while the van stands still: each changes the picture's detail where it lands and stays put
+  (patch 100: in daylight drops don't blur the picture, so patch 98's sharpness measure read heavy rain as dry).
+  DropMeter. Driving, the scene changes everywhere and drops can't be told from it.
 
 While openpilot is started, starviewd runs this file as its own process (nice 10, on the little cores like the
 speed-sign reader). Modes (the tablet's wipers widget, /data/starview/auto_wipers.json):
-- "watch": logs once a second what it sees and what it would do (Shadow) to /data/starview/wipers/ - never wipes.
-- "auto" (patch 99): wipes, through patch 97's wipe requests in a file of their own (card's car_doors.py). Controller:
-  single wipes 20 / 12 / 7 / 4 s apart, then Lo, then Hi - up when the glass gets wet before the next wipe, down one
-  step after a stretch that stayed clear; Lo and Hi run in 10 s holds, each followed by a short pause to see how fast
-  the glass fills. A wipe the comma didn't ask for (the stalk, the washer) and it backs off for 30 s.
+- "auto": wipes, through patch 97's wipe requests in a file of their own (card's car_doors.py). Controller: times how
+  fast the glass gets wet at stops, wipes at the wipe point standing still and on that timing driving (faster the
+  faster the van goes): single wipes up to 45 s apart, Lo, Hi. The driver's stalk wins and teaches it the pace.
+- "watch": the same, without sending anything: logs what it would do. Never wipes.
 - "off": not running. The old /data/starview/auto_wipers file saying "off" still stops it.
-The widget reads /dev/shm/starview_wipers.json (status, once a second and on every change) through starviewd.
+The widget reads /dev/shm/starview_wipers.json (status, once a second and on every change) through starviewd. Logs:
+/data/starview/wipers/ (one line a second, no GPS, no pictures).
 
-Cost: per frame (20 Hz) the mean of 5 parts of a 1/8-size copy of the picture's brightness; every 3rd frame the
-sharpness of a 1/4-size copy. No GPS, no pictures saved.
+Cost: per frame (20 Hz) the mean of 5 parts of a 1/8-size copy of the picture's brightness; every 3rd frame a 1/4-size
+copy kept for a second, and while standing still twice a second a few box filters over it.
 """
 import json
 import math
@@ -38,9 +38,9 @@ WIPER_RESULT = "/dev/shm/starview_wiper_result"
 MODES = ("off", "watch", "auto")
 LOG_DIR = "/data/starview/wipers"
 LOG_CAP_BYTES = 30 * 1024 * 1024
-GLASS_EVERY = 3          # frames between sharpness samples (20 Hz camera: ~7x a second)
-# sensitivity 1 (waits for more water) - 10 (wipes sooner): how much sharpness the glass may lose before a wipe
-THRESHOLDS = (0.45, 0.40, 0.35, 0.30, 0.25, 0.21, 0.18, 0.15, 0.12, 0.10)
+STATE_PATH = "/data/starview/wipers/state.json"    # the rain rate, for the next drive (within 20 min)
+GLASS_EVERY = 3          # frames between drop samples (20 Hz camera: ~7x a second)
+WET_MARK = 0.25          # the widget draws the sensitivity's target here on its wetness bar (span 0 - 0.5)
 DEFAULTS = {"mode": "watch", "sens": 5, "rear": 4, "stopSlow": True, "hwyFast": True, "max": "hi", "tap": True}
 REAR_CHOICES = (0, 2, 4, 6)
 
@@ -104,10 +104,6 @@ def mode(path: str | None = None, settings_path: str | None = None) -> str:
   return load_settings(settings_path)["mode"]
 
 
-def threshold(settings: dict) -> float:
-  return THRESHOLDS[int(settings.get("sens", 5)) - 1]
-
-
 def read_status(path: str | None = None, max_age: float = 3.0) -> dict | None:
   """The watcher's last status, or None when it is older than max_age (the watcher isn't running)."""
   try:
@@ -134,39 +130,65 @@ class BladeWatch:
   most one per SAME_WIPE_S; Hi is one a second) - and one that starts at the top is the same blade coming back.
   CLEAR_S of quiet after the last crossing and the glass has just been wiped. Seen on the owner's van, Dec 14: Lo up
   and down 0.6 s apart, single wipes 0.75 s. feed() answers 2 frames late (the median needs them), a wipe at the end
-  of its upward pass."""
+  of its upward pass.
+  Only a strong pass is the blade (Dec 15 rain drive): the blade dims the picture for 3 - 7 frames, by 10 - 50 % in
+  daylight and 3 - 10 % at night; under an elevated railway the beams' shadows passing overhead dimmed a part 2 - 5 %
+  for a frame or two and were taken for the driver's stalk four times, and parked at night a car's lights moving
+  dimmed one for two frames. A pass shorter than STRONG is ignored: no wipe, no "clear". The second pass of a wipe
+  (the way back) can be a frame shorter at night: PARTNER is enough to pair with a strong one."""
   DIP = 0.02
   BURST_GAP_S = 0.25
   SAME_WIPE_S = 0.7
   CLEAR_S = 0.5
   DARK = 3.0             # a part this dark (0-255) can't show a crossing
   TOP, BOTTOM = 0, 1
+  STRONG = (3, 0.03)       # (frames, dip): a pass at least this long and this deep is the blade
+  PARTNER = (2, 0.03)
+  PAIR_S = (0.35, 1.2)   # a wipe's second pass (the way back, or Hi's next wipe) follows this long after its first
 
   def __init__(self):
     self.win = deque(maxlen=5)
     self.burst = []            # (t, h) of the pass under way
     self.wipe_t = None
-    self.last_cross = None
+    self.last_cross = None     # the last frame of a strong pass
     self.open = False
+    self.strong_open = False   # a strong pass since the last "clear"
     self.wipes = deque()       # wipe start times, last 60 s
+    self.passes = deque()      # strong pass start times, last 10 s
     self.cleared_at = None
+    self._seen = None          # the last frame of any pass (weak ones too)
 
-  def _going_up(self) -> bool:
+  def _going_up(self, burst) -> bool:
     """The pass starts at the bottom (the blade coming up) rather than at the top (coming back down). Only the first
     frame counts: on Hi the way up and the way back can run into one pass."""
-    first = self.burst[0][1]
+    first = burst[0][1]
     return bool(first[self.BOTTOM] < first[self.TOP])
+
+  @staticmethod
+  def _at_least(burst, size) -> bool:
+    return len(burst) >= size[0] and -min(float(h.min()) for _, h in burst) >= size[1]
 
   def _close_burst(self) -> str | None:
     if not self.burst:
       return None
-    t0, up = self.burst[0][0], self._going_up()
-    self.burst = []
+    burst, self.burst = self.burst, []
+    t0 = burst[0][0]
+    if self._at_least(burst, self.PARTNER):
+      self.passes.append(t0)
+    if not self._at_least(burst, self.STRONG):
+      return None
+    up = self._going_up(burst)
+    self.last_cross = burst[-1][0]
+    self.strong_open = True
     if up and (self.wipe_t is None or t0 - self.wipe_t >= self.SAME_WIPE_S):
       self.wipe_t = t0
       self.wipes.append(t0)
       return "wipe"
     return None
+
+  def paired(self, t0: float) -> bool:
+    """Another pass followed the one that started at t0 the way a wipe's way back (or Hi's next wipe) does."""
+    return any(self.PAIR_S[0] <= p - t0 <= self.PAIR_S[1] for p in self.passes)
 
   def feed(self, t: float, means) -> str | None:
     """"wipe" once a wipe's upward pass is over, "clear" once the blade is gone again, else None."""
@@ -179,20 +201,24 @@ class BladeWatch:
     h = np.where(ok, m / np.where(ok, med, 1.0) - 1.0, 0.0)
     event = None
     if ok.any() and h.min() < -self.DIP:
-      if self.last_cross is not None and tm - self.last_cross > self.BURST_GAP_S:
+      if self._seen is not None and tm - self._seen > self.BURST_GAP_S:
         event = self._close_burst()
       self.burst.append((tm, h))
-      self.last_cross = tm
+      self._seen = tm
       self.open = True
     elif self.open:
-      if self.burst and tm - self.last_cross > self.BURST_GAP_S:
+      if self.burst and tm - self._seen > self.BURST_GAP_S:
         event = self._close_burst()
-      elif tm - self.last_cross >= self.CLEAR_S:
+      elif not self.burst and tm - self._seen >= self.CLEAR_S:
         self.open = False
-        self.cleared_at = tm
-        event = "clear"
+        if self.strong_open:
+          self.strong_open = False
+          self.cleared_at = tm
+          event = "clear"
     while self.wipes and self.wipes[0] < tm - 60:
       self.wipes.popleft()
+    while self.passes and self.passes[0] < tm - 10:
+      self.passes.popleft()
     return event
 
   def per_minute(self, now: float, span: float = 30.0) -> float:
@@ -210,195 +236,221 @@ class BladeWatch:
     return self.last_cross is not None and now - self.last_cross <= within
 
 
-def laplacian(f: np.ndarray) -> np.ndarray:
-  return np.abs(4 * f[1:-1, 1:-1] - f[:-2, 1:-1] - f[2:, 1:-1] - f[1:-1, :-2] - f[1:-1, 2:])
+def box(f: np.ndarray, r: int) -> np.ndarray:
+  """Mean over a (2r+1) x (2r+1) square around each pixel (fewer at the edges), the size of the picture."""
+  h, w = f.shape
+  c = np.zeros((h + 1, w))
+  np.cumsum(f, axis=0, out=c[1:])
+  y0, y1 = np.clip(np.arange(h) - r, 0, h), np.clip(np.arange(h) + r + 1, 0, h)
+  v = c[y1] - c[y0]
+  c2 = np.zeros((h, w + 1))
+  np.cumsum(v, axis=1, out=c2[:, 1:])
+  x0, x1 = np.clip(np.arange(w) - r, 0, w), np.clip(np.arange(w) + r + 1, 0, w)
+  return (c2[:, x1] - c2[:, x0]) / ((y1 - y0)[:, None] * (x1 - x0)[None, :])
 
 
-class GlassMeter:
-  """How wet the glass is: the sharpness of the lit parts of the picture (tiles brighter than LIT) against the same
-  right after the last wipe (CLEAN_S of samples from BladeWatch's "clear": short, so heavy rain hasn't covered the
-  glass again yet). Samples where the bright pixels are more
-  than GLARE x their just-wiped share (a car's lights on the glass) don't count."""
-  TILE = (22, 26)          # pixels at about 480 x 300
-  LIT = 30.0
-  BRIGHT = 200.0
-  GLARE = 1.5
-  CLEAN_S = 0.75
-  RECENT_S = 1.0
-
-  def __init__(self):
-    self.samples = deque()     # (t, lit_sharp, bright)
-    self.clean = None          # (lit_sharp, bright) right after the last wipe
-    self.clean_t = None
-    self._collect_from = None
-    self._collected = []
-
-  def features(self, y) -> tuple[float, float]:
-    f = np.asarray(y, dtype=np.float32)
-    lap = laplacian(f)
-    th, tw = self.TILE
-    ny, nx = lap.shape[0] // th, lap.shape[1] // tw
-    if ny == 0 or nx == 0:
-      return math.nan, 0.0
-    sharp = lap[:ny * th, :nx * tw].reshape(ny, th, nx, tw).mean(axis=(1, 3))
-    lit = f[1:1 + ny * th, 1:1 + nx * tw].reshape(ny, th, nx, tw).mean(axis=(1, 3)) > self.LIT
-    lit_sharp = float(sharp[lit].mean()) if lit.any() else math.nan
-    return lit_sharp, float((f > self.BRIGHT).mean())
-
-  def wiped(self, t: float) -> None:
-    """The blade is down and the glass just wiped: the next CLEAN_S of samples are the clean glass."""
-    self._collect_from = t
-    self._collected = []
-
-  def sample(self, t: float, y) -> tuple[float, float]:
-    lit_sharp, bright = self.features(y)
-    self.samples.append((t, lit_sharp, bright))
-    while self.samples and self.samples[0][0] < t - 10:
-      self.samples.popleft()
-    if self._collect_from is not None:
-      if t - self._collect_from <= self.CLEAN_S:
-        if math.isfinite(lit_sharp):
-          self._collected.append((lit_sharp, bright))
-      else:
-        if self._collected:
-          arr = np.array(self._collected)
-          self.clean = (float(np.median(arr[:, 0])), float(np.median(arr[:, 1])))
-          self.clean_t = self._collect_from
-        self._collect_from = None
-    return lit_sharp, bright
-
-  def glare(self, bright: float) -> bool:
-    return self.clean is not None and bright > self.GLARE * self.clean[1] + 0.001
-
-  def wet(self, now: float) -> float | None:
-    """0 = as sharp as right after the last wipe, 1 = nothing sharp left; None before the first wipe, while
-    collecting, or with only glare in the last RECENT_S."""
-    if self.clean is None or self.clean[0] <= 0 or self._collect_from is not None:
-      return None
-    recent = [s for t, s, b in self.samples if t >= now - self.RECENT_S and math.isfinite(s) and not self.glare(b)]
-    if not recent:
-      return None
-    return float(min(1.0, max(0.0, 1.0 - float(np.median(recent)) / self.clean[0])))
-
-
-class Shadow:
-  """What auto wipers would do - logged only. Wipe when the glass has been WET wetter than right after the last wipe for
-  HOLD_S; the time that took after a wipe (fill) picks the speed: under LO_FILL_S Lo, under HI_FILL_S Hi, else single
-  wipes about `fill` apart (at most MAX_WAIT_S). Standing still: one step slower (Hi -> Lo -> single wipes)."""
-  WET = 0.25
-  HOLD_S = 1.0
-  LO_FILL_S = 2.0
-  HI_FILL_S = 1.0
-  MAX_WAIT_S = 20.0
+class DropMeter:
+  """New drops on the glass, read while the van stands still (patch 100, after the Dec 15 morning rain drive).
+  In daylight a drop is a soft light blob that leaves the picture as sharp as it was - the first sharpness measure read
+  heavy rain as dry for minutes - but each new drop changes the picture's detail where it lands and stays put. So: a
+  mean of the last second of pictures (N samples, every GLASS_EVERY frame); when the blade has just cleared the glass,
+  or once the van has stood still SETTLE_S, that mean is the reference; W is the share of the picture's steady, lit
+  pixels whose drop-scale detail (a 3 px box against an 11 px one, at about 480 x 300) moved more than BP from the
+  reference's. Pixels that changed within the last second (traffic), whose brightness moved a lot, or that sit in a
+  solid patch of change (a car that pulled away or parked beside) don't count: drops change the picture in scattered
+  spots. A reference is only taken from a still picture (the van can creep for a moment after its speed reads 0).
+  Rain adds about the same every half second; a car that came or went, the blade's film settling right after a wipe,
+  or the van's last creep add a lot at once and then nothing (Dec 15: flat stretches at 0.1 - 0.13 with no drops). So
+  W adds up the reading-to-reading steps, each at most STEP_CAP x their median (at least MIN_STEP): steady growth
+  counts in full, a lone jump hardly at all. Two separate seconds of the same still picture already differ by 0.02 -
+  0.05 (the camera's noise), so the meter zeroes itself once its second has no picture in common with the reference
+  (ZERO_S) - the median of the readings over the next ZERO_SPAN_S - and counts from there. Moving, the whole scene
+  changes and there is no reading.
+  reading: (W, seconds since the zero, "wipe" | "stop") at most every EVERY_S, or None."""
+  N = 7
+  BP, SD, LP = 3.0, 6.0, 12.0
+  DENSE = 0.5              # changes this dense over a 25 px square are a car that came or went, not drops
+  LIT = 20.0
+  SETTLE_S = 1.0
   STILL_MPS = 0.3
+  MIN_STEADY = 0.2         # at least this share of the picture usable, else no reading
+  STILL = 0.9              # a reference needs this share of the picture still
+  EVERY_S = 0.5
+  MIN_AGE_S = 0.5
+  STEP_CAP, MIN_STEP, STEP_SAMPLES = 3.0, 0.006, 4
+  ZERO_S, ZERO_SPAN_S = 1.2, 1.0
 
   def __init__(self):
-    self.cleared = None
-    self.over_since = None
-    self.fill = None
-    self.fired = False
+    self.ring = deque(maxlen=self.N)
+    self.ref = None            # (mean brightness, detail, smooth) of the reference second
+    self.ref_t = None
+    self.ref_kind = None
+    self.pending = None        # "wipe" | "stop": collecting a reference
+    self.still_since = None
+    self.reading = None
+    self.steady = None
+    self.raw = []              # the readings against this reference, unfiltered (after the zero: from it)
+    self.zero = None           # the camera's own noise in a reading of this reference
+    self.zero_t = None
+    self._read_t = -math.inf
 
-  def clear(self, t: float) -> None:
-    self.cleared = t
-    self.over_since = None
-    self.fired = False
+  def blade(self, event: str | None) -> None:
+    if event == "wipe":
+      self._drop()
+    elif event == "clear" and self.still_since is not None:
+      self._drop()
+      self.pending = "wipe"
+      self.ring.clear()
 
-  def step(self, t: float, wet: float | None) -> bool:
-    """True once per wipe-to-wipe stretch: now is when it would wipe."""
-    if wet is None or wet < self.WET:
-      self.over_since = None
-      return False
-    if self.over_since is None:
-      self.over_since = t
-    if self.fired or t - self.over_since < self.HOLD_S:
-      return False
-    self.fired = True
-    if self.cleared is not None:
-      self.fill = t - self.cleared
-    return True
+  def _drop(self) -> None:
+    self.ref = self.reading = None
+    self.pending = None
 
-  def level(self, v_ego: float | None) -> str:
-    if self.fill is None:
-      return "off"
-    steps = ["single", "lo", "hi"]
-    i = 2 if self.fill < self.HI_FILL_S else 1 if self.fill < self.LO_FILL_S else 0
-    if v_ego is not None and abs(v_ego) < self.STILL_MPS and i > 0:
-      i -= 1
-    if steps[i] == "single":
-      return f"single {min(self.MAX_WAIT_S, max(self.LO_FILL_S, self.fill)):.0f}s"
-    return steps[i]
+  def speed(self, t: float, v_ego: float | None) -> None:
+    if v_ego is None or abs(v_ego) > self.STILL_MPS:
+      if self.still_since is not None or self.ref is not None or self.pending is not None:
+        self._drop()
+      self.still_since = None
+    elif self.still_since is None:
+      self.still_since = t
+
+  def sample(self, t: float, y, blade_open: bool) -> None:
+    f = np.asarray(y, dtype=np.float32)
+    if self.ring and self.ring[-1].shape != f.shape:
+      self.ring.clear()
+      self._drop()
+    self.ring.append(f)
+    if blade_open or self.still_since is None:
+      return
+    if self.ref is None and self.pending is None and t - self.still_since >= self.SETTLE_S:
+      self.pending = "stop"
+      self.ring.clear()
+      self.ring.append(f)
+    if self.pending is not None:
+      if len(self.ring) >= self.N:
+        a = np.array(self.ring)
+        if float((box(a.std(axis=0), 2) < self.SD).mean()) >= self.STILL:
+          m = a.mean(axis=0)
+          sm = box(m, 5)
+          self.ref = (float(m.mean()), box(m, 1) - sm, sm)
+          self.ref_t, self.ref_kind, self.pending = t, self.pending, None
+          self.raw, self.zero, self.zero_t = [], None, None
+      return
+    if self.ref is None or len(self.ring) < self.N or t - self._read_t < self.EVERY_S or t - self.ref_t < self.MIN_AGE_S:
+      return
+    self._read_t = t
+    a = np.array(self.ring)
+    m = a.mean(axis=0)
+    m *= self.ref[0] / max(float(m.mean()), 1.0)
+    sm = box(m, 5)
+    ok = (box(a.std(axis=0), 2) < self.SD) & (np.abs(sm - self.ref[2]) < self.LP) & (self.ref[2] > self.LIT)
+    self.steady = float(ok.mean())
+    if self.steady < self.MIN_STEADY:
+      self.reading = None
+      return
+    changed = (np.abs((box(m, 1) - sm) - self.ref[1]) > self.BP) & ok
+    changed &= box(changed.astype(np.float32), 12) < self.DENSE
+    age = t - self.ref_t
+    if age < self.ZERO_S:
+      return
+    self.raw.append(float(changed.sum()) / float(ok.sum()))
+    if age < self.ZERO_S + self.ZERO_SPAN_S:
+      return
+    if self.zero is None:
+      self.zero = float(np.median(self.raw))
+      self.raw = [self.zero]
+      self.zero_t = t
+    self.reading = (self.filtered([r - self.zero for r in self.raw[1:]]) if len(self.raw) > 1 else 0.0,
+                    t - self.zero_t, self.ref_kind)
+
+  @classmethod
+  def filtered(cls, raw: list) -> float:
+    """The water the readings add up to, a lone jump hardly counted."""
+    r = np.asarray(raw, dtype=np.float64)
+    if len(r) >= 3:                    # a running median of 3 first: one odd reading is noise, not a step
+      r = np.concatenate((r[:1], np.median(np.stack((r[:-2], r[1:-1], r[2:])), axis=0), r[-1:]))
+    steps = np.diff(np.concatenate(([0.0], r)))
+    cap = cls.MIN_STEP
+    if len(steps) >= cls.STEP_SAMPLES:
+      cap = max(cap, cls.STEP_CAP * float(np.median(np.abs(steps))))
+    return max(0.0, float(np.clip(steps, -cap, cap).sum()))
 
 
 class Controller:
-  """Auto mode: what to wipe and when. Levels: idle, single wipes every 20 / 12 / 7 / 4 s, Lo, Hi.
-  - idle: the first time the glass gets wet (FIRE_S over the sensitivity's threshold) -> one wipe, then every 12 s.
-  - single wipes: wet before the next one is due -> wipe now, and faster (how soon the glass got wet after the blade
-    cleared it picks the level: under LO_FILL_S Lo); still clear when the next one is due (under half the threshold)
-    -> no wipe, one step slower (from every 20 s back to idle); can't tell (glare, a dark street) -> wipe.
-  - after each wipe its wetness doesn't count until the camera has seen the blade clear the glass (at most
-    CLEAR_WAIT_S): until then the glass it measures is the one before the wipe.
-  - Lo / Hi: held BLOCK_S at a time; after each block a pause of TEST_GAP to see how fast the glass fills (under
-    HI_FILL_S Hi, under LO_FILL_S Lo, else every 4 s); nothing by the end of the pause -> one step slower.
-  - the settings: standing still one step slower, above 50 mph one step faster, never Hi with max "lo"; a rear wipe
-    every `rear` front wipes.
-  - a wipe the camera sees that the comma didn't ask for (the stalk, the washer): back off for BACKOFF_S after the last
-    one, starting again from idle. The car refusing a wipe: back off for REFUSED_S.
-  It never decides from the blade alone: the glass must look wet to start anything."""
+  """Auto mode (patch 100, after the Dec 15 morning rain drive, where the first controller sat idle for minutes in
+  steady rain and climbed too slowly): how fast the glass gets wet, then wipes to match - the way a rain sensor works.
+  - rate: how fast the glass gets wet, timed at stops the way a rain sensor does: when a reading reaches the wipe point,
+    (W - NOISE) over the time it took; a stretch that ends first (driving off, a wipe not for it) says the same with
+    what it got to, once it is LONG_S long or clearly over the noise. Each one moves the rate half the way; the first
+    one sets it. Driving there is no reading: the rate holds, faded with a
+    FADE_S half-life, and counts more drops the faster the van goes (x 1 + v / RAIN_MPS, "faster on the highway").
+  - the sensitivity is how much new water to let gather: TARGETS (W); "slower when stopped" lets STOP_MORE x that
+    gather standing still.
+  - standing still with a reading: a wipe as soon as W reaches the target (scheduled ones wait METER_S for the meter
+    to read the glass after a wipe or a stop). Otherwise every target / rate seconds:
+    under HI_S Hi, under LO_S Lo (in BLOCK_S holds), else single wipes that far apart; over MAX_S no rain (idle).
+  - idle: the first reading over the target within START_AGE_S (the glass got wet at a stop) starts it, so does the
+    driver's stalk.
+  - Lo / Hi standing still: after each hold the wipers rest up to PAUSE_S so the glass can show how fast it fills (it
+    wipes as soon as it reaches the wipe point, and that time is the new rate). Driving, the holds follow each other.
+  - the stalk (a wipe the comma didn't ask for, both its passes seen): hands off until BACKOFF_S after the driver's
+    last wipe, then at least the driver's pace - their gap between wipes, or with a single wipe the time since ours.
+    A short run (a washer's three wipes and the drip wipe) teaches nothing.
+  - the car refusing: hands off REFUSED_S; card busy (a door): asked again after RETRY_S. A rear wipe every `rear`
+    front wipes."""
   NAMES = ("idle", "single", "single", "single", "single", "lo", "hi")
-  INTERVAL = (None, 20.0, 12.0, 7.0, 4.0)
   LO, HI = 5, 6
+  TARGETS = (0.14, 0.12, 0.10, 0.085, 0.07, 0.06, 0.05, 0.04, 0.032, 0.025)   # sensitivity 1 - 10
+  STOP_MORE = 1.5
+  RAIN_MPS = 10.0          # rain falls ~6 m/s onto a glass raked ~30 deg: driving v adds about v / 10 of it
+  FADE_S = 600.0
+  NOISE = 0.005            # what the zeroed meter drifts to with no new drops in a few seconds
+  LONG_S, SHORT_S, CLEAR_W = 8.0, 2.5, 0.02
+  HI_S, LO_S, MAX_S = 1.3, 2.8, 45.0
+  START_AGE_S = 40.0       # from idle, the glass must reach the wipe point within this (slower: drift, not rain)
   BLOCK_S = 10.0
+  PAUSE_S = 7.0
+  METER_S = 6.0            # standing still, scheduled single wipes wait this long for the meter's first reading
   START_S = 0.5            # a request starts the wipers within ~0.5 s (card looks 4x a second, then the session)
-  TEST_GAP = {5: 4.0, 6: 2.5}
-  HI_FILL_S, LO_FILL_S = 1.2, 2.5
-  FIRE_S = 0.5
-  CLEAR_WAIT_S = 4.0
   OWN_S = 2.5              # wipes seen until this long after one of ours ends are ours
   BACKOFF_S = 30.0
   REFUSED_S = 60.0
   RETRY_S = 1.0
-  STILL_MPS, HIGHWAY_MPS = 0.3, 22.35
+  WASHER_S = 7.0           # the driver's wipes spanning less than this: maybe the washer, nothing learned
+  STILL_MPS = 0.3
   WIPES_PER_BLOCK = {5: 7, 6: 10}
 
-  def __init__(self, send):
+  def __init__(self, send, rate: float | None = None):
     self.send = send
-    self.level = 0
+    self.rate = rate           # new drops (W) a second standing still; None = no rain known
+    self.rate_t = None
     self.last_wipe = None
-    self.due_from = None       # the next single wipe is due an interval after this
     self.block_end = None
     self.block_level = None
-    self.testing = None        # (level, block ended at) after a Lo / Hi block
-    self.over_since = None
-    self.cleared = None
-    self.own_until = -math.inf
+    self.pause_from = None     # standing still after a Lo / Hi hold: waiting for the glass to show its rate
+    self.stretch = None        # the last reading of the stretch under way (W, age)
+    self.own = deque(maxlen=4)  # (from, until): wipes starting in one of these are ours
     self.backoff_until = -math.inf
     self.backoff_why = ""
+    self.driver = []           # the driver's wipe times, this hands-off
     self.fronts = 0
     self.rear_due = False
     self.retry = None          # (command, at)
     self.last_cmd = None
+    self.level = 0
+    self.interval = None
+    self.still_since = None
 
-  def effective(self, level: int, v_ego: float | None, settings: dict) -> int:
-    lv = level
-    if lv > 0 and v_ego is not None:
-      if settings.get("stopSlow", True) and abs(v_ego) < self.STILL_MPS:
-        lv -= 1
-      elif settings.get("hwyFast", True) and v_ego > self.HIGHWAY_MPS and lv < self.HI:
-        lv += 1
-    if settings.get("max", "hi") == "lo":
-      lv = min(lv, self.LO)
-    return lv
-
+  # --- what the camera saw ---------------------------------------------------------------------------------------
   def seen_wipe(self, t: float) -> bool:
-    """A wipe the camera saw. Not one of ours: the driver has the wipers - back off. True when it wasn't ours."""
-    if t <= self.own_until:
+    """A wipe the camera saw (both passes). Not one of ours: the driver has the wipers. True when it wasn't ours."""
+    if self.ours(t):
       return False
+    if t >= self.backoff_until or self.backoff_why != "stalk":
+      self.driver = []
+    self.driver.append(t)
     self._back_off(t, self.BACKOFF_S, "stalk")
     return True
-
-  def clear(self, t: float) -> None:
-    self.cleared = t
-    self.over_since = None
 
   def answer(self, result: str, t: float) -> None:
     """card's answer to one of our requests."""
@@ -410,9 +462,72 @@ class Controller:
   def _back_off(self, t: float, s: float, why: str) -> None:
     self.backoff_until = max(self.backoff_until, t + s)
     self.backoff_why = why
-    self.level = 0
-    self.block_end = self.testing = self.retry = None
+    self.block_end = self.pause_from = self.retry = None
     self.rear_due = False
+
+  # --- rate ------------------------------------------------------------------------------------------------------
+  def _fade(self, t: float) -> None:
+    if self.rate is not None and self.rate_t is not None and t > self.rate_t:
+      self.rate *= 0.5 ** ((t - self.rate_t) / self.FADE_S)
+    self.rate_t = t
+
+  def _learn(self, observed: float, t: float, up_only: bool, at_once: bool = False) -> None:
+    self._fade(t)
+    if self.rate is None or at_once:
+      self.rate = max(observed, self.rate or 0.0) if up_only else observed
+    elif observed > self.rate or not up_only:
+      self.rate = 0.5 * (self.rate + observed)
+
+  def _timed(self, w: float, age: float, t: float) -> None:
+    self._learn(max(0.0, w - self.NOISE) / max(age, 1.0), t, up_only=False)
+
+  def _end_stretch(self, t: float) -> None:
+    """The stretch ended without reaching the wipe point (driving off, a wipe that wasn't for it): what it got to
+    still times the glass, once it is long enough or clearly over the noise."""
+    if self.stretch is not None and self.rate is not None:
+      w, age = self.stretch
+      if age >= self.LONG_S or (age >= self.SHORT_S and w >= self.CLEAR_W):
+        self._timed(w, age, t)
+    self.stretch = None
+
+  def _after_driver(self, t: float, v_ego: float | None, settings: dict) -> None:
+    """Hands-off over: at least the driver's pace."""
+    times, self.driver = self.driver, []
+    if not times or times[-1] - times[0] < self.WASHER_S and len(times) > 1:
+      return
+    if len(times) > 1:
+      gap = float(np.median(np.diff(times)))
+    else:
+      gap = min(20.0, max(3.0, times[0] - self.last_wipe)) if self.last_wipe is not None and self.rate else 20.0
+    self._learn(self.target(settings, False) / (gap * self.speed_factor(v_ego, settings)), t, up_only=True)
+
+  # --- settings --------------------------------------------------------------------------------------------------
+  def target(self, settings: dict, standing: bool) -> float:
+    w = self.TARGETS[int(settings.get("sens", 5)) - 1]
+    return w * (self.STOP_MORE if standing and settings.get("stopSlow", True) else 1.0)
+
+  def speed_factor(self, v_ego: float | None, settings: dict) -> float:
+    if not settings.get("hwyFast", True) or v_ego is None:
+      return 1.0
+    return 1.0 + max(0.0, v_ego) / self.RAIN_MPS
+
+  def pick(self, interval: float | None, settings: dict) -> int:
+    if interval is None or interval > self.MAX_S:
+      return 0
+    if interval < self.HI_S and settings.get("max", "hi") != "lo":
+      return self.HI
+    if interval < self.LO_S:
+      return self.LO
+    return 1 if interval >= 15 else 2 if interval >= 10 else 3 if interval >= 6 else 4
+
+  def plan(self, t: float, v_ego: float | None, settings: dict) -> tuple[int, float | None]:
+    """(level, seconds between wipes) at the rate known now."""
+    standing = v_ego is not None and abs(v_ego) < self.STILL_MPS
+    self._fade(t)
+    if not self.rate or self.rate <= 0:
+      return 0, None
+    interval = self.target(settings, standing) / (self.rate * self.speed_factor(v_ego, settings))
+    return self.pick(interval, settings), interval
 
   def state(self, t: float, v_ego: float | None, settings: dict) -> tuple[str, int, float | None]:
     """(what it's doing, level, single-wipe interval) for the widget."""
@@ -420,86 +535,87 @@ class Controller:
       return self.backoff_why, 0, None
     if self.block_end is not None:
       return self.NAMES[self.block_level], self.block_level, None
-    lv = self.testing[0] if self.testing else self.effective(self.level, v_ego, settings)
-    lv = min(lv, self.HI)
-    return self.NAMES[lv], lv, (self.INTERVAL[lv] if 0 < lv < self.LO else None)
+    lv, iv = self.plan(t, v_ego, settings)
+    return self.NAMES[lv], lv, (round(iv, 1) if 0 < lv < self.LO else None)
 
-  def step(self, t: float, wet: float | None, v_ego: float | None, settings: dict) -> str | None:
-    """Once a frame; the request it sent, if any."""
+  # --- each frame ------------------------------------------------------------------------------------------------
+  def step(self, t: float, reading, v_ego: float | None, settings: dict) -> str | None:
+    """Once a frame with DropMeter's reading; the request it sent, if any."""
     if t < self.backoff_until:
+      self.stretch = None
       return None
+    if self.driver and self.backoff_why == "stalk":
+      self._after_driver(t, v_ego, settings)
     if self.retry is not None and t >= self.retry[1]:
       cmd, self.retry = self.retry[0], None
       return self._send(cmd)
-    thr = threshold(settings)
-    wiped = self.last_wipe is None or (self.cleared is not None and self.cleared >= self.last_wipe)
-    if not wiped and t - self.last_wipe < self.CLEAR_WAIT_S:
-      wet = None                                         # the blade hasn't cleared the glass yet
-    if wet is None or wet < thr:
-      self.over_since = None
-    elif self.over_since is None:
-      self.over_since = t
-    fired = self.over_since is not None and t - self.over_since >= self.FIRE_S
+    standing = v_ego is not None and abs(v_ego) < self.STILL_MPS
+    if not standing:
+      self.still_since = None
+    elif self.still_since is None:
+      self.still_since = t
+    if reading is not None and self.last_wipe is not None and t - reading[1] <= self.last_wipe:
+      reading = None         # its reference is from before our last wipe
+    if reading is None:
+      if not standing:
+        self._end_stretch(t)
+    else:
+      if self.stretch is not None and reading[1] < self.stretch[1] - 1.0:
+        self._end_stretch(t)     # a new reference: the last one's stretch is over
+      self.stretch = (reading[0], reading[1])
     if self.block_end is not None:
       if t < self.block_end:
         return None
-      self.testing, self.block_end = (self.block_level, t), None
-      return None
-    if self.testing is not None:
-      lv, ended = self.testing
-      start = self.cleared if self.cleared is not None and self.cleared >= ended else None
-      if start is None and t - ended > 3.0:
-        start = ended + 1.5
-      if start is None:
-        return None
-      if fired:
-        fill = max(0.0, self.over_since - start)
-        self.testing = None
-        self.level = self.HI if fill < self.HI_FILL_S else self.LO if fill < self.LO_FILL_S else 4
-        return self._wipe(t, v_ego, settings)
-      if t - start >= self.TEST_GAP[lv]:
-        self.testing = None
-        self.level = lv - 1
-        return self._wipe(t, v_ego, settings)
-      return None
+      self.block_end = None
+      self.pause_from = t if standing else None
     if self.rear_due and (self.last_wipe is None or t - self.last_wipe > 2.0):
       self.rear_due = False
       return self._send("wipe rear")
-    if self.level == 0:
-      if fired:
-        self.level = 2
-        return self._wipe(t, v_ego, settings)
-      return None
-    since = t - self.due_from if self.due_from is not None else math.inf
-    if fired:
-      ref = self.cleared if wiped and self.cleared is not None else self.last_wipe
-      fill = self.over_since - ref if ref is not None else math.inf
-      new = self.LO if fill < self.LO_FILL_S else 4 if fill < 5 else 3 if fill < 9 else 2 if fill < 15 else 1
-      self.level = max(self.level, new)
-      return self._wipe(t, v_ego, settings)
-    eff = self.effective(self.level, v_ego, settings)
-    due = self.INTERVAL[eff] if 0 < eff < self.LO else (0.0 if eff >= self.LO else None)
-    if due is not None and since >= due:
-      if wet is not None and wet < thr / 2:
-        self.level -= 1                                  # still clear: no wipe, one step slower, due again later
-        self.due_from = t
+    level, interval = self.plan(t, v_ego, settings)
+    self.level, self.interval = level, interval
+    if reading is not None and self.rate is None and reading[1] > self.START_AGE_S:
+      reading = None           # too slow to be rain worth starting for
+    if reading is not None and reading[0] >= self.target(settings, standing):
+      self._timed(reading[0], reading[1], t)
+      level, interval = self.plan(t, v_ego, settings)
+      self.level, self.interval = level, interval
+      self.stretch = None
+      self.pause_from = None
+      return self._wipe(t, max(level, 1), settings)
+    if self.pause_from is not None:
+      if standing and t - self.pause_from < self.PAUSE_S:
         return None
-      return self._wipe(t, v_ego, settings)
+      self.pause_from = None
+      self._end_stretch(t)
+      level, interval = self.plan(t, v_ego, settings)
+    if level == 0:
+      return None
+    if level >= self.LO:
+      self._end_stretch(t)
+      return self._wipe(t, level, settings)
+    if self.last_wipe is None or t - self.last_wipe >= interval:
+      since = max(-math.inf if self.last_wipe is None else self.last_wipe,
+                  -math.inf if self.still_since is None else self.still_since)
+      if standing and (reading is not None or t - since < self.METER_S):
+        return None          # standing still the glass itself says when: the meter gets the time to read it
+      self._end_stretch(t)
+      return self._wipe(t, level, settings)
     return None
 
-  def _wipe(self, t: float, v_ego: float | None, settings: dict) -> str | None:
-    lv = self.effective(self.level, v_ego, settings)
-    if lv >= self.LO:
-      cmd = "wipe fast 10" if lv == self.HI else "wipe front 10"
-      self.block_end, self.block_level = t + self.START_S + self.BLOCK_S, lv
-      self.own_until = self.block_end + self.OWN_S
-      self.fronts += self.WIPES_PER_BLOCK[lv]
+  def ours(self, t: float) -> bool:
+    return any(a - 0.1 <= t <= b for a, b in self.own)
+
+  def _wipe(self, t: float, level: int, settings: dict) -> str | None:
+    if level >= self.LO:
+      cmd = "wipe fast 10" if level == self.HI else "wipe front 10"
+      self.block_end, self.block_level = t + self.START_S + self.BLOCK_S, level
+      self.own.append((t, self.block_end + self.OWN_S))
+      self.fronts += self.WIPES_PER_BLOCK[level]
     else:
       cmd = "wipe front"
-      self.own_until = t + self.START_S + self.OWN_S
+      self.own.append((t, t + self.START_S + self.OWN_S))
       self.fronts += 1
-    self.last_wipe = self.due_from = t
-    self.over_since = None
+    self.last_wipe = t
     rear = int(settings.get("rear", 0) or 0)
     if rear and self.fronts >= rear:
       self.fronts = 0
@@ -565,90 +681,130 @@ def _r(x, nd=3):
 
 
 class Watcher:
-  """Blade, glass, and what to do about it, for one drive; frame() per camera frame with the brightness plane (any size:
-  1/8 of it for the blade, 1/4 for the glass on the comma; the low-res recording works as it is). `settings` is a
+  """Blade, drops, and what to do about it, for one drive; frame() per camera frame with the brightness plane (any
+  size: 1/8 of it for the blade, 1/4 for the drops on the comma; the low-res recording works as it is). `settings` is a
   callable giving the widget's settings (re-read by the process once a second); `send` hands a wipe request to card;
-  `status` gets the widget's status once a second and on every change."""
+  `status` gets the widget's status once a second and on every change. Watch mode runs the same controller without
+  sending anything: what it would do. The rain rate is kept across drives in `state_path` for STATE_S."""
 
-  RUNNING_S = 3.0
+  STATE_S = 20 * 60
+  SAVE_S = 30.0
 
-  def __init__(self, log: Log | None = None, settings=None, send=None, status=None):
+  def __init__(self, log: Log | None = None, settings=None, send=None, status=None, state_path: str | None = None,
+               wall: float | None = None):
     self.blade = BladeWatch()
-    self.glass = GlassMeter()
-    self.shadow = Shadow()
-    self.control = Controller(send or (lambda cmd: None))
+    self.drops = DropMeter()
+    self.send = send or (lambda cmd: None)
     self.settings = settings or (lambda: dict(DEFAULTS))
     self.status = status
     self.log = log
+    self.state_path = state_path
+    rate = self._load_rate(wall)
+    self.control = Controller(self._send, rate)
+    self.auto = False
     self.n = 0
     self.second = None
     self.wipes_this_second = 0
-    self.would = False
-    self.glare_samples = 0
+    self.candidate = None       # a wipe not ours, waiting for its second pass
     self.events = []
     self.shown = None
+    self.saved = (rate, None)
+
+  def _send(self, cmd: str) -> None:
+    if self.auto:
+      self.send(cmd)
+
+  def _load_rate(self, wall: float | None) -> float | None:
+    if self.state_path is None:
+      return None
+    try:
+      with open(self.state_path) as f:
+        s = json.load(f)
+      age = (wall if wall is not None else time.time()) - float(s["t"])  # noqa: TID251  wall clock across drives
+      rate = float(s["rate"])
+    except (OSError, ValueError, KeyError, TypeError):
+      return None
+    if not 0 <= age <= self.STATE_S or not math.isfinite(rate) or rate <= 0:
+      return None
+    return rate * 0.5 ** (age / Controller.FADE_S)
+
+  def _save_rate(self, t: float, wall: float) -> None:
+    rate, last = self.saved
+    if self.state_path is None or (last is not None and t - last < self.SAVE_S) or self.control.rate == rate:
+      return
+    self.saved = (self.control.rate, t)
+    try:
+      os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
+      with open(self.state_path + ".tmp", "w") as f:
+        json.dump({"t": round(wall, 1), "rate": self.control.rate}, f)
+      os.replace(self.state_path + ".tmp", self.state_path)
+    except OSError:
+      pass
 
   def frame(self, t: float, y_blade, y_glass=None, v_ego: float | None = None, wall: float | None = None) -> None:
     self.n += 1
     wall = wall if wall is not None else t
     cfg = self.settings()
-    auto = cfg.get("mode") == "auto"
+    self.auto = cfg.get("mode") == "auto"
     event = self.blade.feed(t, region_means(y_blade))
+    self.drops.blade(event)
     if event == "wipe":
       self.wipes_this_second += 1
       ago = t - self.blade.wipe_t          # reported once its upward pass is over
-      theirs = auto and self.control.seen_wipe(self.blade.wipe_t)
-      self._event({"ev": "wipe", "t": _r(wall - ago, 2), "v": _r(v_ego, 2), "wet": _r(self.glass.wet(t), 2),
-                   **({"stalk": 1} if theirs else {})})
-    elif event == "clear":
-      self.glass.wiped(t)
-      self.shadow.clear(t)
-      self.control.clear(t)
+      if not self.control.ours(self.blade.wipe_t):
+        self.candidate = self.blade.wipe_t
+      self._event({"ev": "wipe", "t": _r(wall - ago, 2), "v": _r(v_ego, 2)})
+    if self.candidate is not None:
+      if self.blade.paired(self.candidate):
+        if self.control.seen_wipe(self.candidate):
+          self._event({"ev": "stalk", "t": _r(wall - (t - self.candidate), 2), "v": _r(v_ego, 2)})
+        self.candidate = None
+      elif t - self.candidate > BladeWatch.PAIR_S[1] + 0.5:
+        self.candidate = None
+    self.drops.speed(t, v_ego)
     if y_glass is not None and self.n % GLASS_EVERY == 0:
-      _, bright = self.glass.sample(t, y_glass)
-      self.glare_samples += self.glass.glare(bright)
-    wet = self.glass.wet(t)
-    if auto:
-      cmd = self.control.step(t, wet, v_ego, cfg)
-      if cmd is not None:
-        self._event({"ev": "cmd", "t": _r(wall, 2), "cmd": cmd, "v": _r(v_ego, 2), "wet": _r(wet, 2)})
-    else:
-      running = self.blade.recent(t, self.RUNNING_S)       # the wipers are going anyway: nothing to decide
-      if self.shadow.step(t, None if running else wet):
-        self.would = True
-        self._event({"ev": "would", "t": _r(wall), "fill": _r(self.shadow.fill, 1), "v": _r(v_ego, 2)})
-    st = self.widget_status(t, wet, v_ego, cfg, wall)
+      self.drops.sample(t, y_glass, self.blade.open)
+    reading = self.drops.reading
+    cmd = self.control.step(t, reading, v_ego, cfg)
+    if cmd is not None:
+      self._event({"ev": "cmd" if self.auto else "would", "t": _r(wall, 2), "cmd": cmd, "v": _r(v_ego, 2),
+                   "w": _r(reading[0]) if reading else None, "rate": _r(self.control.rate, 4)})
+    st = self.widget_status(t, reading, v_ego, cfg, wall)
     sec = int(t)
     if self.second is None:
       self.second = sec
     changed = self.shown is None or (st["m"], st["st"], st["lv"]) != (self.shown["m"], self.shown["st"], self.shown["lv"])
     if sec != self.second:
       self.second = sec
-      s = self.glass.samples[-1] if self.glass.samples else (None, None, None)
-      self._event({"t": _r(wall), "v": _r(v_ego, 2), "wet": _r(wet), "ls": _r(s[1], 2),
-                   "br": _r(s[2], 4), "clean": _r(self.glass.clean[0], 2) if self.glass.clean else None,
-                   "gl": self.glare_samples, "wp": self.wipes_this_second, "wpm": _r(self.blade.per_minute(t), 1),
-                   "would": int(self.would), "lvl": self.shadow.level(v_ego), "m": st["m"], "st": st["st"],
+      self._event({"t": _r(wall), "v": _r(v_ego, 2), "w": _r(reading[0]) if reading else None,
+                   "age": _r(reading[1], 1) if reading else None, "ref": reading[2] if reading else None,
+                   "steady": _r(self.drops.steady, 2), "rate": _r(self.control.rate, 4), "iv": _r(self.control.interval, 1),
+                   "wp": self.wipes_this_second, "wpm": _r(self.blade.per_minute(t), 1), "m": st["m"], "st": st["st"],
                    "lv": st["lv"]})
       self.wipes_this_second = 0
-      self.glare_samples = 0
-      self.would = False
       changed = True
+      self._save_rate(t, wall)
     if changed:
       self.shown = st
       if self.status is not None:
         self.status(st)
 
-  def widget_status(self, t: float, wet: float | None, v_ego: float | None, cfg: dict, wall: float) -> dict:
-    """What the widget shows. st: auto - "idle" / "single" (iv: seconds apart) / "lo" / "hi" / "stalk" (the driver's
-    wipers) / "refused" (the car said no); watch - "watch" with what it would do in `would`."""
-    out = {"t": round(wall, 2), "m": cfg.get("mode", "watch"), "wet": _r(wet, 2), "thr": threshold(cfg),
+  def widget_status(self, t: float, reading, v_ego: float | None, cfg: dict, wall: float) -> dict:
+    """What the widget shows. st: "idle" / "single" (iv: seconds apart) / "lo" / "hi" / "stalk" (the driver's wipers) /
+    "refused" (the car said no); in watch mode st "watch" with what it would do in `would`. wet: the new water since
+    the last wipe against the sensitivity's target, drawn so the target sits at thr (null while driving: no reading)."""
+    standing = v_ego is not None and abs(v_ego) < Controller.STILL_MPS
+    target = self.control.target(cfg, standing)
+    out = {"t": round(wall, 2), "m": cfg.get("mode", "watch"), "thr": WET_MARK,
+           "wet": _r(min(1.0, WET_MARK * reading[0] / target), 2) if reading else None,
            "wpm": _r(self.blade.per_minute(t), 1), "lv": 0, "iv": None}
+    st, lv, iv = self.control.state(t, v_ego, cfg)
     if out["m"] == "auto":
-      out["st"], out["lv"], out["iv"] = self.control.state(t, v_ego, cfg)
+      out["st"], out["lv"], out["iv"] = st, lv, iv
     else:
       out["st"] = "watch"
-      out["would"] = self.shadow.level(v_ego)
+      out["would"] = ("off" if lv == 0 else "lo" if lv == Controller.LO else "hi" if lv == Controller.HI else
+                      f"single {iv:.0f}s")
     return out
 
   def _event(self, rec: dict) -> None:
@@ -746,7 +902,7 @@ def _run(messaging, VisionIpcClient, VisionStreamType) -> None:
   sm = messaging.SubMaster(["carState"])
   settings = _Settings()
   answers = _Answers()
-  watcher = Watcher(Log(), settings=settings, send=write_request, status=_write_status)
+  watcher = Watcher(Log(), settings=settings, send=write_request, status=_write_status, state_path=STATE_PATH)
   parent = os.getppid()
   client = None
   v_ego = None

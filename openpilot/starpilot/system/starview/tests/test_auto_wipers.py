@@ -1,6 +1,6 @@
-"""Automatic wipers, watch only (starview/auto_wipers.py, fork patch 98): the blade seen by the road camera, the glass
-getting wet, what it would do, its log, and starviewd running it only while openpilot is started. Synthetic pictures
-only (no drive data)."""
+"""Automatic wipers (starview/auto_wipers.py, fork patches 98 - 100): the blade seen by the road camera, new drops on
+the glass while the van stands still, the controller that wipes from them, its log, and starviewd running it only
+while openpilot is started. Synthetic pictures only (no drive data)."""
 import json
 import os
 import sys
@@ -12,6 +12,7 @@ import pytest
 from openpilot.starpilot.system.starview import auto_wipers as aw
 
 FPS = 20
+TOP, BOTTOM, LEFT, MID = 0, 1, 2, 3
 
 
 def blade_means(n_frames, cycle_s, up_dips, down_dips, base=50.0, start_s=1.0):
@@ -29,12 +30,14 @@ def blade_means(n_frames, cycle_s, up_dips, down_dips, base=50.0, start_s=1.0):
   return out
 
 
-TOP, BOTTOM, LEFT, MID = 0, 1, 2, 3
-# as on the owner's van (Dec 14): up starts at the bottom, back down starts at the top
-LO = {"cycle_s": 1.47, "up_dips": [(0, {BOTTOM: .05}), (1, {TOP: .04, LEFT: .04}), (5, {TOP: .08, LEFT: .08})],
-      "down_dips": [(12, {TOP: .03}), (13, {TOP: .05, MID: .04}), (16, {BOTTOM: .03})]}
-HI = {"cycle_s": 1.0, "up_dips": [(0, {BOTTOM: .03}), (3, {TOP: .02, LEFT: .02})],
-      "down_dips": [(8, {TOP: .03, LEFT: .04}), (11, {BOTTOM: .02})]}
+# as on the owner's van (Dec 14 - 15): the way up starts at the bottom, the way back at the top, 3 - 7 frames each
+LO = {"cycle_s": 1.47,
+      "up_dips": [(0, {BOTTOM: .08}), (1, {BOTTOM: .05, LEFT: .06}), (2, {TOP: .06, LEFT: .08}), (3, {TOP: .12})],
+      "down_dips": [(12, {TOP: .06}), (13, {TOP: .08, MID: .06}), (14, {MID: .06}), (15, {BOTTOM: .05})]}
+HI = {"cycle_s": 1.0,
+      "up_dips": [(0, {BOTTOM: .06}), (1, {BOTTOM: .04, LEFT: .05}), (2, {TOP: .05})],
+      "down_dips": [(8, {TOP: .05, LEFT: .06}), (9, {MID: .05}), (10, {BOTTOM: .04})]}
+SINGLE = {k: v for k, v in LO.items() if k != "cycle_s"}
 
 
 def feed_blade(means):
@@ -49,11 +52,13 @@ def feed_blade(means):
 
 @pytest.fixture(autouse=True)
 def paths(tmp_path, monkeypatch):
-  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH", "WIPER_REQUEST", "WIPER_RESULT"):
+  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH", "WIPER_REQUEST", "WIPER_RESULT", "STATE_PATH"):
     monkeypatch.setattr(aw, name, str(tmp_path / name.lower()))
   monkeypatch.setattr(aw, "LOG_DIR", str(tmp_path / "wipers"))
   return tmp_path
 
+
+# ---- settings ----
 
 def test_mode_from_the_widgets_settings_and_the_old_off_switch(tmp_path):
   assert aw.mode() == "watch"                               # nothing saved yet
@@ -74,8 +79,13 @@ def test_settings_are_checked_one_by_one():
     with pytest.raises(ValueError):
       aw.save_settings(bad)
   assert aw.load_settings() == out
-  assert aw.threshold({"sens": 1}) > aw.threshold({"sens": 5}) > aw.threshold({"sens": 10})
+  c = aw.Controller(lambda cmd: None)
+  assert c.target({"sens": 1}, False) > c.target({"sens": 5}, False) > c.target({"sens": 10}, False)
+  assert c.target({"sens": 5}, True) == pytest.approx(c.target({"sens": 5}, False) * aw.Controller.STOP_MORE)
+  assert c.target({"sens": 5, "stopSlow": False}, True) == c.target({"sens": 5}, False)
 
+
+# ---- the blade ----
 
 @pytest.mark.parametrize("speed,per_min", [(LO, 41), (HI, 60)])
 def test_one_wipe_per_cycle_up_and_back_counted_once(speed, per_min):
@@ -90,100 +100,346 @@ def test_one_wipe_per_cycle_up_and_back_counted_once(speed, per_min):
   assert abs(b.per_minute(wipes[-1] + 0.3) - per_min) < 2
 
 
-def test_a_single_wipe_is_one_wipe_and_then_the_glass_is_clear():
-  means = blade_means(6 * FPS, cycle_s=100, **{k: v for k, v in LO.items() if k != "cycle_s"})
-  b, events = feed_blade(means)
+def test_a_single_wipe_is_one_wipe_its_way_back_pairs_with_it_and_then_the_glass_is_clear():
+  b, events = feed_blade(blade_means(6 * FPS, cycle_s=100, **SINGLE))
   assert [ev for _, ev in events] == ["wipe", "clear"]
-  assert b.cleared_at == pytest.approx(1.0 + 16 / FPS + aw.BladeWatch.CLEAR_S, abs=0.06)
-  assert b.per_minute(5.0) == 0.0          # one wipe is no rate
+  assert b.cleared_at == pytest.approx(1.0 + 15 / FPS + aw.BladeWatch.CLEAR_S, abs=0.06)
+  assert b.paired(b.wipe_t)                              # the way back came 0.6 s later
+  assert b.per_minute(5.0) == 0.0                        # one wipe is no rate
 
 
-def test_slow_changes_and_top_only_dips_are_not_wipes():
+def test_beam_shadows_and_moving_lights_are_not_the_blade():
+  """Dec 15: under an elevated railway the beams' shadows dimmed the top or bottom 2 - 5 % for a frame or two, every
+  0.75 s - taken for the driver's stalk four times. Parked at night a car's lights moving: two frames at 12 %."""
+  n = 10 * FPS
+  means = np.full((n, 5), 50.0)
+  for k in range(1, 12):
+    f = int(k * 0.75 * FPS)
+    means[f, BOTTOM if k % 2 else TOP] *= 0.96
+    means[f + 1, LEFT] *= 0.97
+  means[150, BOTTOM] *= 0.88
+  means[151, BOTTOM] *= 0.9
+  b, events = feed_blade(means)
+  assert events == [] and not b.wipes                   # no wipe, no "clear" (no new glass for the meter)
+
+
+def test_a_night_wipe_with_a_short_way_back_still_pairs():
+  up = [(0, {BOTTOM: .05}), (1, {BOTTOM: .04, LEFT: .04}), (2, {TOP: .05})]
+  back = [(12, {TOP: .05}), (13, {BOTTOM: .04})]           # two frames: enough to pair, not to be a wipe of its own
+  b, events = feed_blade(blade_means(5 * FPS, cycle_s=100, up_dips=up, down_dips=back))
+  assert [ev for _, ev in events] == ["wipe", "clear"] and b.paired(b.wipe_t)
+
+
+def test_slow_changes_and_long_shadows_are_not_wipes():
   n = 10 * FPS
   means = np.full((n, 5), 50.0)
   means[:, :] += np.linspace(0, 20, n)[:, None]        # a light slowly coming on
-  means[60, TOP] *= 0.9                                  # something passing at the top only
-  means[120:140, :] = 5.0                                # a car's shadow for a second: not a one-frame dip
+  means[120:140, :] = 5.0                                # a car's shadow for a second: not a pass
   _, events = feed_blade(means)
   assert [ev for _, ev in events if ev == "wipe"] == []
 
 
 def test_a_dark_picture_shows_no_blade():
   means = np.full((5 * FPS, 5), 2.0)
-  means[40, BOTTOM] = 0.5
+  means[40:44, BOTTOM] = 0.5
   _, events = feed_blade(means)
   assert events == []
 
 
-def texture(seed=0, shape=(300, 480)):
-  rng = np.random.default_rng(seed)
-  img = rng.integers(40, 200, size=shape).astype(np.float32)
-  img[:, :60] = 10                                       # a dark strip: not lit, never counts
-  return img
+# ---- the drops ----
+
+class Glass:
+  """A still street through the glass: a fixed texture, the camera's noise, and drops that land and stay."""
+  H, W = 300, 480
+
+  def __init__(self, seed=0):
+    self.rng = np.random.default_rng(seed)
+    base = self.rng.integers(30, 220, size=(self.H // 6, self.W // 6)).astype(np.float32)
+    self.base = np.kron(base, np.ones((6, 6), np.float32))     # blocks: detail at the drops' scale
+    self.drops = np.zeros((self.H, self.W), np.float32)
+    yy, xx = np.mgrid[-6:7, -6:7]
+    self.blob = np.clip(1.0 - np.hypot(yy, xx) / 5.0, 0, 1) * 40.0
+
+  def rain(self, n):
+    for _ in range(n):
+      y, x = self.rng.integers(10, self.H - 10), self.rng.integers(10, self.W - 10)
+      self.drops[y - 6:y + 7, x - 6:x + 7] += self.blob
+
+  def wipe(self):
+    self.drops[:] = 0
+
+  def picture(self):
+    return np.clip(self.base + self.drops + self.rng.normal(0, 1.5, self.base.shape), 0, 255).astype(np.uint8)
 
 
-def blur(img, k):
-  out = img.copy()
-  for _ in range(k):
-    out[1:-1, 1:-1] = (out[:-2, 1:-1] + out[2:, 1:-1] + out[1:-1, :-2] + out[1:-1, 2:] + out[1:-1, 1:-1]) / 5
-  return out
+def run_meter(m, glass, seconds, t0, v=0.0, every=None, rain_per_s=0.0, out=None):
+  """Samples at the camera's glass rate (20 / GLASS_EVERY a second); rain_per_s drops a second land meanwhile."""
+  dt = aw.GLASS_EVERY / FPS
+  t = t0
+  owed = 0.0
+  while t < t0 + seconds - 1e-9:
+    owed += rain_per_s * dt
+    if owed >= 1:
+      glass.rain(int(owed))
+      owed -= int(owed)
+    if every:
+      every(t)
+    m.speed(t, v)
+    m.sample(t, glass.picture(), False)
+    if out is not None and m.reading is not None:
+      out.append((t, *m.reading))
+    t += dt
+  return t
 
 
-def test_glass_meter_rises_as_the_picture_blurs_and_ignores_glare():
-  g = aw.GlassMeter()
-  clean = texture()
-  assert g.wet(0.0) is None                             # nothing known before the first wipe
-  g.wiped(0.0)
-  t = 0.0
-  while t <= aw.GlassMeter.CLEAN_S + 0.3:
-    g.sample(t, clean)
-    t += 0.25
-  assert g.clean is not None and g.wet(t) == pytest.approx(0.0, abs=0.01)
-  for _ in range(12):
-    g.sample(t, blur(clean, 2))
-    t += 0.25
-  wet = g.wet(t)
-  assert wet is not None and wet > 0.3
-  glare = blur(clean, 2)
-  glare[:150, 200:400] = 255                             # a car's lights on the glass
-  for _ in range(12):
-    g.sample(t, glare)
-    t += 0.25
-  assert g.wet(t) is None                                # only glare lately: no answer rather than a wrong one
+def test_dry_glass_reads_nothing_and_new_drops_count_up():
+  m, g = aw.DropMeter(), Glass()
+  readings = []
+  t = run_meter(m, g, 30.0, 0.0, out=readings)
+  assert m.ref_kind == "stop" and readings
+  first = readings[0]
+  assert first[2] == pytest.approx(0.0, abs=0.5)        # the zero: right after the meter's own noise is known
+  assert max(r[1] for r in readings) < aw.Controller.NOISE   # 30 s of still, dry glass
+  start = len(readings)
+  run_meter(m, g, 20.0, t, rain_per_s=4.0, out=readings)
+  ws = [r[1] for r in readings[start:]]
+  assert ws[-1] > 0.05 and ws[-1] > ws[len(ws) // 2] > ws[0]    # grows as drops land
 
 
-def test_shadow_picks_speed_from_how_fast_the_glass_fills():
-  s = aw.Shadow()
-  assert s.level(10.0) == "off"
-  for fill, moving, still in ((0.6, "hi", "lo"), (1.5, "lo", "single 2s"), (8.0, "single 8s", "single 8s"),
-                              (60.0, "single 20s", "single 20s")):
-    s.clear(100.0)
-    assert not s.step(100.0 + fill - s.HOLD_S, 0.4)      # over the line: starts counting
-    assert s.step(100.0 + fill, 0.4)                     # held a second: now it would wipe
-    assert not s.step(100.0 + fill + 0.5, 0.5)           # once per wipe
-    assert s.fill == pytest.approx(fill)
-    assert s.level(10.0) == moving
-    assert s.level(0.0) == still
-  s.clear(200.0)
-  assert not s.step(200.5, 0.1) and not s.step(203.0, None)
+def test_moving_there_is_no_reading_and_a_new_stop_starts_over():
+  m, g = aw.DropMeter(), Glass()
+  t = run_meter(m, g, 8.0, 0.0)
+  assert m.reading is not None
+  t = run_meter(m, g, 2.0, t, v=5.0)
+  assert m.reading is None and m.ref is None
+  t = run_meter(m, g, 1.5, t)
+  assert m.reading is None                               # settling, then a second for the reference
+  t = run_meter(m, g, 4.0, t)
+  assert m.reading is not None and m.reading[1] < 2.0
 
 
-def test_watcher_logs_each_second_and_each_wipe(tmp_path):
-  log = aw.Log(str(tmp_path))
-  w = aw.Watcher(log)
-  means = blade_means(6 * FPS, cycle_s=100, **{k: v for k, v in LO.items() if k != "cycle_s"})
-  for i, m in enumerate(means):
-    w.frame(i / FPS, _picture(m), texture() if i % aw.GLASS_EVERY == 4 else None, 3.0, 1_800_000_000 + i / FPS)
-  files = list(tmp_path.glob("*.jsonl"))
-  assert len(files) == 1
-  lines = [json.loads(x) for x in files[0].read_text().splitlines()]
-  seconds = [x for x in lines if "ev" not in x]
-  assert len(seconds) == 5
-  assert {"t", "v", "wet", "ls", "br", "clean", "gl", "wp", "wpm", "would", "lvl"} <= set(seconds[0])
-  wipes = [x for x in lines if x.get("ev") == "wipe"]
-  assert len(wipes) == 1 and wipes[0]["t"] == pytest.approx(1_800_000_001.0, abs=0.06) and wipes[0]["v"] == 3.0
-  assert sum(x["wp"] for x in seconds) == 1
+def test_a_moving_picture_gets_no_reference():
+  m, g = aw.DropMeter(), Glass()
+  shift = [0]
 
+  def creep(t):
+    shift[0] += 3
+    g.base = np.roll(g.base, 3, axis=1)                  # the van still creeping though its speed reads 0
+  run_meter(m, g, 6.0, 0.0, every=creep)
+  assert m.ref is None and m.reading is None
+
+
+def test_a_car_that_leaves_or_a_lone_jump_hardly_counts():
+  m, g = aw.DropMeter(), Glass()
+  readings = []
+  t = run_meter(m, g, 8.0, 0.0, out=readings)
+  g.base[60:200, 100:260] = Glass(seed=5).base[60:200, 100:260]   # a car pulls away: a big patch of new picture
+  t = run_meter(m, g, 6.0, t, out=readings)
+  assert readings[-1][1] < 0.02
+  g.rain(40)                                             # forty drops in one go and then nothing: a step, not rain
+  run_meter(m, g, 10.0, t, out=readings)
+  assert readings[-1][1] < 0.03
+
+
+def test_after_a_wipe_the_meter_starts_from_the_clean_glass():
+  m, g = aw.DropMeter(), Glass()
+  t = run_meter(m, g, 12.0, 0.0, rain_per_s=4.0)
+  assert m.reading[0] > 0.02
+  m.blade("wipe")
+  assert m.reading is None
+  g.wipe()
+  m.blade("clear")
+  assert m.pending == "wipe"
+  readings = []
+  run_meter(m, g, 5.0, t, out=readings)
+  assert readings and readings[0][3] == "wipe" and readings[-1][1] < 0.01
+
+
+def test_filtered_counts_steady_growth_and_caps_a_lone_jump():
+  steady = list(np.arange(1, 21) * 0.004)
+  assert aw.DropMeter.filtered(steady) == pytest.approx(0.08, abs=0.005)
+  jump = [0.001] * 4 + [0.06] * 16
+  assert aw.DropMeter.filtered(jump) < 0.01
+  noisy = list(0.02 + np.random.default_rng(1).normal(0, 0.004, 30))
+  assert aw.DropMeter.filtered(noisy) < 0.03
+
+
+# ---- the controller ----
+
+class Drive:
+  """The controller on its own: DropMeter's reading and the speed, 20 frames a second."""
+
+  def __init__(self, rate=None, **cfg):
+    self.sent = []
+    self.c = aw.Controller(self.sent.append, rate)
+    self.cfg = {**aw.DEFAULTS, "mode": "auto", **cfg}
+    self.t = 0.0
+
+  def run(self, seconds, reading=None, v=10.0, until_cmd=False):
+    """`reading`: a function of the seconds since the run started giving (W, age, kind) or None."""
+    out = []
+    t0 = self.t
+    end = self.t + seconds
+    while self.t < end - 1e-9:
+      r = reading(self.t - t0) if callable(reading) else reading
+      cmd = self.c.step(self.t, r, v, self.cfg)
+      self.t += 0.05
+      if cmd:
+        out.append((round(self.t - 0.05 - t0, 2), cmd))
+        if until_cmd:
+          break
+    return out
+
+
+def filling(rate, start=0.0, kind="stop"):
+  """A meter reading the glass filling at `rate` W a second from `start` seconds into the run."""
+  return lambda s: (max(0.0, (s - start) * rate), s - start, kind) if s >= start + 0.5 else None
+
+
+def test_idle_stays_idle_on_dry_glass_and_driving():
+  d = Drive()
+  assert d.run(120, filling(0.0001), v=0.0) == []        # a long red light, the glass dry
+  assert d.run(60, None, v=20.0) == []                    # driving: nothing to go by
+  assert d.c.rate is None and d.c.state(d.t, 20.0, d.cfg)[0] == "idle"
+
+
+def test_glass_filling_at_a_stop_wipes_at_the_wipe_point_and_sets_the_rate():
+  d = Drive(sens=5)
+  target = d.c.target(d.cfg, True)
+  out = d.run(30, filling(0.01), v=0.0, until_cmd=True)
+  assert [c for _, c in out] == ["wipe front"]
+  assert out[0][0] == pytest.approx(target / 0.01, abs=0.1)
+  assert d.c.rate == pytest.approx((target - aw.Controller.NOISE) / (target / 0.01), rel=0.02)
+
+
+def test_too_slow_from_idle_is_drift_not_rain():
+  d = Drive(sens=10)
+  slow = (d.c.target(d.cfg, True) + 0.001) / (aw.Controller.START_AGE_S + 10)   # gets there only after START_AGE_S
+  assert d.run(aw.Controller.START_AGE_S + 15, filling(slow), v=0.0) == []
+
+
+def test_driving_wipes_on_the_stops_timing_faster_the_faster_it_goes():
+  d = Drive(rate=0.004, sens=5)
+  target = d.c.target(d.cfg, False)
+  for v in (5.0, 25.0):
+    d.c.last_wipe = d.t
+    out = d.run(60, None, v=v, until_cmd=True)
+    expected = target / (0.004 * (1 + v / aw.Controller.RAIN_MPS))
+    assert [c for _, c in out] == ["wipe front"] and out[0][0] == pytest.approx(expected, rel=0.03)   # (fading)
+  assert d.c.state(d.t, 5.0, d.cfg)[:2] == ("single", 2)
+  assert d.c.state(d.t, 25.0, d.cfg)[:2] == ("single", 4)
+  assert d.c.state(d.t, 25.0, {**d.cfg, "hwyFast": False})[1] == 1
+
+
+def test_heavy_rain_runs_lo_and_hi_in_holds_and_fastest_allowed():
+  d = Drive(rate=0.02, sens=5)
+  out = d.run(1, None, v=10.0)
+  assert [c for _, c in out] == ["wipe front 10"]         # 0.07 / (0.02 x 2) = 1.75 s: Lo
+  d = Drive(rate=0.05, sens=5, rear=0)
+  assert [c for _, c in d.run(1, None, v=15.0)] == ["wipe fast 10"]
+  block = d.c.block_end - d.t
+  assert d.run(block - 0.1, None, v=15.0) == []           # the hold runs: nothing else asked
+  assert [c for _, c in d.run(0.5, None, v=15.0)] == ["wipe fast 10"]   # driving, the holds follow each other
+  d = Drive(rate=0.05, sens=5, max="lo")
+  assert [c for _, c in d.run(1, None, v=15.0)] == ["wipe front 10"]
+
+
+def test_standing_still_after_a_hold_the_glass_gets_to_show_its_rate():
+  d = Drive(rate=0.05, sens=5)
+  d.run(1, None, v=15.0, until_cmd=True)
+  d.run(d.c.block_end - d.t + 0.05, None, v=0.0)          # the hold ends at a stop: a pause
+  target = d.c.target(d.cfg, True)
+  out = d.run(aw.Controller.PAUSE_S + 1, filling(0.03, start=1.0, kind="wipe"), v=0.0, until_cmd=True)
+  assert out and out[0][0] == pytest.approx(1.0 + target / 0.03, abs=0.1)   # wiped at the wipe point
+  assert d.c.rate < 0.05                                   # the lighter rain it timed
+
+
+def test_standing_still_scheduled_wipes_wait_for_the_meter():
+  d = Drive(rate=0.02, sens=5)                            # standing: every 0.105 / 0.02 = 5.25 s
+  d.c.last_wipe = 0.0
+  out = d.run(10, None, v=0.0, until_cmd=True)            # no reading at all (a dark street): after METER_S
+  assert out and out[0][0] == pytest.approx(aw.Controller.METER_S, abs=0.06)
+  d.c.last_wipe = d.t
+  assert d.run(20, filling(0.001, start=1.5), v=0.0) == []   # a reading that stays under the wipe point: no wipe
+
+
+def test_a_reading_from_before_our_wipe_is_not_counted_again():
+  d = Drive(rate=0.004, sens=5)
+  wet = (0.2, 30.0, "stop")
+  out = d.run(0.1, wet, v=0.0)
+  assert [c for _, c in out] == ["wipe front"]
+  assert d.run(3, lambda s: (0.2, 30.0 + s, "stop"), v=0.0) == []   # the same reference: from before the wipe
+
+
+def test_the_rate_fades_while_driving_and_goes_idle():
+  d = Drive(rate=0.004, sens=5)
+  d.c.rate_t = 0.0
+  d.run(1, None, v=10.0)
+  d.t += 3 * aw.Controller.FADE_S
+  d.c.last_wipe = d.t
+  assert d.c.plan(d.t, 10.0, d.cfg)[1] > 3 * d.c.target(d.cfg, False) / (0.004 * 2)
+  d.t += 10 * aw.Controller.FADE_S
+  assert d.c.plan(d.t, 10.0, d.cfg)[0] == 0               # over MAX_S: no rain
+
+
+def test_driving_off_a_long_dry_stop_lowers_the_rate():
+  d = Drive(rate=0.004, sens=5)
+  d.c.last_wipe = -100.0
+  d.run(20, filling(0.0002), v=0.0)
+  d.run(0.1, None, v=5.0)
+  assert d.c.rate < 0.003
+
+
+def test_the_drivers_wipers_win_and_teach_their_pace():
+  d = Drive(sens=5)
+  assert d.c.seen_wipe(5.0) is True                      # idle, then the stalk
+  assert d.c.state(5.0, 10.0, d.cfg)[0] == "stalk"
+  for k in range(1, 6):
+    assert d.c.seen_wipe(5.0 + 3 * k) is True            # every 3 s for 15 s: more than a washer run
+  d.t = 20.0
+  assert d.run(29.5, None) == []                          # hands off until 30 s after the last one
+  d.run(1.0, None)
+  lv, iv = d.c.plan(d.t, 10.0, d.cfg)
+  assert iv == pytest.approx(3.0, rel=0.05)               # the driver's pace
+
+
+def test_a_washer_run_teaches_nothing():
+  d = Drive(sens=5)
+  for k in range(4):
+    d.c.seen_wipe(10.0 + 1.5 * k)
+  d.t = 15.0
+  d.run(40, None)
+  assert d.c.rate is None
+
+
+def test_our_own_wipes_are_not_the_stalk():
+  d = Drive(rate=0.004, sens=5)
+  out = d.run(30, None, until_cmd=True)
+  t = d.c.last_wipe
+  assert out and d.c.seen_wipe(t + 0.6) is False and d.c.ours(t + 2.9)
+  assert d.c.seen_wipe(t - 0.5) is True                   # started before we asked: not ours
+
+
+def test_a_busy_card_is_asked_again_and_a_refusal_backs_off():
+  d = Drive(rate=0.004)
+  d.run(30, None, until_cmd=True)
+  d.c.answer("wipe front: not sent (busy)", d.t)
+  out = d.run(1.5, None)
+  assert [c for _, c in out] == ["wipe front"] and out[0][0] == pytest.approx(aw.Controller.RETRY_S, abs=0.06)
+  d.c.answer("wipe front: refused by the car (code 22)", d.t)
+  assert d.c.state(d.t, 10.0, d.cfg)[0] == "refused"
+  assert d.run(59, None) == []
+
+
+def test_a_rear_wipe_every_few_front_wipes():
+  d = Drive(rate=0.01, rear=2, sens=5)                    # 0.07 / (0.01 x 2) = 3.5 s apart at 10 m/s
+  cmds = [c for _, c in d.run(20, None)]
+  assert cmds[:3] == ["wipe front", "wipe front", "wipe rear"]
+  d = Drive(rate=0.01, rear=0, sens=5)
+  assert "wipe rear" not in [c for _, c in d.run(20, None)]
+
+
+# ---- the watcher ----
 
 def _picture(m):
   """A 12 x 12 picture whose top / bottom halves and left / middle / right thirds have the means asked for (close
@@ -195,6 +451,79 @@ def _picture(m):
   return rows * cols
 
 
+def test_watcher_logs_each_second_and_each_wipe(tmp_path):
+  log = aw.Log(str(tmp_path))
+  w = aw.Watcher(log)
+  means = blade_means(6 * FPS, cycle_s=100, **SINGLE)
+  g = Glass()
+  for i, m in enumerate(means):
+    w.frame(i / FPS, _picture(m), g.picture() if i % aw.GLASS_EVERY == 2 else None, 3.0, 1_800_000_000 + i / FPS)
+  files = list(tmp_path.glob("*.jsonl"))
+  assert len(files) == 1
+  lines = [json.loads(x) for x in files[0].read_text().splitlines()]
+  seconds = [x for x in lines if "ev" not in x]
+  assert len(seconds) == 5
+  assert {"t", "v", "w", "age", "ref", "steady", "rate", "iv", "wp", "wpm", "m", "st", "lv"} <= set(seconds[0])
+  wipes = [x for x in lines if x.get("ev") == "wipe"]
+  assert len(wipes) == 1 and wipes[0]["t"] == pytest.approx(1_800_000_001.0, abs=0.06) and wipes[0]["v"] == 3.0
+  assert sum(x["wp"] for x in seconds) == 1
+  assert [x for x in lines if x.get("ev") == "stalk"] == [{"ev": "stalk", "t": wipes[0]["t"], "v": 3.0}]
+
+
+def test_watcher_in_auto_mode_asks_card_and_tells_the_widget():
+  sent, status = [], []
+  w = aw.Watcher(settings=lambda: {**aw.DEFAULTS, "mode": "auto", "sens": 5}, send=sent.append, status=status.append)
+  w.control.rate, w.control.last_wipe = 0.004, 0.0
+  means = np.full(5, 50.0)
+  for i in range(10 * FPS):
+    w.frame(i / FPS, _picture(means), None, 10.0, 1_800_000_000 + i / FPS)
+  assert sent == ["wipe front"]                           # 0.07 / (0.004 x 2) = 8.75 s
+  assert status[-1]["m"] == "auto" and status[-1]["st"] == "single" and status[-1]["iv"] == pytest.approx(8.8, abs=0.1)
+  assert status[-1]["wet"] is None and status[-1]["thr"] == aw.WET_MARK     # driving: no reading
+  assert any(e.get("ev") == "cmd" and e["cmd"] == "wipe front" for e in w.events)
+  sent2 = []
+  w2 = aw.Watcher(send=sent2.append, status=status.append)   # watch: the same decisions, never asks
+  w2.control.rate, w2.control.last_wipe = 0.004, 0.0
+  for i in range(10 * FPS):
+    w2.frame(i / FPS, _picture(means), None, 10.0, 1_800_000_000 + i / FPS)
+  assert sent2 == [] and status[-1]["st"] == "watch" and status[-1]["would"] == "single 9s"
+  assert any(e.get("ev") == "would" for e in w2.events)
+
+
+def test_the_widgets_wetness_bar_puts_the_wipe_point_at_its_mark():
+  w = aw.Watcher(settings=lambda: {**aw.DEFAULTS, "sens": 5})
+  target = w.control.target(w.settings(), True)
+  st = w.widget_status(0.0, (target / 2, 5.0, "stop"), 0.0, w.settings(), 1.0)
+  assert st["wet"] == pytest.approx(aw.WET_MARK / 2, abs=0.01) and st["thr"] == aw.WET_MARK
+
+
+def test_the_drivers_wipe_is_seen_only_with_its_way_back():
+  w = aw.Watcher(settings=lambda: {**aw.DEFAULTS, "mode": "auto"})
+  up_only = blade_means(5 * FPS, cycle_s=100, up_dips=SINGLE["up_dips"], down_dips=[])
+  for i, m in enumerate(up_only):
+    w.frame(i / FPS, _picture(m), None, 10.0, i / FPS)
+  assert w.control.backoff_why == "" and not [e for e in w.events if e.get("ev") == "stalk"]
+  w = aw.Watcher(settings=lambda: {**aw.DEFAULTS, "mode": "auto"})
+  for i, m in enumerate(blade_means(5 * FPS, cycle_s=100, **SINGLE)):
+    w.frame(i / FPS, _picture(m), None, 10.0, i / FPS)
+  assert w.control.backoff_why == "stalk" and w.control.state(5.0, 10.0, w.settings())[0] == "stalk"
+
+
+def test_the_rain_rate_carries_to_the_next_drive_for_a_while(tmp_path):
+  path = str(tmp_path / "state.json")
+  w = aw.Watcher(state_path=path, wall=1000.0)
+  assert w.control.rate is None
+  w.control.rate = 0.004
+  w._save_rate(10.0, 1000.0)
+  assert json.load(open(path)) == {"t": 1000.0, "rate": 0.004}
+  w2 = aw.Watcher(state_path=path, wall=1000.0 + 300)
+  assert w2.control.rate == pytest.approx(0.004 * 0.5 ** (300 / aw.Controller.FADE_S))
+  assert aw.Watcher(state_path=path, wall=1000.0 + aw.Watcher.STATE_S + 1).control.rate is None
+  assert aw.Watcher(state_path=path, wall=900.0).control.rate is None      # a clock that went back
+  open(path, "w").write("nonsense")
+  assert aw.Watcher(state_path=path, wall=1000.0).control.rate is None
+
+
 def test_log_keeps_under_its_cap_dropping_old_days(tmp_path):
   for day in ("2026-12-01", "2026-12-02", "2026-12-03"):
     (tmp_path / f"{day}.jsonl").write_text("x" * 1000)
@@ -202,6 +531,8 @@ def test_log_keeps_under_its_cap_dropping_old_days(tmp_path):
   log.trim()
   assert sorted(p.name for p in tmp_path.glob("*.jsonl")) == ["2026-12-02.jsonl", "2026-12-03.jsonl"]
 
+
+# ---- the process ----
 
 class FakeProc:
   def __init__(self):
@@ -287,7 +618,7 @@ def test_starviewd_main_starts_the_thread():
 
 def test_the_process_reads_the_road_camera_and_stops_when_switched_off(tmp_path, monkeypatch):
   """run() as on the comma, with a fake camera: a 1/8 and a 1/4 copy of the brightness plane, the speed from carState,
-  a line a second in the log, and out when the mode turns off."""
+  a line a second in the log, the rain rate kept for the next drive, and out when the mode turns off."""
   from openpilot.cereal.visionipc import VisionStreamType
   width, height, stride = 480, 304, 512
   frames = []
@@ -325,18 +656,18 @@ def test_the_process_reads_the_road_camera_and_stops_when_switched_off(tmp_path,
       return SimpleNamespace(vEgo=7.5)
 
   seen = []
-  real_sample = aw.GlassMeter.sample
+  real_sample = aw.DropMeter.sample
 
-  def sample(self, t, y):
+  def sample(self, t, y, blade_open):
     seen.append(y.shape)
-    return real_sample(self, t, y)
+    return real_sample(self, t, y, blade_open)
 
   monkeypatch.setitem(sys.modules, "msgq", SimpleNamespace())
   monkeypatch.setitem(sys.modules, "msgq.visionipc", SimpleNamespace(VisionIpcClient=Client))
   import openpilot.cereal.messaging as messaging
   monkeypatch.setattr(messaging, "SubMaster", SubMaster)
   monkeypatch.setattr(aw, "_configure_process", lambda: None)
-  monkeypatch.setattr(aw.GlassMeter, "sample", sample)
+  monkeypatch.setattr(aw.DropMeter, "sample", sample)
   clock = iter(np.arange(0, 100, 0.05))
   monkeypatch.setattr(aw.time, "monotonic", lambda: float(next(clock)))
   modes = iter(["watch"] * 3 + ["off"])
@@ -347,150 +678,6 @@ def test_the_process_reads_the_road_camera_and_stops_when_switched_off(tmp_path,
   lines = [json.loads(x) for f in (tmp_path / "wipers").glob("*.jsonl") for x in f.read_text().splitlines()]
   assert lines and all(x["v"] == 7.5 for x in lines if "ev" not in x)
   assert not (tmp_path / "status_path").exists()          # no status left behind for the widget
-
-
-
-# ---- auto mode (patch 99) ----
-
-class Drive:
-  """The controller on its own: the glass's wetness and the speed, 20 frames a second."""
-
-  def __init__(self, **cfg):
-    self.sent = []
-    self.c = aw.Controller(self.sent.append)
-    self.cfg = {**aw.DEFAULTS, "mode": "auto", **cfg}
-    self.t = 0.0
-
-  def run(self, seconds, wet, v=10.0, clears=(), until_cmd=False):
-    """Steps for `seconds` (or until the first request with until_cmd); `clears`: times the blade clears the glass,
-    seconds after the run starts."""
-    out = []
-    t0 = self.t
-    end = self.t + seconds
-    while self.t < end - 1e-9:
-      if any(abs(self.t - t0 - c) < 0.026 for c in clears):
-        self.c.clear(self.t)
-      w = wet(self.t - t0) if callable(wet) else wet
-      cmd = self.c.step(self.t, w, v, self.cfg)
-      self.t += 0.05
-      if cmd:
-        out.append((round(self.t - 0.05 - t0, 2), cmd))
-        if until_cmd:
-          break
-    return out
-
-
-def test_dry_glass_never_wipes_and_the_first_wet_glass_wipes_once():
-  d = Drive()
-  assert d.run(60, 0.05) == [] and d.run(60, None) == []
-  out = d.run(2, 0.5)
-  assert [c for _, c in out] == ["wipe front"] and out[0][0] == pytest.approx(0.5, abs=0.06)   # wet for FIRE_S
-  assert d.c.state(d.t, 10.0, d.cfg)[:2] == ("single", 2)  # every 12 s from here
-
-
-def test_the_glass_doesnt_count_until_the_blade_has_cleared_it():
-  d = Drive()
-  d.run(2, 0.5, until_cmd=True)
-  assert d.run(3, 0.5) == []                              # still the wet glass from before the wipe
-  out = d.run(2, 0.5)                                     # no clear seen in CLEAR_WAIT_S (a dark street): counts again
-  assert [c for _, c in out] == ["wipe front"]
-
-
-def test_single_wipes_step_down_on_clear_glass_and_up_when_it_fills_early():
-  d = Drive()
-  d.run(2, 0.5, until_cmd=True)                           # the first wipe; every 12 s from there
-  assert d.run(40, 0.02, clears=(1.5,)) == []             # clear at 12 s and again 20 s later: no wipes, back to idle
-  assert d.c.level == 0
-  d.run(2, 0.5, until_cmd=True)
-  out = d.run(8, lambda t: 0.5 if t > 4.0 else 0.0, clears=(1.5,), until_cmd=True)   # wet 2.5 s after it cleared
-  assert [c for _, c in out] == ["wipe front"] and d.c.level == 4                     # every 4 s
-  out = d.run(4, lambda t: 0.5 if t > 2.5 else 0.0, clears=(1.5,), until_cmd=True)   # wet 1 s after: Lo
-  assert [c for _, c in out] == ["wipe front 10"] and d.c.state(d.t, 10.0, d.cfg)[0] == "lo"
-
-
-def test_lo_and_hi_run_in_blocks_with_a_pause_to_check_the_glass():
-  d = Drive()
-  d.c.level, d.c.last_wipe, d.c.due_from, d.c.cleared = 4, 0.0, 0.0, 0.5
-  out = d.run(1.5, lambda t: 0.5 if t > 0.5 else 0.0, until_cmd=True)   # wet within LO_FILL_S of clearing: Lo
-  assert [c for _, c in out] == ["wipe front 10"]
-  block = d.c.block_end - d.t
-  assert d.run(block + 0.05, 0.6) == []                   # the block runs: nothing else asked
-  out = d.run(4, lambda t: 0.5 if t > 2.3 else None, clears=(1.5,), until_cmd=True)
-  assert [c for _, c in out] == ["wipe fast 10"]          # wet 0.8 s after the glass cleared: Hi
-  assert out[0][0] == pytest.approx(2.8, abs=0.06)
-  d.run(d.c.block_end - d.t + 0.05, 0.6)
-  out = d.run(5, 0.0, clears=(1.5,), until_cmd=True)      # stays clear through Hi's pause: back to Lo
-  assert [c for _, c in out] == ["wipe front 10"]
-  d.run(d.c.block_end - d.t + 0.05, 0.6)
-  out = d.run(7, 0.0, clears=(1.5,), until_cmd=True)      # and through Lo's: every 4 s
-  assert [c for _, c in out] == ["wipe front"] and d.c.level == 4
-
-
-def test_speed_rules_and_fastest_allowed():
-  d = Drive()
-  d.c.level = 5
-  assert d.c.effective(5, 0.0, d.cfg) == 4                # standing still: one step slower
-  assert d.c.effective(4, 25.0, d.cfg) == 5               # above 50 mph: one step faster
-  assert d.c.effective(6, 25.0, d.cfg) == 6
-  assert d.c.effective(0, 25.0, d.cfg) == 0               # never starts on speed alone
-  assert d.c.effective(5, 0.0, {**d.cfg, "stopSlow": False}) == 5
-  assert d.c.effective(4, 25.0, {**d.cfg, "hwyFast": False}) == 4
-  assert d.c.effective(6, 10.0, {**d.cfg, "max": "lo"}) == 5
-  d.c.level, d.c.last_wipe = 1, 0.0                       # every 20 s; at a stop that's idle - no scheduled wipe
-  assert d.run(30, 0.2, v=0.0) == []
-
-
-def test_the_drivers_wipers_win():
-  d = Drive()
-  d.run(2, 0.5, until_cmd=True)
-  ours = d.c.last_wipe
-  assert d.c.seen_wipe(ours + 1.0) is False               # our own wipe
-  assert d.c.seen_wipe(ours + 10.0) is True               # the stalk or the washer
-  assert d.c.state(ours + 10.0, 10.0, d.cfg)[0] == "stalk"
-  d.t = ours + 10.0
-  assert d.run(25, 0.6) == []                             # hands off
-  d.c.seen_wipe(d.t)                                      # still wiping: 30 s from the last one
-  assert d.run(29.5, 0.6) == []
-  assert d.run(2, 0.6) != []                              # quiet for 30 s: back, from the start
-
-
-def test_a_busy_card_is_asked_again_and_a_refusal_backs_off():
-  d = Drive()
-  d.run(2, 0.5, until_cmd=True)
-  d.c.answer("wipe front: not sent (busy)", d.t)
-  out = d.run(1.5, 0.0)
-  assert [c for _, c in out] == ["wipe front"] and out[0][0] == pytest.approx(aw.Controller.RETRY_S, abs=0.06)
-  d.c.answer("wipe front: refused by the car (code 22)", d.t)
-  assert d.c.state(d.t, 10.0, d.cfg)[0] == "refused"
-  assert d.run(59, 0.6) == []
-
-
-def test_a_rear_wipe_every_few_front_wipes():
-  d = Drive(rear=2)
-  d.c.level, d.c.last_wipe, d.c.due_from = 3, 0.0, 0.0  # every 7 s, the glass can't be read (wipes on schedule)
-  out = d.run(30, None)
-  cmds = [c for _, c in out]
-  assert cmds[:3] == ["wipe front", "wipe front", "wipe rear"]
-  assert out[2][0] - out[1][0] == pytest.approx(2.05, abs=0.06)   # after the front wipe is done
-  d = Drive(rear=0)
-  d.c.level, d.c.last_wipe, d.c.due_from = 3, 0.0, 0.0
-  assert "wipe rear" not in [c for _, c in d.run(30, None)]
-
-
-def test_watcher_in_auto_mode_asks_card_and_tells_the_widget():
-  sent, status = [], []
-  w = aw.Watcher(settings=lambda: {**aw.DEFAULTS, "mode": "auto"}, send=sent.append, status=status.append)
-  w.control.level, w.control.last_wipe = 2, -100.0       # due at once
-  means = np.full(5, 50.0)
-  for i in range(3 * FPS):
-    w.frame(i / FPS, _picture(means), None, 10.0, 1_800_000_000 + i / FPS)
-  assert sent == ["wipe front"]
-  assert status and status[-1]["m"] == "auto" and status[-1]["st"] == "single" and status[-1]["iv"] == 12.0
-  assert any(e.get("ev") == "cmd" and e["cmd"] == "wipe front" for e in w.events)
-  w2 = aw.Watcher(status=status.append)                   # watch: never asks
-  for i in range(2 * FPS):
-    w2.frame(i / FPS, _picture(means), None, 10.0, 1_800_000_000 + i / FPS)
-  assert status[-1]["st"] == "watch" and "would" in status[-1]
 
 
 def test_card_reads_the_same_files_the_watcher_writes():
