@@ -24,8 +24,10 @@ new state shows at once. A door that stops answering for 3 bursts shows as unkno
 The wipers (fork patch 97) are the same module's outputs - GTS+ "Front Wiper Lo / Hi Operation" (2F 2862 / 2863) and
 "Rear Wiper Operation" (2F 2867), taken by the owner's van in TechStream Dec 14. A short "on" is one full wipe: the
 motor finishes it and parks the blade by itself, however soon control goes back. A request ("wipe front" / "wipe fast"
-/ "wipe rear") runs extended session -> 0.1 s -> on -> 0.3 s -> back to the module -> 0.1 s -> default session, in Park
-or driving (Panda safety lets exactly these frames through while moving); only car data is needed.
+/ "wipe rear", + optional seconds held, "wipe fast 3") runs extended session -> 0.1 s -> on -> 0.3 s (or the seconds
+asked, 0.3 - 10, with tester present every 1.5 s) -> back to the module -> 0.1 s -> default session, in Park or driving
+(Panda safety lets exactly these frames through while moving); only car data is needed. Held, the wipers keep going
+at that speed (one Hi wipe alone looks like a Lo one); let go, the motor finishes its wipe and parks.
 """
 
 import math
@@ -47,6 +49,7 @@ for _name, _did in WIPERS.items():
   UDS_ON["wipe " + _name] = bytes([0x40, 0x06, 0x2F, 0x28, _did, 0x03, 0x01, 0x80])
   UDS_OFF["wipe " + _name] = bytes([0x40, 0x05, 0x2F, 0x28, _did, 0x00, 0x80, 0x00])
 WIPE_ON, WIPE_OFF, WIPE_DEFAULT = 10, 40, 50   # frames: 0.3 s on (the module acts about every 0.1 s)
+WIPE_HOLD = (30, 1000)                          # frames the output may be held: 0.3 - 10 s
 # controller frames (100 Hz) after the request: the door output, then the answer-back - one beep for lock, two for
 # unlock (buzzer 0.15 s each, horn a 0.08 s chirp) - then the door goes back to the module and the session ends
 STEP_ON, STEP_OFF, STEP_DEFAULT = 10, 110, 120
@@ -113,9 +116,29 @@ def schedule(cmd, sound, pattern=None):
   return plan
 
 
-def wipe_schedule(cmd):
-  """{frame: (action, output)} for one wipe."""
-  return {0: ("ext", None), WIPE_ON: ("on", cmd), WIPE_OFF: ("off", cmd), WIPE_DEFAULT: ("default", None)}
+def wipe_schedule(cmd, hold=WIPE_OFF - WIPE_ON):
+  """{frame: (action, output)} for one wipe, or the wipers held on for `hold` frames (tester present every 1.5 s)."""
+  off = WIPE_ON + hold
+  plan = {0: ("ext", None), WIPE_ON: ("on", cmd), off: ("off", cmd), off + WIPE_DEFAULT - WIPE_OFF: ("default", None)}
+  for frame in range(KEEPALIVE, off, KEEPALIVE):
+    plan.setdefault(frame, ("tp", None))
+  return plan
+
+
+def parse_wipe(text):
+  """("wipe fast", hold frames) from "wipe fast" / "wipe fast 3" (seconds held), or None if malformed."""
+  parts = text.split(" ")
+  if len(parts) not in (2, 3) or parts[0] != "wipe" or parts[1] not in WIPERS:
+    return None
+  hold = WIPE_OFF - WIPE_ON
+  if len(parts) == 3:
+    try:
+      hold = round(float(parts[2]) * 100)
+    except ValueError:
+      return None
+    if not WIPE_HOLD[0] <= hold <= WIPE_HOLD[1]:
+      return None
+  return f"wipe {parts[1]}", hold
 
 
 class StarViewDoorLocks(DoorLocks):
@@ -254,12 +277,13 @@ class StarViewDoorLocks(DoorLocks):
     self._tick += 1
     manual, self.manual = self.manual, None
     if manual is not None and manual.startswith("wipe"):
-      why = ("bad request" if manual not in UDS_ON else "busy" if self.sequence is not None else self._wipe_blocker(state))
+      wipe = parse_wipe(manual)
+      why = ("bad request" if wipe is None else "busy" if self.sequence is not None else self._wipe_blocker(state))
       if why:
         self.manual_result = f"{manual}: not sent ({why})"
       else:
         wait = max(0, READ_SETTLE - (self._tick - self._last_read))
-        self.sequence = {"cmd": manual, "plan": wipe_schedule(manual), "n": -wait, "held": [], "aborted": "", "wipe": True}
+        self.sequence = {"cmd": wipe[0], "plan": wipe_schedule(*wipe), "n": -wait, "held": [], "aborted": "", "wipe": True}
         self._read_queue = []
     elif manual is not None:
       parts = manual.split(" ")

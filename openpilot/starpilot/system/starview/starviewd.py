@@ -2045,13 +2045,23 @@ class Hub:
   def _wipe(self, req: dict) -> dict:
     """One wipe (fork patch 97): card hands it to the Toyota controller, which turns the Main Body module's wiper output
     on for 0.3 s - the motor finishes the wipe and parks the blade by itself. wiper: "front" (Lo, default), "fast"
-    (front Hi) or "rear". In Park or driving, whenever openpilot is on. Waits up to 3 s for card's answer."""
+    (front Hi) or "rear"; seconds (optional, 0.3 - 10): held that long, the wipers keep going at that speed. In Park or
+    driving, whenever openpilot is on. Waits up to 3 s for card's answer (it comes as the wipers start)."""
     wiper = str(req.get("wiper") or "front")
     if wiper not in ("front", "fast", "rear"):
       return {"ok": False, "error": "bad wiper"}
+    held = ""
+    if req.get("seconds") is not None:
+      try:
+        seconds = float(req["seconds"])
+      except (TypeError, ValueError):
+        return {"ok": False, "error": "bad seconds"}
+      if not 0.3 <= seconds <= 10:
+        return {"ok": False, "error": "bad seconds"}
+      held = f" {seconds:g}"
     if not self.started:
       return {"ok": False, "error": "The wipers work while openpilot is on (car on)."}
-    return self._ask_card(f"wipe {wiper}", "the wipers")
+    return self._ask_card(f"wipe {wiper}{held}", "the wipers")
 
   def _ask_card(self, text: str, needs: str) -> dict:
     """Hands a door / wiper request to card (DOOR_REQUEST) and waits up to 3 s for its answer (DOOR_RESULT)."""

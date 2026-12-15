@@ -1069,8 +1069,10 @@ Paths are under `openpilot/` unless noted.
     the doors' path through `car_doors.py`) runs extended session -> 0.1 s -> on -> 0.3 s -> back to the module ->
     0.1 s -> default session (`wipe_schedule`), any gear and speed, only car data needed; the module's reply
     (6F 28 6x 03) confirms it, a 7F is "refused by the car". The lock-state reads pause for it like for a door.
-    starviewd action `wipe` {wiper: front (default) / fast / rear}, while openpilot is on (`_ask_card`, shared with
-    `door`). Panda safety: `TOYOTA_STARVIEW_WIPER` in toyota_starview.h - the extended session and the three wiper
+    Held (owner: "I can't confirm that high has to be more than one" - one Hi wipe alone looks like a Lo one): "wipe
+    fast 3" holds the output 3 s (0.3 - 10, `parse_wipe`), tester present every 1.5 s, and the wipers keep going at
+    that speed with no pause between wipes; let go, the motor finishes its wipe and parks. starviewd action `wipe`
+    {wiper: front (default) / fast / rear, seconds}, while openpilot is on (`_ask_card`, shared with `door`). Panda safety: `TOYOTA_STARVIEW_WIPER` in toyota_starview.h - the extended session and the three wiper
     "on" frames, exact, allowed moving or not with the relay fine (in toyota.h's 0x750 block beside the return
     frames); their "back to the module" frames are in TOYOTA_STARVIEW_DOOR_RETURN; the door, horn and buzzer "on"
     frames stay behind the stationary gate, and the module's washer / power-relay / nozzle-heater outputs stay blocked.

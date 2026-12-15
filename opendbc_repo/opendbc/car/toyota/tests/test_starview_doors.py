@@ -293,7 +293,7 @@ def test_a_wipe_needs_car_data_and_waits_for_nothing_else():
   door_frames(controller, command, state, 1)
   assert controller.door_locks.manual_result == "wipe front: not sent (busy)"
   door_frames(controller, command, state, 130)
-  for bad in ("wipe", "wipe side", "wipe front hi", "wiper front"):
+  for bad in ("wipe", "wipe side", "wipe front hi", "wiper front", "wipe fast 0.1", "wipe fast 11", "wipe rear 2 2"):
     controller.door_locks.manual = bad
     assert door_frames(controller, command, state, 20) == {}
     assert controller.door_locks.manual_result.endswith("not sent (bad request)")
@@ -312,3 +312,21 @@ def test_the_reads_pause_for_a_wipe():
   assert frames[4] == UDS_EXTENDED and frames[54] == UDS_DEFAULT
   assert reads({n: f for n, f in frames.items() if n <= 54}) == {}
   assert reads(frames) == {104: 0x1A, 105: 0x19, 106: 0x1B, 107: 0x1C, 108: 0x1E}
+
+
+def test_held_wipers_keep_going_with_tester_present():
+  """"wipe fast 3": Hi held 3 s (one Hi wipe alone looks like a Lo one), the session kept with tester present."""
+  _, controller, command, state = setup_hold(enabled=False)
+  state.out.gearShifter, state.out.standstill, state.out.vEgoRaw = Gear.drive, False, 25.
+  step_hold(controller, command, state)
+  controller.door_locks.manual = "wipe fast 3"
+  assert door_frames(controller, command, state, 330) == {0: UDS_EXTENDED, 10: UDS_ON["wipe fast"], 150: UDS_TESTER_PRESENT,
+                                                          300: UDS_TESTER_PRESENT, 310: UDS_OFF["wipe fast"],
+                                                          320: UDS_DEFAULT}
+  controller.door_locks.manual = "wipe rear 0.5"
+  assert door_frames(controller, command, state, 80) == {0: UDS_EXTENDED, 10: UDS_ON["wipe rear"], 60: UDS_OFF["wipe rear"],
+                                                         70: UDS_DEFAULT}
+  controller.door_locks.manual = "wipe front 10"
+  frames = door_frames(controller, command, state, 1030)
+  assert frames[1010] == UDS_OFF["wipe front"] and frames[1020] == UDS_DEFAULT
+  assert [n for n, f in frames.items() if f == UDS_TESTER_PRESENT] == list(range(150, 1010, 150))

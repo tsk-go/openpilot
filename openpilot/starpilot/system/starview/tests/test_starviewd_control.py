@@ -518,8 +518,12 @@ def test_wipe_asks_card_parked_or_driving(tmp_path, monkeypatch):
   th.Thread(target=card, args=("wipe rear: refused by the car (code 22)",)).start()
   r = hub.control({"action": "wipe", "wiper": "rear"})
   assert not r["ok"] and r["error"] == "wipe rear: refused by the car (code 22)"
-  assert seen == ["wipe front", "wipe rear"]
+  th.Thread(target=card, args=("wipe fast: confirmed",)).start()
+  assert hub.control({"action": "wipe", "wiper": "fast", "seconds": 3})["ok"]
+  assert seen == ["wipe front", "wipe rear", "wipe fast 3"]
   assert hub.control({"action": "wipe", "wiper": "side"})["error"] == "bad wiper"
+  for bad in (0.1, 11, "x", [3]):
+    assert hub.control({"action": "wipe", "seconds": bad})["error"] == "bad seconds"
   assert not make_hub(onroad=False, started=False).control({"action": "wipe"})["ok"]
 
 
