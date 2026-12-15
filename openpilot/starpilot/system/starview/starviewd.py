@@ -63,6 +63,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.system.starview import border_cues, compat, confidence, doorbelt, encoder_restart, live_hold, offline as offline_mode, pairing, replay
+from openpilot.starpilot.system.starview import torque_scale
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -895,6 +896,7 @@ class Hub:
     self.conf_state = confidence.Confidence()             # the comma four's model confidence (confidence.py)
     self.conf = (confidence.NONE, None)                   # (colour, value) for the tablet's Model confidence widget
     self.wipers, self._wipers_t = None, 0.0               # auto wipers' status for the tablet's widget (auto_wipers.py)
+    self.torque_scale = torque_scale.TorqueScale()      # the steering command's full scale (torque wheel, patch 101)
     self.live_off_at = None   # monotonic time the livestream encoder may be switched off (hold after the last video client)
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
@@ -1758,6 +1760,7 @@ class Hub:
     out["i"] = dict(self._info, engaged=self.engaged, onroad=self.started, encStall=round(self.enc_stall_s),
                     encFix=fix.report() if fix is not None else "",   # patch 85: what the encoder restart is doing
                     edgeW=border_cues.width_for(self),   # Galaxy's border width, for the tablet's frame (2.92.2)
+                    epsMax=torque_scale.for_hub(self),   # this drive's steering limit, for the torque wheel (2.95.0)
                     **self.live_info(),   # the border's pulse and the model confidence (confidence.py), as at pushes
                     openpilot=not self.openpilot_down, sp7=True)   # sp7: StarPilot 7 meanings (the tablet adapts a few cards)
     name = self._model_label()

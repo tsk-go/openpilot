@@ -1159,6 +1159,15 @@ Paths are under `openpilot/` unless noted.
     goes by the last stop's timing and the speed - rain picking up on a highway needs the stalk once. Tests:
     `test_auto_wipers.py` (41: the meter on synthetic drops, a car leaving, a creeping van; the controller's timing,
     speed, holds, pauses, stalk, washer, fade and kept rate; the stricter blade).
+59. The torque wheel's full scale (patch 101, Dec 15; owner: "Now that we have 2250 I would like to have a widget that
+    shows me the torque how much torque it's using, maybe redo the steering wheel"): starviewd sends `epsMax` in the "i"
+    block - the most this drive's car controller may send: on the 4th-gen Sienna the flashed EPS's setting
+    (`starview/torque_scale.py` reads `starview_eps.limit` / `fault_note` only - nothing protected changes), any other
+    car 1500. While the car is on it stays the value the drive started with (Galaxy's row applies from the next start);
+    only a fallback note from this drive lowers it at once. Read at most every 5 s. The tablet's numbers come from what
+    it already gets: carOutput.actuatorsOutput.torque x 1500 (the command sent), carControl.actuators.torque x 1500
+    (asked). The app: StarView 2.95.0's LED torque wheel in place of the wheel button (starview-data `torque-wheel`,
+    waits for the owner's OK). Test: `starview/tests/test_torque_scale.py`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
