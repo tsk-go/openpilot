@@ -446,7 +446,7 @@ day, the Tesla Pre-AP Model S pedal + Bosch radar retrofit (new params), Honda c
 Palisade steering damping, Bolt / Silverado / Malibu / EV6 / Ioniq 5 fixes. Galaxy's Alpha Long and CAN cable locks
 (rows `alphaLong`, `cableRequired`, `alphaLongChoices`, laid over each row in settings.py page(), not _projection, so
 the parity test missed them; it now also checks page()'s marks, `test_row_marks_starview_reads`): mirrored in StarView
-2.95.2 (GalaxyMirror.locks, starview-data `galaxy-dec15`, waits for the owner's OK). Our hooks merged by themselves
+2.95.2 (GalaxyMirror.locks; released the same evening, starview-data `main` `1ad6cb2`). Our hooks merged by themselves
 (card.py, modeld.py, controlsd.py, longitudinal_planner.py, hardwared.py, feature_settings_owner.py, models/manager.py).
 No fork fix is fixed upstream (custom.capnp's change is controller actions, still no phone `GpsSource`; updated.py,
 power_monitoring.py, uploader.py, map_source.py untouched; modeld's change is road context). Tests here: the protected
