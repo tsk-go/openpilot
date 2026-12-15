@@ -430,6 +430,31 @@ upstream; the x86 params library rebuilt for the new keys. When editing a .py fi
 run with PYTHONDONTWRITEBYTECODE=1 (or clear its __pycache__): put back within the same second, the stale compiled
 copy kept being imported and made the protected tests fail.
 
+Dec 15: synced `testing` up to upstream `testing` `a0020539d` (149 commits, Dec 14 - 15). No source conflicts; only the
+panda images, rebuilt from the merged source (upstream changed GM / Bolt CC gate, Honda stock AOL, Hyundai / CAN-FD /
+classic AOL, Subaru Alpha limits, Tesla and Tesla Pre-AP pedal / radar safety and safety.h, and the bootstubs, which
+follow upstream; ours are upstream's + 300 bytes: the door frames' 212, the 2250 ceiling's 20 and the wipers' 68); mapd
+untouched. Nothing of the Sienna's limit was touched (Toyota: only dsu_bypass.py, early Prius with mirrored DSU
+traffic; no carcontroller, latcontrol.py, Toyota safety, toyota_aol.h or aol.py): the protected set passes. Brings
+StarPilot 7.1.2 / 7.1.3, speed and STOP signs read on the DSP (night confirmation, missed signs recovered), V-ASM on
+the DSP and its preferences v2, Crumbly Cheddar renamed Scarab, catalog driving models with road context (modeld then
+also reads slcState / radarTracks), Extra Boost behind opening leads and through clear-road coasting, curve speed no
+longer set off by a set-speed raise on a clear road, steering-limit warnings while Always On Lateral steers alone
+(selfdrived; with the 2250 limit they show at its max), Bluetooth AOL requests and wheel buttons in the logs, less AOL /
+CAN work in card, FLM segment reviews from Galaxy, the update bar kept through status gaps, the drive history by local
+day, the Tesla Pre-AP Model S pedal + Bosch radar retrofit (new params), Honda cluster displays, Crosstrek / Tucson /
+Palisade steering damping, Bolt / Silverado / Malibu / EV6 / Ioniq 5 fixes. Galaxy's Alpha Long and CAN cable locks
+(rows `alphaLong`, `cableRequired`, `alphaLongChoices`, laid over each row in settings.py page(), not _projection, so
+the parity test missed them; it now also checks page()'s marks, `test_row_marks_starview_reads`): mirrored in StarView
+2.95.2 (GalaxyMirror.locks, starview-data `galaxy-dec15`, waits for the owner's OK). Our hooks merged by themselves
+(card.py, modeld.py, controlsd.py, longitudinal_planner.py, hardwared.py, feature_settings_owner.py, models/manager.py).
+No fork fix is fixed upstream (custom.capnp's change is controller actions, still no phone `GpsSource`; updated.py,
+power_monitoring.py, uploader.py, map_source.py untouched; modeld's change is road context). Tests here: the protected
+set passes; our 563 StarView tests pass with the same 11 environment failures; Low Speed Smoothing, modeld start-up,
+uploader and navigation 534 pass (2 need the solver); test_low_speed_smoothing_page needs raylib_nb here (it did before
+the merge too). In this shell `git log --format=%G?` shows B for every commit unless run with
+`-c gpg.ssh.program=ssh-keygen` (verification picks up the global /tmp/code-sign); with it they read G and the key.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already

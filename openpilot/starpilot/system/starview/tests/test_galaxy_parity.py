@@ -39,6 +39,11 @@ ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collaps
               "learningEligible", "level", "links", "maximum", "minimum", "page", "previewSound", "reason", "repairValue",
               "resetAvailable", "status", "step", "unit", "url", "value"}
 PRESENTATION_SHA256 = "8a5e0c5a823b8e46cbee25c956421669249d195e23b5b2b46a4664e48f5ed3b9"
+# Dec 15 sync: marks settings.py page() lays over each row beside _projection (upstream e1b138d36 / d64c43fa6, Galaxy's
+# alpha-why.js: "alphaLong" / "cableRequired" - a lock and its explanation - and "alphaLongChoices", the choices Galaxy
+# greys under "Alpha Long Required"), mirrored in StarView 2.95.2 (GalaxyMirror.locks, starview-data galaxy-dec15);
+# "revision" is the row's change stamp, which StarView doesn't read
+ROW_MARKS = {"alphaLong", "alphaLongChoices", "cableRequired", "revision"}
 
 
 def presentation_source() -> str:
@@ -72,6 +77,17 @@ def test_row_fields_starview_reads():
   body = src[start:src.index("\ndef ", start + 10)]
   fields = set(re.findall(r'"([A-Za-z]+)":', body))
   assert fields == ROW_FIELDS, f"Galaxy's row fields changed: new {sorted(fields - ROW_FIELDS)}, gone {sorted(ROW_FIELDS - fields)}"
+
+
+def test_row_marks_starview_reads():
+  """Galaxy also adds fields to each row in page() itself, outside _projection - the Dec 15 locks came that way and
+  test_row_fields_starview_reads didn't see them."""
+  src = (GALAXY / "settings.py").read_text()
+  start = src.index("  def page(self, page: str")
+  body = src[start:src.index('"view": view_id', start)]
+  rows = body[body.index('"rows": [') + len('"rows": ['):]
+  marks = set(re.findall(r'"([A-Za-z]+)":', rows))
+  assert marks == ROW_MARKS, f"Galaxy's per-row marks changed: new {sorted(marks - ROW_MARKS)}, gone {sorted(ROW_MARKS - marks)}"
 
 
 def test_no_row_is_collapsed_yet():
