@@ -1127,7 +1127,7 @@ Paths are under `openpilot/` unless noted.
     (removed when the watcher stops); starviewd lays it over the "i" block as `wip` {m, st, lv, iv, wet, thr, wpm, would}
     (`Hub._wipers_status`, a new state pushed at once) and answers action `auto_wipers` {op status | set {mode, sens,
     rear, stopSlow, hwyFast, max, tap}}, allowed while driving. The app: StarView 2.94.0's "Wipers" widget (starview-data
-    `auto-wipers` `3fcd5c2`, waits for the owner's OK). Tests: `test_auto_wipers.py` (the controller's ladder, blocks,
+    `main` `3fcd5c2`, released Dec 15). Tests: `test_auto_wipers.py` (the controller's ladder, blocks,
     speed rules, stalk, retries, rear, settings, status), `test_starview_doors.test_a_door_request_takes_over_from_a_running_wipe`,
     `test_car_doors.test_automatic_wipers_ask_through_their_own_file_and_get_their_own_answers`,
     `test_starviewd_control.test_auto_wipers_widget_settings_and_status`. Not yet run on the comma; whether the module
