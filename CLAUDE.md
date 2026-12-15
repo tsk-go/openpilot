@@ -1166,8 +1166,8 @@ Paths are under `openpilot/` unless noted.
     car 1500. While the car is on it stays the value the drive started with (Galaxy's row applies from the next start);
     only a fallback note from this drive lowers it at once. Read at most every 5 s. The tablet's numbers come from what
     it already gets: carOutput.actuatorsOutput.torque x 1500 (the command sent), carControl.actuators.torque x 1500
-    (asked). The app: StarView 2.95.0's LED torque wheel in place of the wheel button (starview-data `torque-wheel`,
-    waits for the owner's OK). Test: `starview/tests/test_torque_scale.py`.
+    (asked). The app: StarView 2.95.0's LED torque wheel in place of the wheel button, released Dec 15 with 2.94.1's
+    wipers words (starview-data `main` `57b23ae`). Test: `starview/tests/test_torque_scale.py`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
