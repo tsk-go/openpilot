@@ -495,6 +495,34 @@ def test_door_asks_card_and_reports_its_answer(tmp_path, monkeypatch):
   assert not make_hub(onroad=False, started=False).control({"action": "door", "cmd": "lock"})["ok"]
 
 
+def test_wipe_asks_card_parked_or_driving(tmp_path, monkeypatch):
+  """One wipe (fork patch 97): the same path as the doors, any gear, while openpilot is on."""
+  import json
+  import threading as th
+  import time as tm
+  req, res = tmp_path / "req", tmp_path / "res"
+  monkeypatch.setattr(starviewd, "DOOR_REQUEST", str(req))
+  monkeypatch.setattr(starviewd, "DOOR_RESULT", str(res))
+  seen = []
+  def card(result):
+    for _ in range(50):
+      if req.exists():
+        seen.append(req.read_text())
+        req.unlink()
+        res.write_text(json.dumps({"result": result, "time": tm.time()}))  # noqa: TID251  card writes wall-clock times
+        return
+      tm.sleep(0.02)
+  hub = make_hub(onroad=True, started=True)
+  th.Thread(target=card, args=("wipe front: confirmed",)).start()
+  assert hub.control({"action": "wipe"}) == {"ok": True, "result": "wipe front: confirmed"}
+  th.Thread(target=card, args=("wipe rear: refused by the car (code 22)",)).start()
+  r = hub.control({"action": "wipe", "wiper": "rear"})
+  assert not r["ok"] and r["error"] == "wipe rear: refused by the car (code 22)"
+  assert seen == ["wipe front", "wipe rear"]
+  assert hub.control({"action": "wipe", "wiper": "side"})["error"] == "bad wiper"
+  assert not make_hub(onroad=False, started=False).control({"action": "wipe"})["ok"]
+
+
 def test_autolock_settings_action(tmp_path, monkeypatch):
   from openpilot.starpilot.system.starview import autolock
   monkeypatch.setattr(autolock, "CONFIG", str(tmp_path / "autolock.json"))

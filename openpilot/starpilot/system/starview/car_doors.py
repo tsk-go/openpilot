@@ -4,7 +4,8 @@ replies, the doors' real lock state and the driver's door for StarLock's auto-lo
 selfdrive/car/card.py calls `car_doors.update(self, CS, can_list)` once a frame, right after `self.CI.update`; the
 Toyota controller's StarViewDoorLocks (opendbc/car/toyota/starview_doors.py) does the work on the CAN side. Files in
 /dev/shm (RAM only) to and from starviewd:
-  DOOR_REQUEST  "lock" / "unlock" [+ sound [+ pattern]] from starviewd's `door` action; read and removed here
+  DOOR_REQUEST  "lock" / "unlock" [+ sound [+ pattern]] from starviewd's `door` action, or "wipe front" / "wipe fast" /
+                "wipe rear" from its `wipe` action (fork patch 97); read and removed here
   DOOR_RESULT   what happened to it, for the tablet
   LOCKS         the doors' real lock state (4th-gen Sienna), written only on a change
   DRIVER_DOOR   the driver's door, any door and Park (starview/autolock.py), written only on a change
@@ -91,7 +92,7 @@ class CarDoors:
       os.unlink(DOOR_REQUEST)
     except OSError:
       return
-    if cmd.split(' ')[0] in ('lock', 'unlock') and len(cmd) <= 32 and 0 <= age < 5:   # "lock" / "unlock horn 2x8x17" ...
+    if cmd.split(' ')[0] in ('lock', 'unlock', 'wipe') and len(cmd) <= 32 and 0 <= age < 5:   # "lock" / "unlock horn 2x8x17" / "wipe rear" ...
       door_locks.manual = cmd
 
   def publish_driver_door(self, CI, CS) -> None:

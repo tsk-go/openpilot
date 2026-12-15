@@ -1,6 +1,6 @@
 #pragma once
 
-// StarView (fork patches 46-49, 53; CLAUDE.md "Fork history" 29 and 33), kept out of toyota.h so a sync meets only
+// StarView (fork patches 46-49, 53, 97; CLAUDE.md "Fork history" 29, 33 and 57), kept out of toyota.h so a sync meets only
 // the few lines in toyota_tx_hook that use these. The 4th-gen Sienna's Main Body module refuses the KWP door command
 // (7F 30 11) and takes the UDS active test instead - extended session, 2F 2810 (lock) / 2F 2811 (unlock) on, then back
 // to the module; the answer-back is the module's own wireless buzzer (2F 284A) or the horn (2F 2802). Exact frames
@@ -16,6 +16,16 @@
    ((payload) == 0x8001034A282F0640ULL) ||   /* 40 06 2F 28 4A 03 01 80: wireless buzzer on */ \
    ((payload) == 0x80010302282F0640ULL))     /* 40 06 2F 28 02 03 01 80: horn on */
 
+// The wipers (fork patch 97): the same module's front wiper Lo / Hi and rear wiper outputs, each turned on briefly
+// for one wipe (the motor finishes it and parks the blade by itself), and the extended session they need. They help
+// the driver see and touch nothing that drives the car, so they're allowed moving or not, whenever the relay is fine;
+// the door, horn and buzzer outputs stay behind the stationary gate.
+#define TOYOTA_STARVIEW_WIPER(payload) \
+  (((payload) == 0x0000000003100240ULL) ||   /* 40 02 10 03: extended session */ \
+   ((payload) == 0x80010362282F0640ULL) ||   /* 40 06 2F 28 62 03 01 80: front wiper Lo on */ \
+   ((payload) == 0x80010363282F0640ULL) ||   /* 40 06 2F 28 63 03 01 80: front wiper Hi on */ \
+   ((payload) == 0x80010367282F0640ULL))     /* 40 06 2F 28 67 03 01 80: rear wiper on */
+
 // Handing control back (or reading a lock state) can only make things safer: allowed whenever the relay is fine,
 // moving or not.
 #define TOYOTA_STARVIEW_DOOR_RETURN(payload) \
@@ -23,6 +33,9 @@
    ((payload) == 0x00800011282F0540ULL) ||  /* 40 05 2F 28 11 00 80: unlock back to the module */ \
    ((payload) == 0x0080004A282F0540ULL) ||  /* 40 05 2F 28 4A 00 80: buzzer back to the module */ \
    ((payload) == 0x00800002282F0540ULL) ||  /* 40 05 2F 28 02 00 80: horn back to the module */ \
+   ((payload) == 0x00800062282F0540ULL) ||  /* 40 05 2F 28 62 00 80: front wiper Lo back to the module */ \
+   ((payload) == 0x00800063282F0540ULL) ||  /* 40 05 2F 28 63 00 80: front wiper Hi back to the module */ \
+   ((payload) == 0x00800067282F0540ULL) ||  /* 40 05 2F 28 67 00 80: rear wiper back to the module */ \
    ((payload) == 0x0000000001100240ULL) ||  /* 40 02 10 01: default session */ \
    ((payload) == 0x00000000003E0240ULL) ||  /* 40 02 3E 00: tester present */ \
    /* StarLock's real lock state - read only (40 03 22 10 xx): driver, passenger, sliding doors, back door */ \

@@ -2040,10 +2040,25 @@ class Hub:
       pattern = f" {n}x{on}x{gap}"
     if not self.started:
       return {"ok": False, "error": "Lock / unlock works while openpilot is on (car on, in Park)."}
+    return self._ask_card(f"{cmd} {sound}{pattern}", "the door button")
+
+  def _wipe(self, req: dict) -> dict:
+    """One wipe (fork patch 97): card hands it to the Toyota controller, which turns the Main Body module's wiper output
+    on for 0.3 s - the motor finishes the wipe and parks the blade by itself. wiper: "front" (Lo, default), "fast"
+    (front Hi) or "rear". In Park or driving, whenever openpilot is on. Waits up to 3 s for card's answer."""
+    wiper = str(req.get("wiper") or "front")
+    if wiper not in ("front", "fast", "rear"):
+      return {"ok": False, "error": "bad wiper"}
+    if not self.started:
+      return {"ok": False, "error": "The wipers work while openpilot is on (car on)."}
+    return self._ask_card(f"wipe {wiper}", "the wipers")
+
+  def _ask_card(self, text: str, needs: str) -> dict:
+    """Hands a door / wiper request to card (DOOR_REQUEST) and waits up to 3 s for its answer (DOOR_RESULT)."""
     t0 = time.time()  # noqa: TID251  compared with card's wall-clock answer
     try:
       with open(DOOR_REQUEST + ".tmp", "w") as f:
-        f.write(f"{cmd} {sound}{pattern}")
+        f.write(text)
       os.replace(DOOR_REQUEST + ".tmp", DOOR_REQUEST)
     except OSError as e:
       return {"ok": False, "error": f"couldn't ask openpilot: {e}"}
@@ -2063,7 +2078,7 @@ class Hub:
       os.unlink(DOOR_REQUEST)
     except OSError:
       pass
-    return {"ok": False, "error": "openpilot didn't take it (needs the comma update with the door button)"}
+    return {"ok": False, "error": f"openpilot didn't take it (needs the comma update with {needs})"}
 
   def control(self, req: dict) -> dict:
     """Allow-listed writes. Returns a JSON-able ack."""
@@ -2337,6 +2352,8 @@ class Hub:
         return self._slc_action(req)
       if act == "door":
         return self._door(req)
+      if act == "wipe":
+        return self._wipe(req)
       return {"ok": False, "error": f"unknown action {act}"}
     except Exception as e:
       cloudlog.exception("starview: control")

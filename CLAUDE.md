@@ -438,7 +438,8 @@ Never rebase or force-push for a sync: the local commits must be kept as they ar
 # Panda firmware (ours, not upstream's)
 
 This fork ships its own panda firmware: its Toyota safety lets through the 4th-gen Sienna's UDS door lock / unlock
-frames (fork history 29) and StarLock's lock-state reads (fork history 33), and allows a steering command up to 2250
+frames (fork history 29), StarLock's lock-state reads (fork history 33) and one wipe of the front / rear wipers, moving or
+not (fork history 57), and allows a steering command up to 2250
 on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
 that lands upstream's images there silently removes the door lock.
@@ -453,7 +454,8 @@ that lands upstream's images there silently removes the door lock.
   ```
   Then commit `panda/board/obj/*.bin.signed`, `gitversion.h`, `version`. Don't change the bootstubs.
 - Before committing, check the safety change is still in the merged source (`TOYOTA_STARVIEW_DOOR_START` /
-  `TOYOTA_STARVIEW_DOOR_RETURN` used in `toyota_tx_hook`'s 0x750 block in `opendbc_repo/opendbc/safety/modes/toyota.h`;
+  `TOYOTA_STARVIEW_DOOR_RETURN` / `TOYOTA_STARVIEW_WIPER` used in `toyota_tx_hook`'s 0x750 block in
+  `opendbc_repo/opendbc/safety/modes/toyota.h`;
   the frame lists are in `toyota_starview.h`, macros so the image is the one built when they sat in toyota.h), and
   `TOYOTA_STARVIEW_MAX_TORQUE(1500)` as `.max_torque` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
@@ -1058,6 +1060,25 @@ Paths are under `openpilot/` unless noted.
     request, `nav_rtk.progress` after upstream's progress, `nav_rtk.hold` after upstream's hold. No RTK fix: upstream
     alone. Tests: `starview/tests/test_nav_rtk.py` (the drive in miniature through the real RouteRuntime, the hooks).
     Not yet driven.
+57. One wipe from the comma (patch 97, Dec 14; the first step of the owner's auto wipers: "I want to add a feature for
+    auto wipers", "Don't forget about the back wipers", "This should work also when I'm parked not just driving").
+    The Main Body module (the door locks' module) takes TechStream's "Front Wiper Lo / Hi Operation" (2F 2862 / 2863)
+    and "Rear Wiper Operation" (2F 2867) - the owner's test in Park Dec 14: Lo, Hi and rear all work, and a short "on"
+    is one full wipe (the motor finishes it and parks the blade by itself, whenever control goes back; held, it keeps
+    wiping). `opendbc/car/toyota/starview_doors.py`: a request "wipe front" / "wipe fast" / "wipe rear" (DOOR_REQUEST,
+    the doors' path through `car_doors.py`) runs extended session -> 0.1 s -> on -> 0.3 s -> back to the module ->
+    0.1 s -> default session (`wipe_schedule`), any gear and speed, only car data needed; the module's reply
+    (6F 28 6x 03) confirms it, a 7F is "refused by the car". The lock-state reads pause for it like for a door.
+    starviewd action `wipe` {wiper: front (default) / fast / rear}, while openpilot is on (`_ask_card`, shared with
+    `door`). Panda safety: `TOYOTA_STARVIEW_WIPER` in toyota_starview.h - the extended session and the three wiper
+    "on" frames, exact, allowed moving or not with the relay fine (in toyota.h's 0x750 block beside the return
+    frames); their "back to the module" frames are in TOYOTA_STARVIEW_DOOR_RETURN; the door, horn and buzzer "on"
+    frames stay behind the stationary gate, and the module's washer / power-relay / nozzle-heater outputs stay blocked.
+    Panda images rebuilt (68 bytes more: ours are now upstream's + 300). Not yet tried moving (whether the module
+    takes it at speed is the open question); no tablet button yet (the app waits for a picture and the owner's OK);
+    the camera's rain detection comes after. Tests: `test_starview_doors.py` (wipes parked and driving, confirmed,
+    refused, bad, busy, the reads), `test_toyota_starview.py` (the wiper frames moving, the doors still stationary),
+    `test_starviewd_control.test_wipe_asks_card_parked_or_driving`, `test_car_doors.test_request_is_handed_over_once`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

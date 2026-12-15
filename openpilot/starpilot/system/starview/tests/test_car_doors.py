@@ -61,12 +61,13 @@ def test_replies_only_while_listening(files):
   assert locks.replies == [b"\x40\x03\x62"]            # the body module's replies on bus 0 only
 
 
-def test_request_is_handed_over_once(files):
+@pytest.mark.parametrize("text", ["unlock horn 2x8x17", "wipe rear"])   # a door, or one wipe (patch 97)
+def test_request_is_handed_over_once(files, text):
   locks = FakeLocks()
   car = make_car(locks)
-  (files / "door_request").write_text("unlock horn 2x8x17")
+  (files / "door_request").write_text(text)
   tick(car, 25)                                          # checked 4x a second while idle
-  assert locks.manual == "unlock horn 2x8x17"
+  assert locks.manual == text
   assert not (files / "door_request").exists()
 
 

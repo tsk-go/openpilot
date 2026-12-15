@@ -20,6 +20,12 @@ module every 2 s - five read-only requests (UDS 22 10xx, default session), one p
 on 0x758 back for 0.3 s after each burst. 00 = locked, 01 = unlocked (found on the car Oct 28: driver 101A, passenger
 1019, sliding doors 101B / 101C, back door 101E). No reads while a lock / unlock runs; one 0.5 s after it ends, so the
 new state shows at once. A door that stops answering for 3 bursts shows as unknown.
+
+The wipers (fork patch 97) are the same module's outputs - GTS+ "Front Wiper Lo / Hi Operation" (2F 2862 / 2863) and
+"Rear Wiper Operation" (2F 2867), taken by the owner's van in TechStream Dec 14. A short "on" is one full wipe: the
+motor finishes it and parks the blade by itself, however soon control goes back. A request ("wipe front" / "wipe fast"
+/ "wipe rear") runs extended session -> 0.1 s -> on -> 0.3 s -> back to the module -> 0.1 s -> default session, in Park
+or driving (Panda safety lets exactly these frames through while moving); only car data is needed.
 """
 
 import math
@@ -35,6 +41,12 @@ UDS_ON = {"lock": b"\x40\x06\x2f\x28\x10\x03\x01\x80", "unlock": b"\x40\x06\x2f\
 UDS_OFF = {"lock": b"\x40\x05\x2f\x28\x10\x00\x80\x00", "unlock": b"\x40\x05\x2f\x28\x11\x00\x80\x00",
            "buzzer": b"\x40\x05\x2f\x28\x4a\x00\x80\x00", "horn": b"\x40\x05\x2f\x28\x02\x00\x80\x00"}
 SOUNDS = ("buzzer", "horn", "none")
+# the wipers' outputs (DID low byte): one wipe each
+WIPERS = {"front": 0x62, "fast": 0x63, "rear": 0x67}
+for _name, _did in WIPERS.items():
+  UDS_ON["wipe " + _name] = bytes([0x40, 0x06, 0x2F, 0x28, _did, 0x03, 0x01, 0x80])
+  UDS_OFF["wipe " + _name] = bytes([0x40, 0x05, 0x2F, 0x28, _did, 0x00, 0x80, 0x00])
+WIPE_ON, WIPE_OFF, WIPE_DEFAULT = 10, 40, 50   # frames: 0.3 s on (the module acts about every 0.1 s)
 # controller frames (100 Hz) after the request: the door output, then the answer-back - one beep for lock, two for
 # unlock (buzzer 0.15 s each, horn a 0.08 s chirp) - then the door goes back to the module and the session ends
 STEP_ON, STEP_OFF, STEP_DEFAULT = 10, 110, 120
@@ -99,6 +111,11 @@ def schedule(cmd, sound, pattern=None):
     put(frame, "tp", None)
   put(max(STEP_DEFAULT, max(plan) + 10), "default", None)
   return plan
+
+
+def wipe_schedule(cmd):
+  """{frame: (action, output)} for one wipe."""
+  return {0: ("ext", None), WIPE_ON: ("on", cmd), WIPE_OFF: ("off", cmd), WIPE_DEFAULT: ("default", None)}
 
 
 class StarViewDoorLocks(DoorLocks):
@@ -167,6 +184,10 @@ class StarViewDoorLocks(DoorLocks):
       return "car sensors not ready"
     return ""
 
+  @staticmethod
+  def _wipe_blocker(state):
+    return "no car data" if not state.canValid or state.canTimeout else ""
+
   def response(self, dat: bytes):
     """The Main Body module's reply on 0x758 (card hands these over only while listening): its "done" to the door
     output (6F 28 1x 03) is the answer - the car itself confirming it took the lock / unlock; 62 10xx is a lock state."""
@@ -179,7 +200,7 @@ class StarViewDoorLocks(DoorLocks):
     s = self.sequence
     if s is None or s.get("on_at") is None or s.get("answered") or len(dat) < 5 or dat[0] != 0x40:
       return
-    did = 0x10 if s["cmd"] == "lock" else 0x11
+    did = UDS_ON[s["cmd"]][4]
     if dat[2] == 0x6F and dat[3] == 0x28 and dat[4] == did and (len(dat) < 6 or dat[5] == 0x03):
       s["answered"] = s["final"] = True
       self.manual_result = f"{s['cmd']}: confirmed"
@@ -232,7 +253,15 @@ class StarViewDoorLocks(DoorLocks):
   def update(self, state):
     self._tick += 1
     manual, self.manual = self.manual, None
-    if manual is not None:
+    if manual is not None and manual.startswith("wipe"):
+      why = ("bad request" if manual not in UDS_ON else "busy" if self.sequence is not None else self._wipe_blocker(state))
+      if why:
+        self.manual_result = f"{manual}: not sent ({why})"
+      else:
+        wait = max(0, READ_SETTLE - (self._tick - self._last_read))
+        self.sequence = {"cmd": manual, "plan": wipe_schedule(manual), "n": -wait, "held": [], "aborted": "", "wipe": True}
+        self._read_queue = []
+    elif manual is not None:
       parts = manual.split(" ")
       cmd, sound = parts[0], (parts[1] if len(parts) > 1 else "horn")
       pattern = parse_pattern(parts[2]) if len(parts) == 3 else None
@@ -248,7 +277,7 @@ class StarViewDoorLocks(DoorLocks):
         self._read_queue = []
     if self.sequence is not None:
       self.previous_gear = state.gearShifter
-      return self._step(self._blocker(state))
+      return self._step(self._wipe_blocker(state) if self.sequence.get("wipe") else self._blocker(state))
 
     command = super().update(state)   # upstream's lock / unlock on gear changes
     return command if command is not None else self._read(state)

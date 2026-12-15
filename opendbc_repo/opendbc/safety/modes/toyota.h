@@ -605,9 +605,9 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x750U) {
     uint64_t payload = GET_BYTES_64_LE(msg, 0, 8);
     bool starview_start = TOYOTA_STARVIEW_DOOR_START(payload);    // fork: StarView's door frames
-    bool starview_return = TOYOTA_STARVIEW_DOOR_RETURN(payload);  // fork
+    bool starview_return = TOYOTA_STARVIEW_DOOR_RETURN(payload) || TOYOTA_STARVIEW_WIPER(payload);  // fork: + wipers
     bool body_command = (payload == 0x0000800011300540ULL) || (payload == 0x0000400011300540ULL) || starview_start;
-    if (starview_return) {  // fork: handing back / reading a lock state, moving or not
+    if (starview_return) {  // fork: handing back / reading a lock state / a wipe, moving or not
       tx &= !relay_malfunction;
     } else if (body_command) {
       // Never admit arbitrary UDS, an unobserved/stale stop, or a moving car.

@@ -245,3 +245,70 @@ def test_no_reads_during_a_lock_and_one_right_after():
   assert min(frames) == 4 and frames[4] == UDS_EXTENDED and frames[124] == UDS_DEFAULT
   assert reads({n: f for n, f in frames.items() if n <= 124}) == {}
   assert reads(frames) == {174: 0x1A, 175: 0x19, 176: 0x1B, 177: 0x1C, 178: 0x1E}   # 0.5 s after the session ends
+
+
+# ---- the wipers (fork patch 97): one wipe per request, in Park or driving ----
+
+@pytest.mark.parametrize('which, did', [("front", 0x62), ("fast", 0x63), ("rear", 0x67)])
+def test_one_wipe_in_park_and_driving(which, did):
+  _, controller, command, state = setup_hold(enabled=False)
+  cmd = f"wipe {which}"
+  assert UDS_ON[cmd] == bytes([0x40, 0x06, 0x2F, 0x28, did, 0x03, 0x01, 0x80])
+  assert UDS_OFF[cmd] == bytes([0x40, 0x05, 0x2F, 0x28, did, 0x00, 0x80, 0x00])
+  for gear, moving in ((Gear.park, False), (Gear.drive, True)):
+    state.out.gearShifter = gear
+    state.out.standstill, state.out.vEgoRaw, state.out.gasPressed = (False, 25., True) if moving else (True, 0., False)
+    step_hold(controller, command, state)
+    controller.door_locks.manual = cmd
+    assert door_frames(controller, command, state, 60) == {0: UDS_EXTENDED, 10: UDS_ON[cmd], 40: UDS_OFF[cmd],
+                                                           50: UDS_DEFAULT}
+    assert controller.door_locks.manual_result == f"{cmd}: sent, no answer from the car"
+
+
+def test_a_wipe_is_confirmed_or_refused_by_the_car():
+  _, controller, command, state = setup_hold(enabled=False)
+  state.out.gearShifter, state.out.standstill, state.out.vEgoRaw = Gear.drive, False, 20.
+  step_hold(controller, command, state)
+  controller.door_locks.manual = "wipe rear"
+  door_frames(controller, command, state, 11)
+  controller.door_locks.response(b"\x40\x05\x6f\x28\x62\x03\x01\x00")   # the front wiper's reply: not this one
+  assert controller.door_locks.manual_result == ""
+  controller.door_locks.response(b"\x40\x05\x6f\x28\x67\x03\x01\x00")
+  assert controller.door_locks.manual_result == "wipe rear: confirmed"
+  assert door_frames(controller, command, state, 60) == {29: UDS_OFF["wipe rear"], 39: UDS_DEFAULT}
+  controller.door_locks.manual = "wipe front"
+  door_frames(controller, command, state, 11)
+  controller.door_locks.response(b"\x40\x03\x7f\x2f\x22\x00\x00\x00")
+  assert controller.door_locks.manual_result == "wipe front: refused by the car (code 22)"
+  assert door_frames(controller, command, state, 5) == {0: UDS_OFF["wipe front"], 1: UDS_DEFAULT}
+
+
+def test_a_wipe_needs_car_data_and_waits_for_nothing_else():
+  _, controller, command, state = setup_hold(enabled=False)
+  state.out.gearShifter = Gear.park
+  step_hold(controller, command, state)
+  controller.door_locks.manual = "lock none"
+  door_frames(controller, command, state, 5)
+  controller.door_locks.manual = "wipe front"
+  door_frames(controller, command, state, 1)
+  assert controller.door_locks.manual_result == "wipe front: not sent (busy)"
+  door_frames(controller, command, state, 130)
+  for bad in ("wipe", "wipe side", "wipe front hi", "wiper front"):
+    controller.door_locks.manual = bad
+    assert door_frames(controller, command, state, 20) == {}
+    assert controller.door_locks.manual_result.endswith("not sent (bad request)")
+  state.out.canValid = False
+  controller.door_locks.manual = "wipe front"
+  assert door_frames(controller, command, state, 20) == {}
+  assert controller.door_locks.manual_result == "wipe front: not sent (no car data)"
+
+
+def test_the_reads_pause_for_a_wipe():
+  controller, command, state = sienna()
+  state.out.gearShifter, state.out.standstill, state.out.vEgoRaw = Gear.drive, False, 15.
+  door_frames(controller, command, state, 2)
+  controller.door_locks.manual = "wipe fast"
+  frames = door_frames(controller, command, state, 120)
+  assert frames[4] == UDS_EXTENDED and frames[54] == UDS_DEFAULT
+  assert reads({n: f for n, f in frames.items() if n <= 54}) == {}
+  assert reads(frames) == {104: 0x1A, 105: 0x19, 106: 0x1B, 107: 0x1C, 108: 0x1E}
