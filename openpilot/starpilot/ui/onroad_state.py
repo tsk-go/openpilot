@@ -135,7 +135,8 @@ class OnroadAlert:
 
 
 def is_lane_change_notice(alert: OnroadAlert) -> bool:
-  return (alert.alert_type in ("preLaneChangeLeft/warning", "preLaneChangeRight/warning", "laneChange/warning") and
+  return (alert.alert_type in ("preLaneChangeLeft/warning", "preLaneChangeRight/warning", "laneChange/warning",
+                               "turnLeft/info", "turnRight/info") and
           alert.size in (AlertSize.SMALL, AlertSize.MID) and not alert.critical and not alert.user_prompt and alert.visual_alert == 0)
 
 
@@ -195,6 +196,7 @@ class OnroadState:
   e2e_preview_slowdown: str | None = None
   torque_utilization: float = 0.0
   personality: int = 1
+  follow_dial: int = 0  # Tesla pre-AP cruise-stalk distance dial 1..7, 0 = not reported
   lead_detected: bool = False
   gas_pressed_override: bool = False
   right_hand_drive: bool = False
@@ -279,6 +281,8 @@ class OnroadState:
       raise ValueError("Torque utilization must be normalized")
     if type(self.torque_is_demand) is not bool:
       raise ValueError("Steering demand kind must be Boolean")
+    if type(self.follow_dial) is not int or not 0 <= self.follow_dial <= 7:
+      raise ValueError("Follow dial must be a position 1..7 or 0")
     if not 0 <= self.personality <= 2:
       raise ValueError("Personality must be aggressive, standard, or relaxed")
     if self.stopped_duration_s is not None and (type(self.stopped_duration_s) is not int or self.stopped_duration_s <= 0):
