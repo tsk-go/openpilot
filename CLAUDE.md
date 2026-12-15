@@ -69,7 +69,7 @@ Owner, Nov 24: keep this fork as close to upstream as possible, so syncs meet fe
 upstream fixes them (the owner may ask firestar). So our code lives in files of our own, and upstream's files carry only
 hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
-  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `advice.py` (planner,
+  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -1086,6 +1086,27 @@ Paths are under `openpilot/` unless noted.
     the camera's rain detection comes after. Tests: `test_starview_doors.py` (wipes parked and driving, confirmed,
     refused, bad, busy, the reads), `test_toyota_starview.py` (the wiper frames moving, the doors still stationary),
     `test_starviewd_control.test_wipe_asks_card_parked_or_driving`, `test_car_doors.test_request_is_handed_over_once`.
+58. Automatic wipers, step 1: watch only (patch 98, Dec 14; owner: "can we make it like fully automated speed and
+    everything like the luxury cars have", "Can you start building it and we'll finish up when it's possible"). The
+    van has no rain sensor; the comma's road camera is inside the wipers' sweep. Found on the owner's van the same
+    night (low-res road video): a blade crossing dims one part of the picture 2 - 10 % for a frame or two, parked or
+    driving, day or night - the way up starts at the bottom, the way back at the top; Lo is one wipe every 1.47 s
+    (41 a minute), Hi one every 1.0 s (60; 0.9 s in a heavy-rain drive), a single wipe one Lo cycle; parked in light
+    rain at night the lit parts of the picture lost ~40 % of their sharpness in 45 - 60 s and a wipe brought it back,
+    but a car's lights on wet glass blur it too (glare). `starview/auto_wipers.py`: BladeWatch (5 parts of a 1/8 copy
+    of the brightness plane, each against its 5-frame median; a pass that starts at the bottom is a new wipe; wipes a
+    minute from the middle gap), GlassMeter (sharpness of the lit tiles of a 1/4 copy, 4x a second, against the same
+    1.5 s right after the last wipe; samples with the bright share over 1.5x that are glare and don't count), Shadow
+    (would wipe at 25 % wetter for 1 s; how fast the glass filled picks single wipes / Lo / Hi, one step slower at a
+    stop; nothing while the wipers run anyway) and a per-second log in /data/starview/wipers/YYYY-MM-DD.jsonl (speed,
+    sharpness, wetness, glare, wipes seen, what it would do; capped at 30 MB, no GPS, no pictures). starviewd's
+    `auto_wipers_thread` runs it as its own process (nice 10, the little cores) only while openpilot is started and
+    not replaying; /data/starview/auto_wipers "off" stops it. It never wipes: step 2 sends patch 97's wipe requests
+    once rainy drives' logs set the thresholds (and the van's stalk, if found on CAN, or wipes the comma didn't ask
+    for, always win). Replayed through the same code: the Lo / Hi test's 10 wipes exactly, all 12 of the parked rain
+    test (4 comma wipes, 2 washer runs of 3 + the drip wipe) plus 4 false ones from lights moving, ~80 % of the
+    heavy-rain drive's wipes at the right 0.9 s. Tests: `starview/tests/test_auto_wipers.py` (synthetic pictures only).
+    Not yet run on the comma.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

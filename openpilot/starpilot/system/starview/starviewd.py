@@ -3633,6 +3633,25 @@ def start_fob(hub):
     cloudlog.warning(f"starview: key fob: {e}")
 
 
+def auto_wipers_thread(hub, period: float = 2.0, rounds=None):
+  """Automatic wipers, watch only for now (auto_wipers.py, fork patch 98): the watcher runs as its own process while
+  openpilot is started (not a drive replay) and /data/starview/auto_wipers isn't "off"; stopped as the car turns off.
+  It reads the road camera and logs to /data/starview/wipers/ - it never wipes."""
+  from openpilot.starpilot.system.starview import auto_wipers
+  sup = auto_wipers.Supervisor(log=cloudlog.warning)
+  try:
+    while rounds is None or rounds > 0:
+      try:
+        sup.tick(bool(hub.started) and not hub._replaying() and auto_wipers.mode() != "off", time.monotonic())
+      except Exception as e:
+        cloudlog.warning(f"starview: auto wipers: {e}")
+      if rounds is not None:
+        rounds -= 1
+      time.sleep(period)
+  finally:
+    sup.stop()
+
+
 def start_autolock(hub):
   """StarLock auto-lock / auto-unlock (autolock.py): idle (two stat() calls every 0.5 s) unless switched on in StarLock
   and armed by the driver's door closing in Park."""
@@ -3657,6 +3676,7 @@ def main():
   start_ble_door(app["hub"])
   start_autolock(app["hub"])
   start_fob(app["hub"])
+  threading.Thread(target=auto_wipers_thread, args=(app["hub"],), name="starview-autowipers", daemon=True).start()
   app.add_routes([
     web.get("/", http_index),
     web.get("/status", http_status),
