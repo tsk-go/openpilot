@@ -330,3 +330,38 @@ def test_held_wipers_keep_going_with_tester_present():
   frames = door_frames(controller, command, state, 1030)
   assert frames[1010] == UDS_OFF["wipe front"] and frames[1020] == UDS_DEFAULT
   assert [n for n, f in frames.items() if f == UDS_TESTER_PRESENT] == list(range(150, 1010, 150))
+
+
+def test_a_door_request_takes_over_from_a_running_wipe():
+  """patch 99: auto wipers hold Lo / Hi for up to 10 s at a time - a lock / unlock asked meanwhile doesn't get "busy":
+  the wipe hands back at once (the motor finishes its wipe) and the door runs right after. Answers go to who asked."""
+  _, controller, command, state = setup_hold(enabled=False)
+  state.out.gearShifter = Gear.park
+  step_hold(controller, command, state)
+  locks = controller.door_locks
+  locks.manual, locks.manual_source = "wipe front 10", "auto"
+  assert door_frames(controller, command, state, 100) == {0: UDS_EXTENDED, 10: UDS_ON["wipe front"]}
+  locks.manual = "lock none"
+  assert door_frames(controller, command, state, 2) == {0: UDS_OFF["wipe front"], 1: UDS_DEFAULT}
+  assert (locks.manual_result, locks.result_source) == ("wipe front: stopped (a door request)", "auto")
+  locks.manual_result = ""
+  door = door_frames(controller, command, state, 140)
+  assert door == {0: UDS_EXTENDED, 10: UDS_ON["lock"], 110: UDS_OFF["lock"], 120: UDS_DEFAULT}
+  assert (locks.manual_result, locks.result_source) == ("lock: sent, no answer from the car", "door")
+
+
+def test_a_wipe_waits_for_a_door_and_the_wipers_answers_are_theirs():
+  _, controller, command, state = setup_hold(enabled=False)
+  state.out.gearShifter = Gear.park
+  step_hold(controller, command, state)
+  locks = controller.door_locks
+  locks.manual = "unlock none"
+  door_frames(controller, command, state, 5)
+  locks.manual, locks.manual_source = "wipe front", "auto"
+  door_frames(controller, command, state, 1)
+  assert (locks.manual_result, locks.result_source) == ("wipe front: not sent (busy)", "auto")
+  door_frames(controller, command, state, 130)
+  assert locks.result_source == "door"                   # the unlock's own answer
+  locks.manual = "wipe rear"                             # the tablet's own wipe: its answer goes to the tablet
+  door_frames(controller, command, state, 60)
+  assert (locks.manual_result, locks.result_source) == ("wipe rear: sent, no answer from the car", "door")

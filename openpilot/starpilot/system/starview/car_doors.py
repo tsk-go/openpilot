@@ -7,6 +7,8 @@ Toyota controller's StarViewDoorLocks (opendbc/car/toyota/starview_doors.py) doe
   DOOR_REQUEST  "lock" / "unlock" [+ sound [+ pattern]] from starviewd's `door` action, or "wipe front" / "wipe fast" /
                 "wipe rear" from its `wipe` action (fork patch 97); read and removed here
   DOOR_RESULT   what happened to it, for the tablet
+  WIPER_REQUEST / WIPER_RESULT  the same for automatic wipers (auto_wipers.py, fork patch 99): a file of their own, so
+                their requests never land on top of a door request and their answers never reach the tablet's
   LOCKS         the doors' real lock state (4th-gen Sienna), written only on a change
   DRIVER_DOOR   the driver's door, any door and Park (starview/autolock.py), written only on a change
 """
@@ -18,6 +20,8 @@ from opendbc.car import structs
 
 DOOR_REQUEST = "/dev/shm/starview_door_request"
 DOOR_RESULT = "/dev/shm/starview_door_result"
+WIPER_REQUEST = "/dev/shm/starview_wiper_request"
+WIPER_RESULT = "/dev/shm/starview_wiper_result"
 DRIVER_DOOR = "/dev/shm/starview_driver_door"
 LOCKS = "/dev/shm/starview_locks"
 REPLY_ADDRESS = 0x758   # the Main Body module's replies
@@ -80,20 +84,37 @@ class CarDoors:
       self.locks_written = door_locks.locks_version
       _write(LOCKS, {'v': door_locks.locks_version, 'doors': door_locks.locks, 'time': time.time()})  # noqa: TID251
     if door_locks.manual_result:
-      _write(DOOR_RESULT, {'result': door_locks.manual_result, 'time': time.time()})  # noqa: TID251  shown on the tablet
+      auto = getattr(door_locks, 'result_source', 'door') == 'auto'
+      _write(WIPER_RESULT if auto else DOOR_RESULT, {'result': door_locks.manual_result, 'time': time.time()})  # noqa: TID251
       door_locks.manual_result = ''
-    try:
-      age = time.time() - os.stat(DOOR_REQUEST).st_mtime  # noqa: TID251  file mtime is wall clock
-    except OSError:
-      return
-    try:
-      with open(DOOR_REQUEST) as f:
-        cmd = f.read().strip()
-      os.unlink(DOOR_REQUEST)
-    except OSError:
-      return
-    if cmd.split(' ')[0] in ('lock', 'unlock', 'wipe') and len(cmd) <= 32 and 0 <= age < 5:   # "lock" / "unlock horn 2x8x17" / "wipe rear" ...
+    if door_locks.manual is not None:
+      return                       # one request per frame: the next one waits for this one to be taken
+    cmd = self._take(DOOR_REQUEST, ('lock', 'unlock', 'wipe'), 5)  # "lock" / "unlock horn 2x8x17" / "wipe rear" ...
+    if cmd is not None:
       door_locks.manual = cmd
+      door_locks.manual_source = 'door'
+      return
+    cmd = self._take(WIPER_REQUEST, ('wipe',), 3)                   # automatic wipers: "wipe front" / "wipe fast 10" ...
+    if cmd is not None:
+      door_locks.manual = cmd
+      door_locks.manual_source = 'auto'
+
+  @staticmethod
+  def _take(path, verbs, max_age):
+    """The request in `path`, read and removed, if it is one of `verbs`, short and fresh; else None."""
+    try:
+      age = time.time() - os.stat(path).st_mtime  # noqa: TID251  file mtime is wall clock
+    except OSError:
+      return None
+    try:
+      with open(path) as f:
+        cmd = f.read().strip()
+      os.unlink(path)
+    except OSError:
+      return None
+    if cmd.split(' ')[0] in verbs and len(cmd) <= 32 and 0 <= age < max_age:
+      return cmd
+    return None
 
   def publish_driver_door(self, CI, CS) -> None:
     """StarLock auto-lock: the driver's door, any door and Park, written to DRIVER_DOOR only when one of them changes

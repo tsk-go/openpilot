@@ -495,6 +495,38 @@ def test_door_asks_card_and_reports_its_answer(tmp_path, monkeypatch):
   assert not make_hub(onroad=False, started=False).control({"action": "door", "cmd": "lock"})["ok"]
 
 
+def test_auto_wipers_widget_settings_and_status(tmp_path, monkeypatch):
+  """The tablet's wipers widget (fork patch 99): settings read / changed while driving, the watcher's status trimmed for
+  the widget and laid over the \"i\" block (live_info), nothing when it isn't running."""
+  import json
+  import time as tm
+  from openpilot.starpilot.system.starview import auto_wipers
+  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH"):
+    monkeypatch.setattr(auto_wipers, name, str(tmp_path / name.lower()))
+  from types import SimpleNamespace
+  hub = make_hub(onroad=True, started=True)
+  hub._edge_t, hub._wipers_t, hub.wipers, hub.last_raw, hub.replay = 0.0, 0.0, None, {}, None
+  hub.edge_cues = SimpleNamespace(update=lambda raw, now: starviewd.border_cues.NONE)
+  hub.conf_state = SimpleNamespace(update=lambda raw, now: (starviewd.confidence.NONE, None))
+  r = hub.control({"action": "auto_wipers"})
+  assert r["ok"] and r["settings"] == auto_wipers.DEFAULTS and r["status"] is None
+  r = hub.control({"action": "auto_wipers", "op": "set", "mode": "auto", "sens": 7, "max": "lo"})
+  assert r["ok"] and r["settings"]["mode"] == "auto" and r["settings"]["sens"] == 7 and r["settings"]["max"] == "lo"
+  assert auto_wipers.load_settings()["mode"] == "auto"
+  assert not hub.control({"action": "auto_wipers", "op": "set", "sens": 99})["ok"]
+  assert not hub.control({"action": "auto_wipers", "op": "nope"})["ok"]
+  (tmp_path / "status_path").write_text(json.dumps({"t": tm.time(), "m": "auto", "st": "single", "lv": 3, "iv": 7.0,  # noqa: TID251
+                                                    "wet": 0.1, "thr": 0.18, "wpm": 8.0, "extra": 1}))
+  hub.edge_tick(1e6)
+  assert hub.live_info()["wip"] == {"m": "auto", "st": "single", "lv": 3, "iv": 7.0, "wet": 0.1, "thr": 0.18, "wpm": 8.0}
+  assert hub.control({"action": "auto_wipers"})["status"]["st"] == "single"
+  (tmp_path / "status_path").write_text(json.dumps({"t": tm.time() - 10, "m": "auto", "st": "lo"}))  # noqa: TID251  stale
+  hub.edge_tick(2e6)
+  assert hub.live_info()["wip"] is None
+  assert starviewd._wip_key({"m": "auto", "st": "lo", "lv": 5, "iv": None, "wet": 0.3}) == ("auto", "lo", 5, None)
+  assert starviewd._wip_key(None) is None
+
+
 def test_wipe_asks_card_parked_or_driving(tmp_path, monkeypatch):
   """One wipe (fork patch 97): the same path as the doors, any gear, while openpilot is on."""
   import json

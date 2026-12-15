@@ -894,6 +894,7 @@ class Hub:
     self.edge_width = border_cues.BorderWidth()           # Galaxy's border width, read every 5 s
     self.conf_state = confidence.Confidence()             # the comma four's model confidence (confidence.py)
     self.conf = (confidence.NONE, None)                   # (colour, value) for the tablet's Model confidence widget
+    self.wipers, self._wipers_t = None, 0.0               # auto wipers' status for the tablet's widget (auto_wipers.py)
     self.live_off_at = None   # monotonic time the livestream encoder may be switched off (hold after the last video client)
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
@@ -1621,12 +1622,45 @@ class Hub:
     self._edge_t = now
     self.edge_cue = self.edge_cues.update(self.last_raw, now) if not self._replaying() else border_cues.OFF
     self.conf = self.conf_state.update(self.last_raw, now) if not self._replaying() else (confidence.NONE, None)
+    if now - self._wipers_t >= 0.25:
+      self._wipers_t = now
+      self.wipers = self._wipers_status() if self.started and not self._replaying() else None
+
+  @staticmethod
+  def _wipers_status():
+    """The auto wipers watcher's status (auto_wipers.py writes it once a second and on every change), trimmed for the
+    widget: m mode, st what it's doing, lv level, iv seconds between single wipes, wet / thr the glass and the line,
+    wpm wipes a minute the camera sees, would (watch mode). None when the watcher isn't running."""
+    from openpilot.starpilot.system.starview import auto_wipers
+    st = auto_wipers.read_status()
+    if st is None:
+      return None
+    return {k: st.get(k) for k in ("m", "st", "lv", "iv", "wet", "thr", "wpm", "would") if k in st}
 
   def live_info(self) -> dict:
     """The \"i\" block's fields that change many times a second: laid over the cached snapshot at every push, so they go
     out at once without the whole snapshot (~150 param reads) being built again."""
     lv, value = getattr(self, "conf", (confidence.NONE, None))
-    return {"edge": getattr(self, "edge_cue", border_cues.NONE), "confLv": lv, "conf": value}
+    return {"edge": getattr(self, "edge_cue", border_cues.NONE), "confLv": lv, "conf": value,
+            "wip": getattr(self, "wipers", None)}
+
+  def _auto_wipers(self, req: dict) -> dict:
+    """The tablet's wipers widget (fork patch 99): op "status" - its settings and what the watcher is doing; op "set" -
+    any of mode (off / watch / auto), sens (1 - 10), rear (0 / 2 / 4 / 6), stopSlow / hwyFast / tap (true / false),
+    max (lo / hi). Changeable while driving: the watcher reads them within a second."""
+    from openpilot.starpilot.system.starview import auto_wipers
+    op = req.get("op", "status")
+    if op == "set":
+      try:
+        settings = auto_wipers.save_settings({k: v for k, v in req.items() if k not in ("action", "op")})
+      except (ValueError, OSError) as e:
+        return {"ok": False, "error": str(e)}
+    elif op == "status":
+      settings = auto_wipers.load_settings()
+    else:
+      return {"ok": False, "error": "bad op"}
+    return {"ok": True, "settings": settings, "status": self._wipers_status() if self.started else None,
+            "carOn": bool(self.started)}
 
   def params_snapshot(self):
     """Every data client asks once a second; build it at most once per ~second for all of them."""
@@ -2364,6 +2398,8 @@ class Hub:
         return self._door(req)
       if act == "wipe":
         return self._wipe(req)
+      if act == "auto_wipers":   # {"op": "status" | "set", mode?, sens?, rear?, stopSlow?, hwyFast?, max?, tap?}
+        return self._auto_wipers(req)
       return {"ok": False, "error": f"unknown action {act}"}
     except Exception as e:
       cloudlog.exception("starview: control")
@@ -2479,10 +2515,11 @@ async def ws_data(request):
       try:
         now = time.monotonic()
         live = hub.live_info() if hasattr(hub, "live_info") else {"edge": border_cues.NONE, "confLv": confidence.NONE, "conf": None}
-        key = (live["edge"], live["confLv"])
+        key = (live["edge"], live["confLv"], _wip_key(live.get("wip")))
         a, b = live["conf"], shown["conf"] if shown is not None else None
         moved = (a != b and (a is None or b is None or abs(a - b) >= 0.02)) and now - conf_t >= 0.5
-        if shown is None or key != (shown["edge"], shown["confLv"]) or moved or c.force_params or now - last_t >= 1.0:
+        if (shown is None or key != (shown["edge"], shown["confLv"], _wip_key(shown.get("wip"))) or moved or
+            c.force_params or now - last_t >= 1.0):
           if now - last_t >= 1.0 or c.force_params:
             last_t = now
           shown, conf_t = live, now
@@ -3631,6 +3668,11 @@ def start_fob(hub):
     threading.Thread(target=fob.run, args=(hub.fob,), name="starview-fob", daemon=True).start()
   except Exception as e:
     cloudlog.warning(f"starview: key fob: {e}")
+
+
+def _wip_key(wip):
+  """What in the wipers widget's status is pushed at once (what it's doing), not with the once-a-second push."""
+  return None if not wip else (wip.get("m"), wip.get("st"), wip.get("lv"), wip.get("iv"))
 
 
 def auto_wipers_thread(hub, period: float = 2.0, rounds=None):

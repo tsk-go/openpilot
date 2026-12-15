@@ -1086,7 +1086,7 @@ Paths are under `openpilot/` unless noted.
     the camera's rain detection comes after. Tests: `test_starview_doors.py` (wipes parked and driving, confirmed,
     refused, bad, busy, the reads), `test_toyota_starview.py` (the wiper frames moving, the doors still stationary),
     `test_starviewd_control.test_wipe_asks_card_parked_or_driving`, `test_car_doors.test_request_is_handed_over_once`.
-58. Automatic wipers, step 1: watch only (patch 98, Dec 14; owner: "can we make it like fully automated speed and
+58. Automatic wipers: watch only, then Auto (patches 98 - 99, Dec 14 - 15; owner: "can we make it like fully automated speed and
     everything like the luxury cars have", "Can you start building it and we'll finish up when it's possible"). The
     van has no rain sensor; the comma's road camera is inside the wipers' sweep. Found on the owner's van the same
     night (low-res road video): a blade crossing dims one part of the picture 2 - 10 % for a frame or two, parked or
@@ -1106,7 +1106,32 @@ Paths are under `openpilot/` unless noted.
     for, always win). Replayed through the same code: the Lo / Hi test's 10 wipes exactly, all 12 of the parked rain
     test (4 comma wipes, 2 washer runs of 3 + the drip wipe) plus 4 false ones from lights moving, ~80 % of the
     heavy-rain drive's wipes at the right 0.9 s. Tests: `starview/tests/test_auto_wipers.py` (synthetic pictures only).
-    Not yet run on the comma.
+    Patch 99 (Dec 15; owner: "On the tablet side can you start building it, should be a widget like the rest should be
+    adjustable whatever it needs"; Auto to wipe right away so he can tune it in the next rain - "And once we have the
+    logs you can improve the automated system"): modes off / watch / auto in /data/starview/auto_wipers.json (the
+    tablet's widget sets them; the old plain "off" file still wins; no file = watch), each value checked. `Controller`
+    (auto): the glass must look wet (sensitivity 1 - 10 -> how much sharpness it may lose, 0.45 - 0.10) for 0.5 s to
+    start anything; levels idle, single wipes every 20 / 12 / 7 / 4 s, Lo, Hi - faster when the glass fills before
+    the next wipe (how soon after the blade cleared it: under 2.5 s Lo), no wipe and one step slower when it is still
+    clear (under half the line) when due, a wipe on schedule when the camera can't tell; Lo / Hi as 10 s holds
+    ("wipe front 10" / "wipe fast 10"), each followed by a pause to see how fast the glass fills (under 1.2 s Hi, 2.5 s
+    Lo, else every 4 s; nothing by 2.5 / 4 s -> a step slower); after each wipe its wetness doesn't count until the
+    camera has seen the blade clear the glass (at most 4 s); standing still one step slower, above 50 mph one step
+    faster, never Hi with "fastest LO"; a rear wipe every 2 / 4 / 6 front wipes; a wipe the camera sees that it didn't
+    ask for (the stalk, the washer) -> hands off for 30 s after the last one; the car refusing -> 60 s; card busy (a
+    door) -> asked again after 1 s. Its requests go through their own file (/dev/shm/starview_wiper_request, answers in
+    starview_wiper_result; card's `car_doors.py` reads it after DOOR_REQUEST, so they never land on a door request and
+    their answers never reach the tablet's), and in `starview_doors.py` a lock / unlock asked during a wipe takes over:
+    the wipe hands back at once (the motor finishes its wipe), the door runs right after (`pending`; answers go to who
+    asked, `result_source`). Status for the widget in /dev/shm/starview_wipers.json once a second and on every change
+    (removed when the watcher stops); starviewd lays it over the "i" block as `wip` {m, st, lv, iv, wet, thr, wpm, would}
+    (`Hub._wipers_status`, a new state pushed at once) and answers action `auto_wipers` {op status | set {mode, sens,
+    rear, stopSlow, hwyFast, max, tap}}, allowed while driving. The app: StarView 2.94.0's "Wipers" widget (starview-data
+    `auto-wipers` `3fcd5c2`, waits for the owner's OK). Tests: `test_auto_wipers.py` (the controller's ladder, blocks,
+    speed rules, stalk, retries, rear, settings, status), `test_starview_doors.test_a_door_request_takes_over_from_a_running_wipe`,
+    `test_car_doors.test_automatic_wipers_ask_through_their_own_file_and_get_their_own_answers`,
+    `test_starviewd_control.test_auto_wipers_widget_settings_and_status`. Not yet run on the comma; whether the module
+    takes a wipe while moving is still untried.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

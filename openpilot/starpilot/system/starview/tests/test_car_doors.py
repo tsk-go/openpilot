@@ -32,7 +32,7 @@ class FakeLocks:
 
 @pytest.fixture
 def files(tmp_path, monkeypatch):
-  for name in ("DOOR_REQUEST", "DOOR_RESULT", "DRIVER_DOOR", "LOCKS"):
+  for name in ("DOOR_REQUEST", "DOOR_RESULT", "WIPER_REQUEST", "WIPER_RESULT", "DRIVER_DOOR", "LOCKS"):
     monkeypatch.setattr(car_doors, name, str(tmp_path / name.lower()))
   return tmp_path
 
@@ -93,6 +93,32 @@ def test_result_and_lock_state_go_to_the_tablet(files):
   assert json.loads((files / "door_result").read_text())["result"] == "lock: confirmed"
   assert locks.manual_result == ""
   assert json.loads((files / "locks").read_text())["doors"] == {"driver": "locked"}
+
+
+def test_automatic_wipers_ask_through_their_own_file_and_get_their_own_answers(files):
+  """patch 99: auto wipers' requests never land on a door request, and a door request goes first."""
+  locks = FakeLocks()
+  car = make_car(locks)
+  (files / "wiper_request").write_text("wipe front 10")
+  (files / "door_request").write_text("lock")
+  tick(car, 25)
+  assert (locks.manual, locks.manual_source) == ("lock", "door")
+  assert (files / "wiper_request").exists()              # waits for the next look
+  locks.manual = None
+  tick(car, 25)
+  assert (locks.manual, locks.manual_source) == ("wipe front 10", "auto")
+  assert not (files / "wiper_request").exists()
+  locks.manual = None
+  (files / "wiper_request").write_text("lock")           # the wipers' file carries wipes only
+  tick(car, 25)
+  assert locks.manual is None and not (files / "wiper_request").exists()
+  locks.manual_result, locks.result_source = "wipe front: confirmed", "auto"
+  tick(car, 5)
+  assert json.loads((files / "wiper_result").read_text())["result"] == "wipe front: confirmed"
+  assert not (files / "door_result").exists()
+  locks.manual_result, locks.result_source = "lock: confirmed", "door"
+  tick(car, 5)
+  assert json.loads((files / "door_result").read_text())["result"] == "lock: confirmed"
 
 
 def test_no_door_locks_no_files(files):

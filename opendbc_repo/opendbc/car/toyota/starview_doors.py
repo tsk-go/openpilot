@@ -28,6 +28,11 @@ motor finishes it and parks the blade by itself, however soon control goes back.
 asked, 0.3 - 10, with tester present every 1.5 s) -> back to the module -> 0.1 s -> default session, in Park or driving
 (Panda safety lets exactly these frames through while moving); only car data is needed. Held, the wipers keep going
 at that speed (one Hi wipe alone looks like a Lo one); let go, the motor finishes its wipe and parks.
+
+Automatic wipers (fork patch 99) ask through a file of their own (card's car_doors.py sets `manual_source` "auto"), so
+their requests never land on top of a door request, and their answers go back to them (`result_source`). A lock /
+unlock asked while a wipe runs doesn't wait for it or get "busy": the wipe hands back at once (the motor finishes its
+wipe by itself) and the door runs right after (`pending`).
 """
 
 import math
@@ -149,7 +154,10 @@ class StarViewDoorLocks(DoorLocks):
     # manual_result says what happened to it
     self.manual = None
     self.manual_result = ""
-    self.sequence = None   # while the UDS active test runs: {"cmd", "plan", "n", "held", "aborted"}
+    self.manual_source = "door"   # who asked: "door" (the tablet / phone / fob, DOOR_REQUEST) or "auto" (auto wipers)
+    self.result_source = "door"   # whose answer manual_result is
+    self.pending = None           # a lock / unlock waiting for a wipe to hand back
+    self.sequence = None   # while the UDS active test runs: {"cmd", "plan", "n", "held", "aborted", "source"}
     # real lock state (StarLock): only on the 4th-gen Sienna, whose Main Body module answers these
     self.read_locks = CP is not None and CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN   # found on this car only
     self.locks = {name: None for name in LOCK_DIDS.values()}   # "locked" / "unlocked" / None (unknown)
@@ -226,18 +234,22 @@ class StarViewDoorLocks(DoorLocks):
     did = UDS_ON[s["cmd"]][4]
     if dat[2] == 0x6F and dat[3] == 0x28 and dat[4] == did and (len(dat) < 6 or dat[5] == 0x03):
       s["answered"] = s["final"] = True
-      self.manual_result = f"{s['cmd']}: confirmed"
+      self._answer(f"{s['cmd']}: confirmed", s.get("source", "door"))
     elif dat[2] == 0x7F and dat[3] == 0x2F:
       s["answered"] = s["final"] = True
-      self.manual_result = f"{s['cmd']}: refused by the car (code {dat[4]:02X})"
+      self._answer(f"{s['cmd']}: refused by the car (code {dat[4]:02X})", s.get("source", "door"))
       s["aborted"] = s["aborted"] or "refused by the car"
 
   def _finish(self):
     s, self.sequence = self.sequence, None
     self._read_queue, self._read_next = [], self._tick + READ_AFTER_DOOR   # show the new state as soon as it's there
     if s["aborted"] and not s.get("final"):       # the car's own answer stands; otherwise say why it stopped
-      self.manual_result = f"{s['cmd']}: stopped ({s['aborted']})"
+      self._answer(f"{s['cmd']}: stopped ({s['aborted']})", s.get("source", "door"))
     return UDS_DEFAULT
+
+  def _answer(self, text, source):
+    self.manual_result = text
+    self.result_source = source
 
   def _step(self, why):
     s = self.sequence
@@ -255,7 +267,7 @@ class StarViewDoorLocks(DoorLocks):
       return None
     if s.get("on_at") is not None and not s.get("answered") and n - s["on_at"] >= NO_ANSWER_FRAMES:
       s["answered"] = True
-      self.manual_result = f"{s['cmd']}: sent, no answer from the car"
+      self._answer(f"{s['cmd']}: sent, no answer from the car", s.get("source", "door"))
     action, out = s["plan"].get(n, (None, None))
     if action == "ext":
       return UDS_EXTENDED
@@ -276,28 +288,38 @@ class StarViewDoorLocks(DoorLocks):
   def update(self, state):
     self._tick += 1
     manual, self.manual = self.manual, None
+    source, self.manual_source = self.manual_source, "door"
+    if manual is None and self.pending is not None and self.sequence is None:
+      manual, source, self.pending = self.pending, "door", None      # the lock / unlock a wipe made way for
     if manual is not None and manual.startswith("wipe"):
       wipe = parse_wipe(manual)
-      why = ("bad request" if wipe is None else "busy" if self.sequence is not None else self._wipe_blocker(state))
+      why = ("bad request" if wipe is None else "busy" if self.sequence is not None or self.pending is not None else
+             self._wipe_blocker(state))
       if why:
-        self.manual_result = f"{manual}: not sent ({why})"
+        self._answer(f"{manual}: not sent ({why})", source)
       else:
         wait = max(0, READ_SETTLE - (self._tick - self._last_read))
-        self.sequence = {"cmd": wipe[0], "plan": wipe_schedule(*wipe), "n": -wait, "held": [], "aborted": "", "wipe": True}
+        self.sequence = {"cmd": wipe[0], "plan": wipe_schedule(*wipe), "n": -wait, "held": [], "aborted": "", "wipe": True,
+                         "source": source}
         self._read_queue = []
     elif manual is not None:
       parts = manual.split(" ")
       cmd, sound = parts[0], (parts[1] if len(parts) > 1 else "horn")
       pattern = parse_pattern(parts[2]) if len(parts) == 3 else None
-      why = ("bad request" if cmd not in ("lock", "unlock") or sound not in SOUNDS or len(parts) > 3 or
-             (len(parts) == 3 and pattern is None) else
-             "busy" if self.sequence is not None else self._blocker(state))
+      bad = (cmd not in ("lock", "unlock") or sound not in SOUNDS or len(parts) > 3 or (len(parts) == 3 and pattern is None))
+      if not bad and self.sequence is not None and self.sequence.get("wipe") and self.pending is None:
+        # a wipe is running: it hands back at once (the motor finishes its wipe), then this lock / unlock runs
+        self.sequence["aborted"] = self.sequence["aborted"] or "a door request"
+        self.pending = manual
+        return self._step("")
+      why = ("bad request" if bad else "busy" if self.sequence is not None else self._blocker(state))
       if why:
-        self.manual_result = f"{cmd}: not sent ({why})"
+        self._answer(f"{cmd}: not sent ({why})", source)
       else:
         # right after a read: give the module 50 ms to answer it before the extended session (n counts up to 0)
         wait = max(0, READ_SETTLE - (self._tick - self._last_read))
-        self.sequence = {"cmd": cmd, "plan": schedule(cmd, sound, pattern), "n": -wait, "held": [], "aborted": ""}
+        self.sequence = {"cmd": cmd, "plan": schedule(cmd, sound, pattern), "n": -wait, "held": [], "aborted": "",
+                         "source": source}
         self._read_queue = []
     if self.sequence is not None:
       self.previous_gear = state.gearShifter
