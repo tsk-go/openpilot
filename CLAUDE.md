@@ -1259,8 +1259,8 @@ Paths are under `openpilot/` unless noted.
     `turn_hold.update(desire, sm, turn_models, starview.why)` right after StarView's after_turn (turn_curve gets the
     held turn too) and `turn_hold.remind(vec_desire)` after the desire vector is made. Galaxy: "Keep turning through a
     stop" under "Full curve in slow turns" (rows / apply hooks in feature_settings_owner, `torque` authority), default
-    On; Off = /data/starview/turn_hold_off. The tablet's side: StarView 2.95.3 (`TurnStop`, starview-data branch
-    `turn-stop`, waits for the owner's OK) no longer lets the route turn's blinker go at a stop in the middle of the
+    On; Off = /data/starview/turn_hold_off. The tablet's side: StarView 2.95.3 (`TurnStop`, released Dec 16,
+    starview-data `main` `4710a94`) no longer lets the route turn's blinker go at a stop in the middle of the
     turn - before, a stop 55 - 65 degrees in counted as the turn done and the blinker (so the comma's turn) went with it.
     Tests: `starview/tests/test_turn_hold.py` (14: the model's history through a 10 s stop with and without, a stop
     before the turn, what ends it, the reminder, upstream's premises, Galaxy, the hooks). Not yet driven.
