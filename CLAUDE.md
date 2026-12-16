@@ -1241,6 +1241,30 @@ Paths are under `openpilot/` unless noted.
     get_action_from_model the way upstream's test_creep_turn does, and the catalog's, to check the form it expects). Not
     yet driven.
 
+62. Keep turning through a stop (patch 105, Dec 16; owner's bookmark, stopped for someone crossing in the middle of a
+    right turn: "If it takes more than a few seconds I guess the model forgets what he's doing. And he's not turning
+    anymore and it's straightening out the wheel"). The model gets a turn as one pulse (modeld feeds the desire on its
+    rising edge) and keeps it in its desire history, ~5 s (the catalog's 25 samples x frame skip 4); upstream's
+    TurnIntent drops the route / signal turn while the planner wants to stop (its stop latch, until a full stop) and at
+    a standstill, so a longer stop in the middle of the turn leaves the model with no turn and creeping or pulling away
+    it straightens the wheel (under 0.3 m/s modeld holds the curve). Upstream re-pulses a held turn only for its Chronos
+    models (`turn_repulse`). `starview/turn_hold.py` (4th-gen Sienna, like turn_curve): once a turn desire went out with
+    the blinker on that side, while that blinker stays on and the wheel is 45 degrees or more toward the turn (kept down
+    to 20), the turn desire stays on through slowing, stopping and creeping; a stop before the turn (wheel straight)
+    holds nothing, so upstream's latch still keeps a turn from starting at a red light. Ends with the blinker (either
+    side), the tablet's "lane" / "exit" hold, 20 mph, leaving drive or 60 s held; pauses with the wheel under 20 degrees
+    or steering off while moving. And while any turn desire is on, one frame without it every desire-history length - 2
+    frames (Chronos's own rule), so the model never loses it; Chronos itself is left alone. Logs `starview.turn_hold`
+    start / end in the rlog. Hooks in modeld.py: the import, `TurnHold(CP, log_event=cloudlog.event)`,
+    `turn_hold.update(desire, sm, turn_models, starview.why)` right after StarView's after_turn (turn_curve gets the
+    held turn too) and `turn_hold.remind(vec_desire)` after the desire vector is made. Galaxy: "Keep turning through a
+    stop" under "Full curve in slow turns" (rows / apply hooks in feature_settings_owner, `torque` authority), default
+    On; Off = /data/starview/turn_hold_off. The tablet's side: StarView 2.95.3 (`TurnStop`, starview-data branch
+    `turn-stop`, waits for the owner's OK) no longer lets the route turn's blinker go at a stop in the middle of the
+    turn - before, a stop 55 - 65 degrees in counted as the turn done and the blinker (so the comma's turn) went with it.
+    Tests: `starview/tests/test_turn_hold.py` (14: the model's history through a 10 s stop with and without, a stop
+    before the turn, what ends it, the reminder, upstream's premises, Galaxy, the hooks). Not yet driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

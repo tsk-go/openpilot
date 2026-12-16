@@ -1056,6 +1056,8 @@ class FeatureSettingsOwner:
       rows.extend(eps_limit.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_curve  # fork: the whole curve in slow turns
       rows.extend(turn_curve.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import turn_hold  # fork: keep turning through a stop
+      rows.extend(turn_hold.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
       if setup_row is not None:
         rows.append(setup_row)
@@ -1457,6 +1459,9 @@ class FeatureSettingsOwner:
     if key == "starview:turn_curve":  # fork: the whole curve in slow turns
       from openpilot.starpilot.system.starview import turn_curve  # fork
       return turn_curve.apply(self, request)  # fork
+    if key == "starview:turn_hold":  # fork: keep turning through a stop
+      from openpilot.starpilot.system.starview import turn_hold  # fork
+      return turn_hold.apply(self, request)  # fork
     if key == 'LateralControllerSelection':
       return self.controller.apply(request)
     if key == SETUP_ACTION:
