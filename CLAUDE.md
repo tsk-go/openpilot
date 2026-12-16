@@ -1184,6 +1184,22 @@ Paths are under `openpilot/` unless noted.
     goes by the last stop's timing and the speed - rain picking up on a highway needs the stalk once. Tests:
     `test_auto_wipers.py` (41: the meter on synthetic drops, a car leaving, a creeping van; the controller's timing,
     speed, holds, pauses, stalk, washer, fade and kept rate; the stricter blade).
+    Patch 104 (Dec 15 evening, from the 11:20 - 12:17 rain drive, the first on patch 100: the owner's rain_day_1.tar -
+    the day's wiper log and the drive's low-res video; no stalk used): two misses. (1) Hi for 3 minutes at 20 mph in
+    light rain (11:26 - 11:29; the owner switched Auto off for a minute and set the sensitivity from 10 to 7): one stop
+    timing set the rate 2.4 x too high - the van creeping as the traffic ahead moved, its speed still reading 0, shifts
+    the whole picture and W jumped 0.03 - 0.07 within a second at six stops (seen in the video; all just before the van
+    inched up or pulled away). `DropMeter` now also takes each reading's detail correlation with the reference (0.95 -
+    0.98 still, falling ~0.005 a second as drops land); a fall of 0.035 in one reading, or 0.01 with W up 0.02, is the
+    picture moving: a new reference, the water so far carried over (`carry`), the age still from the first zero. Replayed
+    on the drive it catches the six, and on the morning drive's rain at stops it fires only just before the van moved.
+    And one timing may raise the rate at most 2 x (`RISE_MAX`; lower at once as before). (2) The highway got too slow:
+    17 minutes of steady rain without a stop faded the rate to 30 % (FADE_S 600 s), wipes 3 s -> 7 s apart, the glass
+    visibly wet before each (11:46 and 11:59 frames); the owner put the sensitivity back to 10 at 11:47. FADE_S is now
+    1800 s (68 % after 17 minutes: ~3 s apart at 45 mph there, which looked right at 11:50). The per-second log adds
+    `corr` and `mv` (creeps noticed). No app change. Tests: `test_auto_wipers.py`
+    (`test_the_van_creeping_adds_nothing_and_the_count_goes_on`, `test_rain_landing_is_not_taken_for_the_van_moving`,
+    `test_one_timing_raises_the_rate_at_most_twice`).
 59. The torque wheel's full scale (patch 101, Dec 15; owner: "Now that we have 2250 I would like to have a widget that
     shows me the torque how much torque it's using, maybe redo the steering wheel"): starviewd sends `epsMax` in the "i"
     block - the most this drive's car controller may send: on the 4th-gen Sienna the flashed EPS's setting

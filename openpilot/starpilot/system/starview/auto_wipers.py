@@ -1,4 +1,4 @@
-"""Automatic wipers (fork patches 98 - 100, CLAUDE.md "Fork history" 58).
+"""Automatic wipers (fork patches 98 - 100 and 104, CLAUDE.md "Fork history" 58).
 
 The comma's road camera sits inside the wipers' sweep (owner's van, Dec 14). Two things it can see:
 - the blade crossing: a part of the picture dims for a few frames as the blade passes (10 - 50 % in daylight, 3 - 10 %
@@ -236,6 +236,16 @@ class BladeWatch:
     return self.last_cross is not None and now - self.last_cross <= within
 
 
+def correlation(a: np.ndarray, b: np.ndarray) -> float | None:
+  """Pearson correlation of two pixel lists (None with too few or a flat one)."""
+  if a.size < 100:
+    return None
+  a = a - a.mean()
+  b = b - b.mean()
+  d = math.sqrt(float((a * a).sum()) * float((b * b).sum()))
+  return float((a * b).sum()) / d if d > 0 else None
+
+
 def box(f: np.ndarray, r: int) -> np.ndarray:
   """Mean over a (2r+1) x (2r+1) square around each pixel (fewer at the edges), the size of the picture."""
   h, w = f.shape
@@ -266,6 +276,15 @@ class DropMeter:
   0.05 (the camera's noise), so the meter zeroes itself once its second has no picture in common with the reference
   (ZERO_S) - the median of the readings over the next ZERO_SPAN_S - and counts from there. Moving, the whole scene
   changes and there is no reading.
+  The van creeping (patch 104, the Dec 15 11:20 drive): its speed reads 0 below ~0.3 m/s, and as the traffic ahead moves
+  the van often inches forward first. The whole picture then shifts a little and the detail changes everywhere at once -
+  W jumped 0.03 - 0.07 within a second at six stops, all just before the van pulled away or inched up, and one of them
+  set the rate 2.4 x too high: Hi for three minutes in light rain. Drops leave the picture's structure where it was, a
+  creep doesn't: each reading also takes the correlation of its detail with the reference's (`corr`, 0.95 - 0.98 on a
+  still picture, falling ~0.005 a second as drops land). A fall of MOVED_CORR in one reading, or MOVED_DCORR with a
+  jump of MOVED_W, is the picture moving: the meter takes a new reference and counts on from the water it had before
+  that reading (`carry`), its age still from the first zero, so the creep adds nothing and the timing goes on. On the
+  morning drive's rain at stops neither rule fired except just before the van moved.
   reading: (W, seconds since the zero, "wipe" | "stop") at most every EVERY_S, or None."""
   N = 7
   BP, SD, LP = 3.0, 6.0, 12.0
@@ -279,6 +298,8 @@ class DropMeter:
   MIN_AGE_S = 0.5
   STEP_CAP, MIN_STEP, STEP_SAMPLES = 3.0, 0.006, 4
   ZERO_S, ZERO_SPAN_S = 1.2, 1.0
+  MOVED_CORR = 0.035       # the detail's correlation with the reference falling this much in one reading: it moved
+  MOVED_W, MOVED_DCORR = 0.02, 0.01   # or W up this much in one reading while the correlation falls this much
 
   def __init__(self):
     self.ring = deque(maxlen=self.N)
@@ -292,6 +313,10 @@ class DropMeter:
     self.raw = []              # the readings against this reference, unfiltered (after the zero: from it)
     self.zero = None           # the camera's own noise in a reading of this reference
     self.zero_t = None
+    self.corr = None           # the last reading's detail correlation with the reference
+    self.carry = 0.0           # water counted before the van crept (a new reference since)
+    self.carry_from = None     # (zero time, kind) of the stretch it belongs to
+    self.moves = 0             # creeps noticed, for the log
     self._read_t = -math.inf
 
   def blade(self, event: str | None) -> None:
@@ -305,6 +330,16 @@ class DropMeter:
   def _drop(self) -> None:
     self.ref = self.reading = None
     self.pending = None
+    self.corr = None
+    self.carry, self.carry_from = 0.0, None
+
+  def _moved(self, t: float) -> None:
+    """The picture moved under the reference: count on from what the glass had before this reading."""
+    if self.reading is not None:
+      self.carry, self.carry_from = self.reading[0], (t - self.reading[1], self.reading[2])
+    self.moves += 1
+    self.ref = self.reading = self.pending = self.corr = None
+    self.still_since = t       # settle again, then a new still second for the reference
 
   def speed(self, t: float, v_ego: float | None) -> None:
     if v_ego is None or abs(v_ego) > self.STILL_MPS:
@@ -348,20 +383,30 @@ class DropMeter:
     if self.steady < self.MIN_STEADY:
       self.reading = None
       return
-    changed = (np.abs((box(m, 1) - sm) - self.ref[1]) > self.BP) & ok
+    detail = box(m, 1) - sm
+    changed = (np.abs(detail - self.ref[1]) > self.BP) & ok
     changed &= box(changed.astype(np.float32), 12) < self.DENSE
+    corr = correlation(detail[ok], self.ref[1][ok])
     age = t - self.ref_t
     if age < self.ZERO_S:
       return
     self.raw.append(float(changed.sum()) / float(ok.sum()))
     if age < self.ZERO_S + self.ZERO_SPAN_S:
+      self.corr = corr
       return
     if self.zero is None:
       self.zero = float(np.median(self.raw))
       self.raw = [self.zero]
       self.zero_t = t
-    self.reading = (self.filtered([r - self.zero for r in self.raw[1:]]) if len(self.raw) > 1 else 0.0,
-                    t - self.zero_t, self.ref_kind)
+    w = self.carry + (self.filtered([r - self.zero for r in self.raw[1:]]) if len(self.raw) > 1 else 0.0)
+    if self.reading is not None and self.corr is not None and corr is not None:
+      fall = self.corr - corr
+      if fall >= self.MOVED_CORR or (fall >= self.MOVED_DCORR and w - self.reading[0] >= self.MOVED_W):
+        self._moved(t)
+        return
+    self.corr = corr
+    zero_t, kind = self.carry_from if self.carry_from is not None else (self.zero_t, self.ref_kind)
+    self.reading = (w, t - zero_t, kind)
 
   @classmethod
   def filtered(cls, raw: list) -> float:
@@ -382,8 +427,10 @@ class Controller:
   - rate: how fast the glass gets wet, timed at stops the way a rain sensor does: when a reading reaches the wipe point,
     (W - NOISE) over the time it took; a stretch that ends first (driving off, a wipe not for it) says the same with
     what it got to, once it is LONG_S long or clearly over the noise. Each one moves the rate half the way; the first
-    one sets it. Driving there is no reading: the rate holds, faded with a
-    FADE_S half-life, and counts more drops the faster the van goes (x 1 + v / RAIN_MPS, "faster on the highway").
+    one sets it, and one timing raises it at most RISE_MAX x (patch 104: a single misread stop - the van creeping -
+    set it 2.4 x too high and ran Hi for three minutes in light rain; real rain getting heavier shows at every wipe, so
+    a few stops reach it). Driving there is no reading: the rate holds, faded with a FADE_S half-life, and counts more
+    drops the faster the van goes (x 1 + v / RAIN_MPS, "faster on the highway").
   - the sensitivity is how much new water to let gather: TARGETS (W); "slower when stopped" lets STOP_MORE x that
     gather standing still.
   - standing still with a reading: a wipe as soon as W reaches the target (scheduled ones wait METER_S for the meter
@@ -403,7 +450,9 @@ class Controller:
   TARGETS = (0.14, 0.12, 0.10, 0.085, 0.07, 0.06, 0.05, 0.04, 0.032, 0.025)   # sensitivity 1 - 10
   STOP_MORE = 1.5
   RAIN_MPS = 10.0          # rain falls ~6 m/s onto a glass raked ~30 deg: driving v adds about v / 10 of it
-  FADE_S = 600.0
+  FADE_S = 1800.0          # patch 104: 600 s left 30 % after 17 min of steady highway rain (wipes 7 s apart, the glass
+                           # wet before each; the owner had raised the sensitivity to the top): 1800 s leaves 68 %
+  RISE_MAX = 2.0
   NOISE = 0.005            # what the zeroed meter drifts to with no new drops in a few seconds
   LONG_S, SHORT_S, CLEAR_W = 8.0, 2.5, 0.02
   HI_S, LO_S, MAX_S = 1.3, 2.8, 45.0
@@ -471,15 +520,16 @@ class Controller:
       self.rate *= 0.5 ** ((t - self.rate_t) / self.FADE_S)
     self.rate_t = t
 
-  def _learn(self, observed: float, t: float, up_only: bool, at_once: bool = False) -> None:
+  def _learn(self, observed: float, t: float, up_only: bool, at_once: bool = False, rise_max: float | None = None) -> None:
     self._fade(t)
     if self.rate is None or at_once:
       self.rate = max(observed, self.rate or 0.0) if up_only else observed
     elif observed > self.rate or not up_only:
-      self.rate = 0.5 * (self.rate + observed)
+      new = 0.5 * (self.rate + observed)
+      self.rate = min(new, rise_max * self.rate) if rise_max is not None and self.rate > 0 else new
 
   def _timed(self, w: float, age: float, t: float) -> None:
-    self._learn(max(0.0, w - self.NOISE) / max(age, 1.0), t, up_only=False)
+    self._learn(max(0.0, w - self.NOISE) / max(age, 1.0), t, up_only=False, rise_max=self.RISE_MAX)
 
   def _end_stretch(self, t: float) -> None:
     """The stretch ended without reaching the wipe point (driving off, a wipe that wasn't for it): what it got to
@@ -778,7 +828,8 @@ class Watcher:
       self.second = sec
       self._event({"t": _r(wall), "v": _r(v_ego, 2), "w": _r(reading[0]) if reading else None,
                    "age": _r(reading[1], 1) if reading else None, "ref": reading[2] if reading else None,
-                   "steady": _r(self.drops.steady, 2), "rate": _r(self.control.rate, 4), "iv": _r(self.control.interval, 1),
+                   "steady": _r(self.drops.steady, 2), "corr": _r(self.drops.corr, 3), "mv": self.drops.moves,
+                   "rate": _r(self.control.rate, 4), "iv": _r(self.control.interval, 1),
                    "wp": self.wipes_this_second, "wpm": _r(self.blade.per_minute(t), 1), "m": st["m"], "st": st["st"],
                    "lv": st["lv"]})
       self.wipes_this_second = 0

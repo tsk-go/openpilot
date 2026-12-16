@@ -241,6 +241,33 @@ def test_a_car_that_leaves_or_a_lone_jump_hardly_counts():
   assert readings[-1][1] < 0.03
 
 
+def test_the_van_creeping_adds_nothing_and_the_count_goes_on():
+  """Patch 104 (Dec 15 11:20 drive): the van inches forward with its speed still reading 0 - the whole picture shifts
+  and W jumped 0.03 - 0.07 at once. The meter takes a new reference and counts on from the water it had."""
+  m, g = aw.DropMeter(), Glass()
+  readings = []
+  t = run_meter(m, g, 10.0, 0.0, rain_per_s=3.0, out=readings)
+  before = readings[-1]
+  assert before[1] > 0.01 and before[3] == "stop" and m.corr > 0.9
+  g.base = np.roll(np.roll(g.base, 1, axis=0), 1, axis=1)     # the van inches up: the street a pixel over, the drops
+                                                               # on the glass where they were
+  after = []
+  t = run_meter(m, g, 6.0, t, out=after)
+  assert m.moves == 1
+  assert after and max(r[1] for r in after) < before[1] + 0.01   # no jump
+  assert after[-1][2] > before[2] and after[-1][3] == "stop"     # the same stretch: its age goes on
+  t = run_meter(m, g, 10.0, t, rain_per_s=3.0, out=after)
+  assert after[-1][1] > before[1] + 0.01                         # and new drops add to what it had
+  m.blade("wipe")
+  assert m.carry == 0.0 and m.carry_from is None
+
+
+def test_rain_landing_is_not_taken_for_the_van_moving():
+  m, g = aw.DropMeter(), Glass()
+  run_meter(m, g, 30.0, 0.0, rain_per_s=8.0)                    # heavy rain at a stop
+  assert m.moves == 0 and m.reading[0] > 0.05
+
+
 def test_after_a_wipe_the_meter_starts_from_the_clean_glass():
   m, g = aw.DropMeter(), Glass()
   t = run_meter(m, g, 12.0, 0.0, rain_per_s=4.0)
@@ -310,6 +337,22 @@ def test_glass_filling_at_a_stop_wipes_at_the_wipe_point_and_sets_the_rate():
   assert [c for _, c in out] == ["wipe front"]
   assert out[0][0] == pytest.approx(target / 0.01, abs=0.1)
   assert d.c.rate == pytest.approx((target - aw.Controller.NOISE) / (target / 0.01), rel=0.02)
+
+
+def test_one_timing_raises_the_rate_at_most_twice():
+  """Patch 104: one misread stop set the rate 2.4 x too high (Hi for three minutes in light rain)."""
+  d = Drive(rate=0.005, sens=10)
+  d.c.rate_t = 0.0
+  out = d.run(5, filling(0.05), v=0.0, until_cmd=True)        # ten times the rate it had
+  assert [c for _, c in out] == ["wipe front"]
+  assert d.c.rate == pytest.approx(0.01, rel=0.01)
+  d.c.last_wipe = None
+  d.run(5, filling(0.05, start=0.0), v=0.0, until_cmd=True)  # the next stop says the same: it keeps climbing
+  assert d.c.rate == pytest.approx(0.02, rel=0.02)
+  d = Drive(rate=0.006, sens=10)
+  d.run(30, filling(0.002), v=0.0, until_cmd=True)            # lighter rain: down at once, half the way
+  assert d.c.rate == pytest.approx(0.5 * (0.006 + (d.c.target(d.cfg, True) - aw.Controller.NOISE) /
+                                          (d.c.target(d.cfg, True) / 0.002)), rel=0.03)
 
 
 def test_too_slow_from_idle_is_drift_not_rain():
