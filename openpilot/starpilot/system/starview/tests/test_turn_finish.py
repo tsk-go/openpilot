@@ -1,4 +1,4 @@
-"""Finish route turns (patch 109): in a route turn, the curve the van was following is a floor for the model's curve
+"""Finish turns (patches 109, 114): in a turn (a route turn or one signalled without a route), the curve the van was following is a floor for the model's curve
 until the van has turned as far as the route's corner, so the model straightening early doesn't leave the turn half
 done. Off by default; route turns only."""
 import json
@@ -178,11 +178,31 @@ def test_the_corners_own_angle_decides(tmp_path):
   assert 64 <= van.turned <= 76
 
 
-def test_nothing_without_a_route_the_switch_or_on_another_car(tmp_path):
-  for kw in ({"route": False}, {"on": False}, {"cp": _cp(CAR.TOYOTA_RAV4_PRIME)},
-             {"angle": 90.}):                                  # the route's corner is to the right, the turn left
+def test_nothing_with_the_switch_off_or_on_another_car(tmp_path):
+  for kw in ({"on": False}, {"cp": _cp(CAR.TOYOTA_RAV4_PRIME)}):
     finish, van = drive(tmp_path, **kw)
     assert finish.lifts == 0 and van.turned < 72
+
+
+def test_a_turn_without_a_route_is_finished_to_most_corners_angle(tmp_path):
+  """Patch 114: no route (or the route's corner on the other side - the driver turning elsewhere): the corner is taken
+  as 85 degrees - held in full to 70, gone by 80, the model's own straightening finishes it."""
+  for kw in ({"route": False}, {"angle": 90.}):              # no route; the route's corner to the right, the turn left
+    _, alone = drive(tmp_path, on=False, **kw)
+    finish, van = drive(tmp_path, **kw)
+    assert alone.turned < 72
+    assert 80 <= van.turned <= 92 and finish.lifts > 0 and not finish.side
+
+
+def test_the_right_turn_behind_a_car_the_model_unwound(tmp_path):
+  """Dec 17, 12:33 in miniature: a right turn signalled without a route, crawling at 1 - 2 m/s behind a car; the model
+  let go about 35 degrees in (the wheel back from 110 to 45 degrees). With the floor the van keeps turning to ~80."""
+  def crawl(t, van):
+    van.v = 1.5
+  _, alone = drive(tmp_path, on=False, side=1.0, desire=RIGHT, route=False, lets_go_at=35., seconds=25., during=crawl)
+  finish, van = drive(tmp_path, side=1.0, desire=RIGHT, route=False, lets_go_at=35., seconds=25., during=crawl)
+  assert alone.turned < 55
+  assert 78 <= van.turned <= 92 and finish.lifts > 0
 
 
 def test_the_driver_ends_it(tmp_path):
@@ -283,7 +303,11 @@ def test_logs_start_hold_end(tmp_path):
   whats = [kw["what"] for name, kw in events if name == "starview.turn_finish"]
   assert whats == ["start", "hold", "end"]
   start = next(kw for _, kw in events if kw["what"] == "start")
-  assert start["side"] == "left" and start["target"] == 90.
+  assert start["side"] == "left" and start["target"] == 90. and start["source"] == "route"
+  events = []
+  drive(tmp_path, events=events, route=False)
+  start = next(kw for _, kw in events if kw["what"] == "start")
+  assert start["source"] == "signal" and start["target"] == 85. and start["dist"] is None
   assert next(kw for _, kw in events if kw["what"] == "end")["why"] == "done"
 
 

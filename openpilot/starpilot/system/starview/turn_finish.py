@@ -1,4 +1,4 @@
-"""Finish route turns (patch 109, Dec 16; owner's bookmark, a left turn from a red light: "Why didn't it finish the turn";
+"""Finish turns (patch 109, Dec 16; owner's bookmark, a left turn from a red light: "Why didn't it finish the turn";
 part 2 of the fix, the owner: "build it but it should be default off").
 
 In that turn the driving model began straightening the wheel 52 degrees into a 90-degree corner (225 -> 105 degrees of
@@ -20,9 +20,14 @@ is making, this keeps the curve the van was turning on until the van points down
   doesn't turn (no 20 degrees within 2 s of the desire ending).
 - It starts counting only with the wheel within 30 degrees of straight, so a stop and a new turn desire in the middle
   of a turn never start the count again from zero; and not within 5 s after a turn it followed.
-- Never for turns without a route (no angle to go by), never with the switch off.
+- Turns without a route (patch 114, Dec 17; the owner's drive that day: a right turn behind a car whose wheel the model
+  unwound at about 110 degrees, and a 120-degree left asked for a quarter of its curve; "Yes" to extending this to
+  turns he signals himself): when no fresh route turn on the desire's side is there - no route, or the driver turning
+  somewhere else - the corner is taken as SIGNAL_ANGLE (85 degrees: most street corners; held in full to 70, gone by 80,
+  the model finishes the rest). Logged with source "route" / "signal".
+- Never with the switch off.
 
-openpilot's curvature is positive to the right (turn_curve.SIDES). Galaxy's switch "Finish route turns" (Driving
+openpilot's curvature is positive to the right (turn_curve.SIDES). Galaxy's switch "Finish turns" (was "Finish route turns") (Driving
 controls, under "Start the turn when pulling away"), default OFF: On is the file /data/starview/turn_finish_on, looked
 at once a second. Logs `starview.turn_finish` start / hold / end in the rlog.
 """
@@ -37,10 +42,10 @@ from openpilot.cereal import log
 from openpilot.starpilot.system.starview import turn_curve
 
 KEY = "starview:turn_finish"
-LABEL = "Finish route turns"
-REASON = ("In a turn of your route, if the driving model starts straightening before the van points down the new " +
-          "street, this keeps the curve until it does (the corner's angle comes from the route). Ends when you steer " +
-          "or brake. Not for turns without a route. Takes effect within a second.")
+LABEL = "Finish turns"
+REASON = ("In a turn openpilot is making, if the driving model starts straightening before the van points down the " +
+          "new street, this keeps the curve until it does: on your route to the corner's own angle, in a turn you " +
+          "signal yourself to about 85 degrees (most corners). Ends when you steer or brake. Takes effect within a second.")
 ON_FILE = "/data/starview/turn_finish_on"
 ROUTE_FILE = "/dev/shm/starview_route_turn.json"
 
@@ -51,6 +56,7 @@ ROUTE_MAX_M = 150.0           # the maneuver this close when the turn desire com
 ROUTE_READ_NS = 500_000_000   # while waiting for a route angle: read at most twice a second
 WRITE_NS = 200_000_000        # navigation side: at most 5 writes a second
 MIN_ANGLE, MAX_ANGLE = 45.0, 165.0
+SIGNAL_ANGLE = 85.0           # a turn without a route turn on its side: most street corners (patch 114)
 NEAR_M, FAR_M = 10.0, 40.0    # the route's direction this far before / after the maneuver
 TURN_MODIFIERS = ("left", "right", "sharpLeft", "sharpRight")
 START_DEG = 20.0              # turned this far: the floor begins
@@ -218,12 +224,13 @@ class TurnFinish:
       return
     self._read_at = now_ns
     turn = read_route_turn(now_ns, self.route_path)
-    if turn is None or turn[0] * SIDES[desire] <= 0:
-      return
+    route = turn is not None and turn[0] * SIDES[desire] > 0
     self._reset()
-    self.side, self.desire, self.target = SIDES[desire], desire, abs(turn[0])
+    self.side, self.desire = SIDES[desire], desire
+    self.target = abs(turn[0]) if route else SIGNAL_ANGLE
     self._last_ns = now_ns
-    self._event("start", side="left" if self.side < 0 else "right", target=round(self.target, 1), dist=round(turn[1], 1))
+    self._event("start", side="left" if self.side < 0 else "right", target=round(self.target, 1),
+                source="route" if route else "signal", dist=round(turn[1], 1) if route else None)
 
   def update(self, action, v_ego: float, desire: int, sm) -> None:
     """modeld's hook, every model frame, on the action (after turn_curve), changed in place."""

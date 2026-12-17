@@ -670,6 +670,11 @@ Paths are under `openpilot/` unless noted.
     default): Turn Signal Guidance, the route's turn and the tablet's "turn" (`lanes.py` `LaneInputs.begin`). Since the
     Nov 24 sync the tablet's "turn" is a route turn like upstream's (`route_turn`: at lane-change speed it waits for the
     lane, and a lane change toward the turn may start).
+    Dec 17 (the owner's drive: turns from a red light not taken): the tablet looks for the street only with a GPS heading
+    (above 4.5 mph), so a blinker put on at a stop or crawling behind cars got "none" and the comma held its turn back
+    until 4.5 mph (the turn desire came at 4.8 and 5.1 mph, already in the intersection). StarView 2.96.0
+    (`BlinkerHold.kt`, branch `bookmark-logs`, waits for the owner's OK): the last heading seen moving is kept while
+    the van stands (within 15 m), and with no heading at all the tablet says nothing instead of "none". No comma change.
 26. Advice from StarView's New ideas (patch 39): `starview/advice.py` (starviewd action `advice` {cap, follow, offset,
     why} -> /dev/shm/starview_advice, read at most every 0.25 s, 1.5 s old = none). Only ever gentler: the planner's
     v_cruise lowered to `cap` (never below 10 mph, never raised; `Advice.cruise`, one line in `longitudinal_planner.py`
@@ -1369,6 +1374,14 @@ Paths are under `openpilot/` unless noted.
     instead of 63, a turn the model finishes itself is untouched, a 70-degree corner ends near 72. Risk: a turn onto
     another street than the route's would be held to the route's angle (the driver's hands end it). Tests:
     `starview/tests/test_turn_finish.py` (16). Not yet driven.
+    Patch 114 (Dec 17; that day's drive without a route: a right turn behind a car at 2 - 4 mph whose wheel the model
+    unwound at about 110 degrees, a 120-degree left at 8 mph asked for a quarter of its curve; owner: "Yes" to extending
+    it to turns he signals himself): when no fresh route turn on the desire's side is there (no route, or the driver
+    turning somewhere else) the corner is taken as `SIGNAL_ANGLE` 85 degrees (held in full to 70, gone by 80; the model
+    finishes the rest). Same switch, renamed "Finish turns" (key unchanged), still default OFF. `start` logs `source`
+    route / signal. Simulated: no route, the 18:46 shape ends at 88 degrees (63 alone); the 12:33 crawl (1.5 m/s, the
+    model letting go 35 degrees in) at 81 (39 alone). Risk: an angled street (60 degrees) is held ~10 degrees past;
+    a signal turn into a driveway too - the driver's steering or brake ends it. Tests: 18.
 
 65. A red light before the route's last turn is not arriving (patch 112, Dec 17; the same drive: waiting at a red light
     15 m before the last turn, the destination 27 m on). Upstream counts stopped within 100 m of the destination
