@@ -8,6 +8,7 @@ from openpilot.common.constants import CV
 from openpilot.starpilot.navigation.wire import navigation_state
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT, valid_slowdown_percent
 from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
+from openpilot.starpilot.system.starview import turn_pullaway  # fork: the route's turn when pulling away
 
 SERVICE = 'starpilotNavigation'
 MAX_AGE_NS = 2_500_000_000
@@ -154,6 +155,7 @@ class TurnIntent:
       self.stop_hold = False
     elif model_stop or (plan_valid and plan.shouldStop):
       self.stop_hold = True
+    turn_pullaway.after_latch(self, cs, now_ns, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 106
     if self.stop_hold or not plan_valid:
       return current_desire
     if waiting_for_lane and matching_turn_signal(sm, now_ns, supported=supported):

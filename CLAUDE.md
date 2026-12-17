@@ -1265,6 +1265,26 @@ Paths are under `openpilot/` unless noted.
     Tests: `starview/tests/test_turn_hold.py` (14: the model's history through a 10 s stop with and without, a stop
     before the turn, what ends it, the reminder, upstream's premises, Galaxy, the hooks). Not yet driven.
 
+63. The route's turn when pulling away (patch 106, Dec 16; owner's bookmark, a left turn from a red light openpilot didn't
+    finish: "Why didn't it finish the turn"). Upstream's TurnIntent holds a route turn back while the model or the
+    planner says stop (`stop_hold`, set while moving with the blinker on, cleared only at a standstill), but both flags
+    lag the standstill: the van left the light at 18:45:41.38 and they cleared 0.18 / 0.20 s later, so the latch set in
+    that moment and held the turn back for the whole turn - the model began the turn on its own guess and got its turn
+    desire only from patch 105's hold 8 s later, a second into the turn (wheel past 45 degrees); 52 degrees into the 90
+    it then unwound the wheel itself (225 -> 105 degrees, its own desiredCurvature, with the turn desire on; torque had
+    been at the 2250 limit 3.5 s, the van following 93 % of the curve asked) and the owner finished it. Upstream releases
+    the same lag on signal-only turns (`signal_stop_completed`), not on the route turn. `starview/turn_pullaway.py`: a
+    latch set within the first second after leaving a standstill is let go as soon as neither the model nor the planner
+    says stop; a stop request lasting past that second (a real stop ahead) and any latch set later while moving stay
+    upstream's. Hook in `navigation/intent.py` TurnIntent.select (the import, `turn_pullaway.after_latch(...)` right after
+    upstream's latch). Galaxy: "Start the turn when pulling away" under "Keep turning through a stop" (rows / apply hooks
+    in feature_settings_owner, `torque` authority), default On; Off = /data/starview/turn_pullaway_off (read at most
+    once a second). Logs `starview.turn_pullaway` when it lets a latch go. Whether the model still lets go halfway once
+    it has the turn from the start is the next drive's question (if so: hold the curve until the van points down the
+    new street, on its own switch). Tests: `starview/tests/test_turn_pullaway.py` (9: through upstream's real
+    TurnIntent - the red light, upstream alone, a real stop ahead, a later stop, no standstill, the switch, upstream's
+    premises, Galaxy, the hooks). Not yet driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.
