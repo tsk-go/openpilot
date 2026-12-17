@@ -59,7 +59,7 @@ MIN_MEMORY, MAX_MEMORY = 20, 400
 INTERVAL_S = 1.0
 NOT_A_TURN = ("lane", "exit")   # lanes.py: the tablet's blinker holds that are never a turn
 
-TURNS = {log.Desire.turnLeft: 1.0, log.Desire.turnRight: -1.0}
+TURNS = {log.Desire.turnLeft: 1.0, log.Desire.turnRight: -1.0}   # the WHEEL's side (left = +); a curve's is the other
 
 
 def switched_on(path: str | None = None) -> bool:

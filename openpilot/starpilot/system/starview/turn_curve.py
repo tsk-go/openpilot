@@ -16,6 +16,12 @@ equals upstream's, so nothing jumps. Steering must be active and the driver's ha
 straight, stop-and-go, lane changes, other cars - keeps the 2.5 m/s floor (and Low Speed Smoothing stays as it is: it
 never acts with a blinker on).
 
+Sides (patch 108, Dec 16 evening): openpilot's curvature is positive to the RIGHT (controlsd: curvature =
+-VM.calc_curvature(...)), the other way from the wheel angle. The model's curve in the owner's logged turns: a left turn
+-0.086 / m with the wheel at +209 degrees, a right turn +0.078 / m at -194 degrees. Until patch 108 this file took left
+as positive, so it never lifted a curve toward the turn - only a push away from it (the end of a turn, a correction),
+up to 6 times at 1 m/s.
+
 It only acts when upstream's curve is exactly the push over max(2.5 m/s, speed) squared (the models whose action is a
 lateral acceleration: the shipped one, catalog v15 / v16); any other model, smoothing or filter leaves it alone.
 
@@ -46,7 +52,7 @@ RAMP_S = 0.5
 DT = 0.05                     # modeld's frame (DT_MDL)
 INTERVAL_S = 1.0
 
-TURNS = {log.Desire.turnLeft: 1.0, log.Desire.turnRight: -1.0}
+SIDES = {log.Desire.turnLeft: -1.0, log.Desire.turnRight: 1.0}   # the sign of a curve toward the turn (right = +)
 DRIVE = ("drive", "low")
 
 
@@ -82,7 +88,7 @@ class TurnCurve:
     self.path = path or OFF_FILE
     self.on = self.supported and switched_on(self.path)
     self.amount = 0.0
-    self.side = 0.0             # the turn being eased in or out: 1 left, -1 right
+    self.side = 0.0             # the turn being eased in or out: the sign of its curve (-1 left, 1 right)
     self.last_lift = 0.0        # 1/m added this frame (for tests and logs)
     self._stop = threading.Event()
     if self.supported and live:
@@ -110,7 +116,7 @@ class TurnCurve:
     try:
       push = float(model_output["action"][0, 0]) if "action" in model_output else math.nan
       curve = float(action.desiredCurvature)
-      side = TURNS.get(desire, 0.0)
+      side = SIDES.get(desire, 0.0)
       active = bool(self.on and side and MIN_SPEED < v_ego < UPSTREAM_FLOOR and
                     steering_hands_off(sm["carState"], sm["carControl"]))
       if active:

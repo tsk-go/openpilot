@@ -1240,6 +1240,13 @@ Paths are under `openpilot/` unless noted.
     turn): that needs the rlog's desire and shouldStop. Tests: `starview/tests/test_turn_curve.py` (also loads modeld's
     get_action_from_model the way upstream's test_creep_turn does, and the catalog's, to check the form it expects). Not
     yet driven.
+    Patch 108 (Dec 16 evening, found while building patch 109): patch 103 had the turn's side backwards. openpilot's
+    curvature is positive to the RIGHT (controlsd: `-VM.calc_curvature`), the wheel angle positive to the left; the
+    owner's logged turns: a left turn -0.086 / m at +209 degrees of wheel, a right turn +0.078 / m at -194. Patch 103
+    took left as positive, so it never lifted a curve toward the turn - it lifted pushes away from it (the end of a
+    turn, a correction), up to 6 times at 1 m/s, below 5.6 mph with a turn desire on and the driver's hands off. Fixed
+    (`SIDES`, right = +); the tests now use the logged turns' signs (`test_the_sides_of_the_owners_logged_turns`, also
+    checks controlsd's sign) and fail on the old mapping. turn_hold's `TURNS` is the wheel's side and was right.
 
 62. Keep turning through a stop (patch 105, Dec 16; owner's bookmark, stopped for someone crossing in the middle of a
     right turn: "If it takes more than a few seconds I guess the model forgets what he's doing. And he's not turning

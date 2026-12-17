@@ -1,5 +1,6 @@
 """The whole curve in slow turns (patch 103): below 5.6 mph, while openpilot makes a turn, the Sienna steers the curve the
-model's push asks for at the real speed instead of at 5.6 mph."""
+model's push asks for at the real speed instead of at 5.6 mph. openpilot's curvature is positive to the right (patch 108:
+the first version had it the other way)."""
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -59,28 +60,31 @@ def test_a_right_turn_from_a_stop_gets_its_whole_curve(tmp_path):
   """At 4 mph with a push for a 40 ft radius: upstream steers half of it; ours eases to all of it in half a second."""
   turn = _turn(tmp_path)
   v = 4 * MPH
-  push = -0.082 * v * v                            # right: negative curvature
+  push = 0.082 * v * v                             # right: a positive curve
   first = _frame(turn, push, v)
-  assert tc.upstream_curve(push, v) > first > tc.full_curve(push, v)     # a tenth of the way, toward the turn
+  assert tc.upstream_curve(push, v) < first < tc.full_curve(push, v)     # a tenth of the way, toward the turn
   for _ in range(9):
     last = _frame(turn, push, v)
-  assert last == pytest.approx(-0.082, rel=1e-4)
-  assert _frame(turn, push, v) == pytest.approx(-0.082, rel=1e-4)
+  assert last == pytest.approx(0.082, rel=1e-4)
+  assert _frame(turn, push, v) == pytest.approx(0.082, rel=1e-4)
 
 
 def test_left_turns_too_and_never_away_from_the_turn(tmp_path):
   turn = _turn(tmp_path)
   v = 3 * MPH
   for _ in range(10):
-    assert _frame(turn, 0.2, v, LEFT) == pytest.approx(tc.full_curve(0.2, v), rel=1e-4) or turn.amount < 1
-  assert _frame(turn, 0.2, v, LEFT) == pytest.approx(tc.full_curve(0.2, v), rel=1e-4)
+    assert _frame(turn, -0.2, v, LEFT) == pytest.approx(tc.full_curve(-0.2, v), rel=1e-4) or turn.amount < 1
+  assert _frame(turn, -0.2, v, LEFT) == pytest.approx(tc.full_curve(-0.2, v), rel=1e-4)
   turn = _turn(tmp_path)
   for _ in range(12):                              # a push to the right while turning left: upstream's
-    assert _frame(turn, -0.05, v, LEFT) == pytest.approx(tc.upstream_curve(-0.05, v), rel=1e-6)
+    assert _frame(turn, 0.05, v, LEFT) == pytest.approx(tc.upstream_curve(0.05, v), rel=1e-6)
+  turn = _turn(tmp_path)
+  for _ in range(12):                              # and to the left while turning right
+    assert _frame(turn, -0.05, v, RIGHT) == pytest.approx(tc.upstream_curve(-0.05, v), rel=1e-6)
 
 
 def test_only_while_openpilot_makes_a_turn(tmp_path):
-  v, push = 3 * MPH, -0.1
+  v, push = 3 * MPH, 0.1
   for desire in (log.Desire.none, log.Desire.laneChangeRight, log.Desire.keepRight):
     turn = _turn(tmp_path)
     for _ in range(12):
@@ -95,24 +99,24 @@ def test_only_between_a_crawl_and_5_6_mph(tmp_path):
   turn = _turn(tmp_path)
   for v in (0.2, 2.5, 3.5, 8.):
     for _ in range(12):
-      assert _frame(turn, -0.3, v) == pytest.approx(tc.upstream_curve(-0.3, v), rel=1e-6)
+      assert _frame(turn, 0.3, v) == pytest.approx(tc.upstream_curve(0.3, v), rel=1e-6)
 
 
 def test_eases_out_when_the_turn_ends_and_meets_upstream_at_5_6_mph(tmp_path):
   turn = _turn(tmp_path)
-  v, push = 2 * MPH, -0.08
+  v, push = 2 * MPH, 0.08
   for _ in range(10):
     full = _frame(turn, push, v)
   assert turn.amount == pytest.approx(1.0) and full == pytest.approx(tc.full_curve(push, v))
   out = [_frame(turn, push, v, log.Desire.none) for _ in range(10)]       # the turn desire ends
   steps = np.diff([full, *out])
-  assert all(steps > 0) and max(steps) < 0.11 * (tc.upstream_curve(push, v) - full)    # back in 10 even steps
+  assert all(steps < 0) and max(-steps) < 0.11 * (full - tc.upstream_curve(push, v))    # back in 10 even steps
   assert out[-1] == pytest.approx(tc.upstream_curve(push, v), rel=1e-6)
   turn = _turn(tmp_path)
   for _ in range(10):
     _frame(turn, push, v)
   held = [_frame(turn, push, v, RIGHT, _sm(pressed=True)) for _ in range(3)]  # the driver's hands: eases out too
-  assert full < held[0] < held[1] < held[2]
+  assert full > held[0] > held[1] > held[2]
   for s in (2.49, 2.4999):
     assert abs(_frame(_turn(tmp_path), push, s) - tc.upstream_curve(push, 2.5)) < 1e-3      # no jump at 5.6 mph
 
@@ -123,14 +127,14 @@ def test_leaves_other_models_alone(tmp_path):
   turn = _turn(tmp_path)
   v = 2.
   for _ in range(12):
-    assert _frame(turn, -2.0, v, floor=10.) == pytest.approx(-2.0 / 100)
-  action = log.ModelDataV2.Action.new_message(desiredCurvature=-0.05)
+    assert _frame(turn, 2.0, v, floor=10.) == pytest.approx(2.0 / 100)
+  action = log.ModelDataV2.Action.new_message(desiredCurvature=0.05)
   turn.update(action, {}, v, RIGHT, _sm())
-  assert action.desiredCurvature == pytest.approx(-0.05)
+  assert action.desiredCurvature == pytest.approx(0.05)
 
 
 def test_the_switch_and_other_cars(tmp_path):
-  v, push = 3 * MPH, -0.1
+  v, push = 3 * MPH, 0.1
   off = tmp_path / "off"
   off.write_text("off\n")
   turn = tc.TurnCurve(_cp(), live=False, path=str(off))
@@ -140,6 +144,21 @@ def test_the_switch_and_other_cars(tmp_path):
   assert not turn.supported
   for _ in range(12):
     assert _frame(turn, push, v) == pytest.approx(tc.upstream_curve(push, v), rel=1e-6)
+
+
+def test_the_sides_of_the_owners_logged_turns(tmp_path):
+  """The model's curve as logged in the owner's turns (Dec 16): a left turn -0.0862 / m with the wheel at +209 degrees,
+  a right turn +0.0778 / m with the wheel at -194. At 2 m/s each is lifted toward its own turn, never away."""
+  v = 2.0
+  for desire, logged in ((LEFT, -0.0862), (RIGHT, 0.0778)):
+    turn = _turn(tmp_path)
+    push = logged * tc.UPSTREAM_FLOOR ** 2           # the push that gave that curve (above 2.5 m/s it is push / v^2)
+    for _ in range(10):
+      out = _frame(turn, push, v, desire)
+    assert out == pytest.approx(tc.full_curve(push, v)) and abs(out) > abs(logged) and out * logged > 0
+    assert tc.SIDES[desire] * logged > 0
+  controlsd = (OPENPILOT / "selfdrive/controls/controlsd.py").read_text()
+  assert "self.curvature = -self.VM.calc_curvature(" in controlsd      # positive to the right, as the wheel's opposite
 
 
 def _modeld_action():
