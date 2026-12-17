@@ -19,9 +19,13 @@ What this does, on the 4th-gen Sienna (where turn_curve.py acts too), modeld onl
   straight) holds nothing: upstream's latch keeps the turn from starting early, as before. Ends with the blinker
   (either side), the tablet's "lane" / "exit" hold, 20 mph, leaving drive or after 60 s held (until the next turn
   desire); pauses while the wheel is back under 20 degrees or steering is off while moving.
-- Reminder: while a turn desire is on (held or upstream's), one frame without it every history length - 2 frames, as
-  upstream's Chronos runner does, so the next frame is a fresh pulse and the model never loses it. Models that remind
-  themselves (Chronos) are left alone.
+- Reminder: only while the van is stopped or creeping (under 1.5 m/s) with the wheel still turned toward the turn and a
+  turn desire on (held or upstream's): one frame without it before the pulse would leave the history (history length -
+  2 frames, upstream's Chronos rule), so the next frame is a fresh pulse; and one more as the van starts moving again
+  (unless the last pulse is under 1 s old), so it pulls away with the whole history ahead. Never while driving through
+  a turn (patch 107, Dec 16 evening, owner's bookmark: a reminder in the last seconds of an ordinary turn kept "turn
+  right" in the model's memory about 2 s past the turn's end, as it steered toward a van parked at the curb). Models
+  that remind themselves (Chronos) are left alone.
 
 Galaxy's switch "Keep turning through a stop" (Driving controls, under "Full curve in slow turns"), default On. Off is
 the file /data/starview/turn_hold_off, looked at once a second. Hooks in modeld.py: the import, `TurnHold(CP)` beside
@@ -46,6 +50,8 @@ START_DEG = 45.0              # the wheel toward the turn to start holding it
 END_DEG = 20.0                # ... and to keep holding it
 MAX_SPEED = 20 * 0.44704      # m/s: TurnIntent's signal turns stop at 20 mph
 MOVING = 0.3                  # m/s: modeld's MIN_LAT_CONTROL_SPEED (below it the curve is held anyway)
+CREEP = 1.5                   # m/s (3.4 mph): stopped or creeping - the only time the model is reminded
+FRESH_FRAMES = 20             # pulling away: a new pulse unless the last one is under 1 s old
 MAX_HOLD_S = 60.0
 DT = 0.05                     # modeld's frame (DT_MDL)
 DEFAULT_MEMORY = 100          # frames of desire history: 25 samples x frame skip 4 (5 s)
@@ -84,8 +90,11 @@ class TurnHold:
     self.armed = log.Desire.none     # the turn openpilot started, while its blinker stays on
     self.holding = False
     self.held_s = 0.0
-    self.turn_frames = 0
+    self.since_pulse = 0             # model frames since the turn's last pulse
+    self.prev_out = log.Desire.none
+    self.prev_v: float | None = None
     self.gap = False                 # this frame goes to the model without the turn (the next one is a new pulse)
+    self.reminders = 0               # (for tests and logs)
     self.holds = 0                   # holds started (for tests and logs)
     self._memory: dict[int, int | None] = {}
     self._log = log_event
@@ -134,15 +143,17 @@ class TurnHold:
   def update(self, desire: int, sm, models=(), lane_why: str | None = None) -> int:
     """modeld's hook, every model frame, on the desire it is about to give the model. Returns that desire: upstream's,
     or the held turn."""
-    self.gap = False
+    reminded, self.gap = self.gap, False
     if not (self.supported and self.on):
       self._disarm("off")
-      self.turn_frames = 0
+      self.prev_out, self.prev_v = log.Desire.none, None
       return desire
     out = desire
+    v = wheel = None
     try:
       cs, cc = sm["carState"], sm["carControl"]
       v = float(cs.vEgo)
+      wheel = float(cs.steeringAngleDeg)
       ok = bool(cs.canValid and not cs.canTimeout and str(cs.gearShifter) in turn_curve.DRIVE and math.isfinite(v))
       left, right = bool(cs.leftBlinker), bool(cs.rightBlinker)
       if desire in TURNS:
@@ -154,7 +165,7 @@ class TurnHold:
       elif self.armed != log.Desire.none:
         side = TURNS[self.armed]
         side_on = left and not right if side > 0 else right and not left
-        toward = float(cs.steeringAngleDeg) * side
+        toward = wheel * side
         if not side_on:
           self._disarm("blinker")
         elif lane_why in NOT_A_TURN:
@@ -166,9 +177,9 @@ class TurnHold:
         elif self.held_s >= MAX_HOLD_S:
           self._disarm("time")
         else:
-          wheel = toward >= (END_DEG if self.holding else START_DEG)
+          turned = toward >= (END_DEG if self.holding else START_DEG)
           steering = bool(cc.latActive) or v < MOVING
-          if wheel and steering:
+          if turned and steering:
             if not self.holding:
               self.holds += 1
               self._event("start", side="left" if side > 0 else "right", wheel=round(toward, 1), v=round(v, 2))
@@ -176,17 +187,34 @@ class TurnHold:
             self.held_s += DT
             out = self.armed
           else:
-            self._release("wheel" if not wheel else "steering")
+            self._release("wheel" if not turned else "steering")
     except (KeyError, AttributeError, TypeError, ValueError):
       self._disarm("error")
       out = desire
+      v = wheel = None
     if out in TURNS:
-      self.turn_frames += 1
-      every = self._reminder_every(models)
-      self.gap = bool(every and every > 0 and self.turn_frames % every == 0)
-    else:
-      self.turn_frames = 0
+      self.since_pulse = 0 if (out != self.prev_out or reminded) else self.since_pulse + 1
+      self._remind(out, v, wheel, models)
+    self.prev_out = out
+    self.prev_v = v if v is not None and math.isfinite(v) else None
     return out
+
+  def _remind(self, out: int, v: float | None, wheel: float | None, models) -> None:
+    """Whether this frame goes to the model without the turn: only stopped or creeping in the middle of the turn."""
+    if v is None or wheel is None or not (math.isfinite(v) and math.isfinite(wheel)):
+      return
+    if wheel * TURNS[out] < END_DEG:
+      return
+    every = self._reminder_every(models)
+    if not every or every <= 0:
+      return
+    pulling_away = self.prev_v is not None and self.prev_v < MOVING <= v
+    due = v < CREEP and self.since_pulse >= every - 1      # the next frame's pulse comes `every` after the last one
+    if due or (pulling_away and self.since_pulse >= FRESH_FRAMES):
+      self.gap = True
+      self.reminders += 1
+      self._event("remind", side="left" if TURNS[out] > 0 else "right", v=round(v, 2),
+                  why="pulling away" if pulling_away and not due else "stopped")
 
   def remind(self, vec_desire) -> None:
     """modeld's hook on the model's desire vector: on a reminder frame the turn is left out, so the next frame is a

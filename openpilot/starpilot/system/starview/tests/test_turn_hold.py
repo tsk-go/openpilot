@@ -1,5 +1,6 @@
 """Keep turning through a stop (patch 105): a turn openpilot started stays on through a stop in its middle, and the
-model is reminded of it before the pulse leaves its desire history."""
+model is reminded of it before the pulse leaves its desire history - only while stopped or creeping in the middle of the
+turn, never while driving through it (patch 107)."""
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -172,27 +173,93 @@ def test_a_minute_at_most(tmp_path):
   assert hold.update(NONE, _sm(v=0.0), ()) == RIGHT
 
 
-def test_a_long_turn_is_reminded_like_upstreams_chronos(tmp_path):
-  """Upstream's own turn desire held 12 s: one frame without it every 98 frames, so the model sees a pulse every
-  4.9 s; Chronos reminds itself, so it gets none from us; a laboratory pair goes by the shorter memory."""
+def _pulses(hold, model, steps, models=None):
+  """Feed (upstream desire, sm, frames) steps; the frames where the model got a fresh right-turn pulse, and how many
+  frames it had none in its history."""
+  pulses, forgot, frame = [], 0, 0
+  for upstream, sm, frames in steps:
+    for _ in range(frames):
+      model.feed(hold, hold.update(upstream, sm, models if models is not None else (Catalog(),)))
+      if model.history[-1, RIGHT] > 0:
+        pulses.append(frame)
+      forgot += not model.remembers(RIGHT)
+      frame += 1
+  return pulses, forgot
+
+
+def test_no_reminder_while_driving_through_a_turn(tmp_path):
+  """The owner's 19:16 bookmark in miniature: a right turn driven at 6 - 11 mph, held 8 s, the blinker off as it
+  ends. Before patch 107 a reminder 5 s in gave the model a fresh "turn right" that outlasted the turn by ~2 s; now the
+  model gets the one pulse upstream would, and after the turn nothing of ours."""
   hold = _hold(tmp_path)
   model = Model()
-  pulses = forgot = 0
-  for _ in range(240):
-    model.feed(hold, hold.update(RIGHT, _sm(v=4.0), (Catalog(),)))
-    pulses += int(model.history[-1, RIGHT] > 0)
-    forgot += not model.remembers(RIGHT)
-  assert forgot == 0 and pulses == 3                                # frames 1, 99 and 197
+  pulses, forgot = _pulses(hold, model, ((RIGHT, _sm(v=4.0, wheel=-60.0), 20),     # upstream's turn desire
+                                         (NONE, _sm(v=3.0, wheel=-200.0), 160),     # held through the turn, 8 s
+                                         (NONE, _sm(v=4.5, wheel=-10.0, right=False), 60)))   # turn done, blinker off
+  assert pulses == [0] and hold.reminders == 0 and hold.holds == 1
+  assert forgot == 140                       # gone from its memory 5 s after the pulse, as upstream alone
+  hold = _hold(tmp_path)
+  model = Model()
+  pulses, _ = _pulses(hold, model, ((RIGHT, _sm(v=4.0), 240),))          # upstream's own desire held 12 s, moving
+  assert pulses == [0] and hold.reminders == 0
+
+
+def test_reminded_while_stopped_in_the_middle_of_a_turn(tmp_path):
+  """Standing (or creeping) with the wheel turned: one frame without the turn every 98 frames, so the model sees a
+  pulse every 4.9 s, as upstream's Chronos runner does; Chronos reminds itself, so it gets none from us; a laboratory
+  pair goes by the shorter memory."""
+  hold = _hold(tmp_path)
+  model = Model()
+  pulses, forgot = _pulses(hold, model, ((RIGHT, _sm(v=0.0), 240),))
+  assert forgot == 0 and pulses == [0, 98, 196]
+  hold = _hold(tmp_path)
+  model = Model()
+  pulses, forgot = _pulses(hold, model, ((RIGHT, _sm(v=1.2), 240),))      # creeping, 2.7 mph
+  assert forgot == 0 and pulses == [0, 98, 196]
   hold = _hold(tmp_path)
   model = Model()
   hold.on = False
-  _, forgot = _drive(hold, model, RIGHT, _sm(v=4.0), 240)
+  _, forgot = _pulses(hold, model, ((RIGHT, _sm(v=0.0), 240),))
   assert forgot == 140                                              # upstream alone: gone after 5 s
   hold = _hold(tmp_path)
-  assert not any(hold.update(RIGHT, _sm(v=4.0), (Chronos(),)) and hold.gap for _ in range(300))
+  assert not any(hold.update(RIGHT, _sm(v=0.0), (Chronos(),)) and hold.gap for _ in range(300))
   hold = _hold(tmp_path)
-  gaps = [i for i in range(200) if hold.update(RIGHT, _sm(v=4.0), (Catalog(100), Catalog(60))) and hold.gap]
+  gaps = [i for i in range(200) if hold.update(RIGHT, _sm(v=0.0), (Catalog(100), Catalog(60))) and hold.gap]
   assert gaps == [57, 115, 173]
+
+
+def test_a_stop_with_the_wheel_straight_is_not_reminded(tmp_path):
+  """A turn desire on with the wheel still straight (waiting at the corner before turning): no reminder - only the
+  middle of a turn."""
+  hold = _hold(tmp_path)
+  assert not any(hold.update(RIGHT, _sm(v=0.0, wheel=-5.0), (Catalog(),)) and hold.gap for _ in range(300))
+  assert not any(hold.update(RIGHT, _sm(v=0.0, wheel=60.0), (Catalog(),)) and hold.gap for _ in range(300))
+
+
+def test_a_fresh_pulse_when_pulling_away_in_the_middle_of_a_turn(tmp_path):
+  """Stopped 3 s in the middle of the turn, then pulling away: a pulse as it starts moving, so the model has the turn
+  for its whole history ahead. Pulling away within a second of a pulse adds none."""
+  hold = _hold(tmp_path)
+  model = Model()
+  pulses, forgot = _pulses(hold, model, ((RIGHT, _sm(v=3.0), 20),          # turning
+                                         (NONE, _sm(v=0.0), 60),            # stopped 3 s (held)
+                                         (NONE, _sm(v=0.8), 10),            # pulling away
+                                         (NONE, _sm(v=2.5), 80)))           # moving again: no more reminders
+  assert pulses == [0, 81] and forgot == 0 and hold.reminders == 1         # gap at frame 80, the first moving one
+  hold = _hold(tmp_path)
+  model = Model()
+  pulses, _ = _pulses(hold, model, ((RIGHT, _sm(v=3.0), 5), (NONE, _sm(v=0.0), 10), (NONE, _sm(v=0.8), 10)))
+  assert pulses == [0] and hold.reminders == 0                              # the pulse was 0.75 s old
+
+
+def test_a_long_stop_then_driving_on(tmp_path):
+  """Reminded through a 12 s stop, the last pulse as it pulls away, then driving on: no reminder while moving, even
+  with the turn still on past the history's length."""
+  hold = _hold(tmp_path)
+  model = Model()
+  pulses, _ = _pulses(hold, model, ((RIGHT, _sm(v=3.0), 20), (NONE, _sm(v=0.0), 240),
+                                    (NONE, _sm(v=3.0), 160)))
+  assert pulses == [0, 98, 196, 261] and hold.reminders == 3
 
 
 def test_the_reminder_frame_and_the_next_pulse():
@@ -213,7 +280,7 @@ def test_the_switch_and_other_cars(tmp_path):
   hold.on = th.switched_on(hold.path)
   hold.update(RIGHT, _sm(), ())
   assert hold.update(NONE, _sm(v=0.0), ()) == NONE
-  assert not any(hold.update(RIGHT, _sm(), (Catalog(),)) and hold.gap for _ in range(300))
+  assert not any(hold.update(RIGHT, _sm(v=0.0), (Catalog(),)) and hold.gap for _ in range(300))
   other = _hold(tmp_path, _cp(CAR.TOYOTA_RAV4_PRIME))
   other.update(RIGHT, _sm(), ())
   assert not other.supported and other.update(NONE, _sm(v=0.0), ()) == NONE

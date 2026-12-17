@@ -1253,9 +1253,10 @@ Paths are under `openpilot/` unless noted.
     to 20), the turn desire stays on through slowing, stopping and creeping; a stop before the turn (wheel straight)
     holds nothing, so upstream's latch still keeps a turn from starting at a red light. Ends with the blinker (either
     side), the tablet's "lane" / "exit" hold, 20 mph, leaving drive or 60 s held; pauses with the wheel under 20 degrees
-    or steering off while moving. And while any turn desire is on, one frame without it every desire-history length - 2
-    frames (Chronos's own rule), so the model never loses it; Chronos itself is left alone. Logs `starview.turn_hold`
-    start / end in the rlog. Hooks in modeld.py: the import, `TurnHold(CP, log_event=cloudlog.event)`,
+    or steering off while moving. And while the van is stopped or creeping (under 1.5 m/s) with the wheel still turned
+    toward a turn that is on, one frame without it every desire-history length - 2 frames (Chronos's own rule), so the
+    model never loses it, plus one as it pulls away (unless the last pulse is under 1 s old); Chronos itself is left
+    alone. Logs `starview.turn_hold` start / end / remind in the rlog. Hooks in modeld.py: the import, `TurnHold(CP, log_event=cloudlog.event)`,
     `turn_hold.update(desire, sm, turn_models, starview.why)` right after StarView's after_turn (turn_curve gets the
     held turn too) and `turn_hold.remind(vec_desire)` after the desire vector is made. Galaxy: "Keep turning through a
     stop" under "Full curve in slow turns" (rows / apply hooks in feature_settings_owner, `torque` authority), default
@@ -1264,6 +1265,16 @@ Paths are under `openpilot/` unless noted.
     turn - before, a stop 55 - 65 degrees in counted as the turn done and the blinker (so the comma's turn) went with it.
     Tests: `starview/tests/test_turn_hold.py` (14: the model's history through a 10 s stop with and without, a stop
     before the turn, what ends it, the reminder, upstream's premises, Galaxy, the hooks). Not yet driven.
+    Patch 107 (Dec 16 evening; owner's bookmark: "after the turn ... it's straightened out and then it tried into going
+    into a parked car"): patch 105 first reminded the model every 4.9 s while any turn desire was on, moving too. In
+    that drive (on patch 105) a right turn the owner signalled himself, driven at 6 - 11 mph, was reminded 5 s in, so
+    the model kept a fresh "turn right" about 2 s past the turn's end (the blinker off); in those seconds it steered
+    right at 9 mph toward a van parked at the curb, taking the parking lane for its lane on a narrow unlined street,
+    until the owner braked (whether the reminder made the difference can't be proven). Now reminders only while
+    stopped or creeping in the middle of the turn, the case they were for, and once more pulling away; that turn would
+    have had none (never under 5.7 mph). The model taking the parking lane is the model's own. Tests: 18 (no reminder
+    driving through a turn - that drive in miniature - reminders standing and creeping, none with the wheel straight,
+    the pull-away pulse, a long stop then driving on).
 
 63. The route's turn when pulling away (patch 106, Dec 16; owner's bookmark, a left turn from a red light openpilot didn't
     finish: "Why didn't it finish the turn"). Upstream's TurnIntent holds a route turn back while the model or the
