@@ -26,6 +26,17 @@ What this does, on the 4th-gen Sienna (where turn_curve.py acts too), modeld onl
   a turn (patch 107, Dec 16 evening, owner's bookmark: a reminder in the last seconds of an ordinary turn kept "turn
   right" in the model's memory about 2 s past the turn's end, as it steered toward a van parked at the curb). Models
   that remind themselves (Chronos) are left alone.
+- On the way to a route's turn (patch 110, Dec 17; owner's drive: four of five route turns not taken - "it forgets"):
+  the pulse goes out when the blinker comes on (the tablet's is ~260 ft before the corner) and the model had forgotten
+  it 5 - 6.5 s later, before the corner, while TurnIntent still said turn - one unchanged desire, so no new pulse. Now,
+  while the route's current instruction is a turn on that side within 150 m and the wheel hasn't started turning in
+  (under 20 degrees toward the turn, and not yet 45 since this desire began), the same reminder every history length
+  - 2 frames, moving or not; and as the wheel turns in (crosses 20 degrees toward the turn) one fresh pulse unless the
+  last is under 2 s old, so the model has the turn for the turn itself (a reminder up to 4.9 s old would leave it ~1 s
+  into the turn). After that only the stop / creep reminders above (patch 107's rule). Without a route (no destination,
+  or the tablet not there - owner: "this should be a regular thing") the comma doesn't know where the corner is, so a
+  turn desire is kept reminded the same way for the first 120 m (~400 ft) driven since it began (waiting at a light
+  doesn't count); a blinker given far before the turn then fades as upstream's does.
 
 Galaxy's switch "Keep turning through a stop" (Driving controls, under "Full curve in slow turns"), default On. Off is
 the file /data/starview/turn_hold_off, looked at once a second. Hooks in modeld.py: the import, `TurnHold(CP)` beside
@@ -35,15 +46,18 @@ TurnCurve, `turn_hold.update(...)` right after StarView's after_turn (so turn_cu
 import math
 import os
 import threading
+import time
 
 from openpilot.cereal import log
 from openpilot.starpilot.system.starview import turn_curve
 
 KEY = "starview:turn_hold"
 LABEL = "Keep turning through a stop"
-REASON = ("The driving model is told about a turn once and remembers it about 5 seconds. When the van stops in the " +
-          "middle of a turn (someone crossing), this keeps the turn on and reminds the model, so it doesn't straighten " +
-          "the wheel when you creep or pull away. A stop before the turn is unchanged. Takes effect within a second.")
+REASON = ("The driving model is told about a turn once and remembers it about 5 seconds. On the way to the turn " +
+          "(the route's corner, or the first 400 ft after your blinker without a route) this reminds it until the " +
+          "wheel turns in, and when the van stops in the middle of a turn (someone " +
+          "crossing) it keeps the turn on and reminds it, so it doesn't straighten the wheel when you creep or pull " +
+          "away. Takes effect within a second.")
 OFF_FILE = "/data/starview/turn_hold_off"
 
 START_DEG = 45.0              # the wheel toward the turn to start holding it
@@ -52,6 +66,10 @@ MAX_SPEED = 20 * 0.44704      # m/s: TurnIntent's signal turns stop at 20 mph
 MOVING = 0.3                  # m/s: modeld's MIN_LAT_CONTROL_SPEED (below it the curve is held anyway)
 CREEP = 1.5                   # m/s (3.4 mph): stopped or creeping - the only time the model is reminded
 FRESH_FRAMES = 20             # pulling away: a new pulse unless the last one is under 1 s old
+APPROACH_M = 150.0            # the route's turn this close: the model is kept reminded until the wheel turns in
+TURN_IN_FRAMES = 40           # the wheel turning in: a fresh pulse unless the last one is under 2 s old
+SIGNAL_APPROACH_M = 120.0     # no route turn: kept reminded for this much driving since the turn desire began
+ROUTE_TURNS = {log.Desire.turnLeft: ("left", "sharpLeft"), log.Desire.turnRight: ("right", "sharpRight")}
 MAX_HOLD_S = 60.0
 DT = 0.05                     # modeld's frame (DT_MDL)
 DEFAULT_MEMORY = 100          # frames of desire history: 25 samples x frame skip 4 (5 s)
@@ -83,7 +101,7 @@ def memory_frames(state) -> int | None:
 
 
 class TurnHold:
-  def __init__(self, cp, *, live: bool = True, path: str | None = None, log_event=None):
+  def __init__(self, cp, *, live: bool = True, path: str | None = None, log_event=None, route=None, clock=None):
     self.supported = turn_curve.supported(cp)
     self.path = path or OFF_FILE
     self.on = self.supported and switched_on(self.path)
@@ -95,6 +113,11 @@ class TurnHold:
     self.prev_v: float | None = None
     self.gap = False                 # this frame goes to the model without the turn (the next one is a new pulse)
     self.reminders = 0               # (for tests and logs)
+    self.begun = False               # the wheel turned in (45 degrees toward it) since this turn desire began
+    self.turned_in = False           # the turn-in pulse was considered for this turn desire
+    self.traveled = 0.0              # metres driven since this turn desire began
+    self._route = route              # (sm, now_ns) -> the route's current navigation state or None (intent.current_instruction)
+    self._clock = clock
     self.holds = 0                   # holds started (for tests and logs)
     self._memory: dict[int, int | None] = {}
     self._log = log_event
@@ -193,20 +216,62 @@ class TurnHold:
       out = desire
       v = wheel = None
     if out in TURNS:
+      if out != self.prev_out:
+        self.begun = self.turned_in = False
+        self.traveled = 0.0
       self.since_pulse = 0 if (out != self.prev_out or reminded) else self.since_pulse + 1
-      self._remind(out, v, wheel, models)
+      if v is not None and math.isfinite(v):
+        self.traveled += max(v, 0.) * DT
+      toward = wheel * TURNS[out] if wheel is not None and math.isfinite(wheel) else None
+      route_turn = (toward is not None and not self.begun and
+                    (self._route_turn_ahead(sm, out) or self.traveled <= SIGNAL_APPROACH_M))
+      approach = route_turn and toward < END_DEG
+      turn_in = route_turn and toward >= END_DEG and not self.turned_in
+      if turn_in:
+        self.turned_in = True
+      if toward is not None and toward >= START_DEG:
+        self.begun = True
+      self._remind(out, v, wheel, models, approach, turn_in)
+    else:
+      self.begun = self.turned_in = False
+      self.traveled = 0.0
     self.prev_out = out
     self.prev_v = v if v is not None and math.isfinite(v) else None
     return out
 
-  def _remind(self, out: int, v: float | None, wheel: float | None, models) -> None:
-    """Whether this frame goes to the model without the turn: only stopped or creeping in the middle of the turn."""
+  def _route_turn_ahead(self, sm, out: int) -> bool:
+    """The route's current instruction is a turn on this side, at most APPROACH_M ahead."""
+    try:
+      if self._route is None:
+        from openpilot.starpilot.navigation.intent import current_instruction
+        self._route = current_instruction
+      nav = self._route(sm, (self._clock or time.monotonic_ns)())
+      if nav is None:
+        return False
+      instruction = nav.instruction
+      distance = float(instruction.distanceMeters)
+      return (str(instruction.maneuverType) == "turn" and str(instruction.maneuverModifier) in ROUTE_TURNS[out] and
+              math.isfinite(distance) and 0. <= distance <= APPROACH_M)
+    except (KeyError, AttributeError, TypeError, ValueError, ImportError):
+      return False
+
+  def _remind(self, out: int, v: float | None, wheel: float | None, models, approach: bool = False,
+              turn_in: bool = False) -> None:
+    """Whether this frame goes to the model without the turn: on the way to a route's turn until the wheel turns in,
+    and stopped or creeping in the middle of a turn - never while driving through one."""
     if v is None or wheel is None or not (math.isfinite(v) and math.isfinite(wheel)):
-      return
-    if wheel * TURNS[out] < END_DEG:
       return
     every = self._reminder_every(models)
     if not every or every <= 0:
+      return
+    if approach or turn_in:
+      if self.since_pulse >= (every - 1 if approach else TURN_IN_FRAMES):
+        self.gap = True
+        self.reminders += 1
+        self._event("remind", side="left" if TURNS[out] > 0 else "right", v=round(v, 2),
+                    why="approach" if approach else "turn in")
+      return
+    if wheel * TURNS[out] < END_DEG:
       return
     pulling_away = self.prev_v is not None and self.prev_v < MOVING <= v
     due = v < CREEP and self.since_pulse >= every - 1      # the next frame's pulse comes `every` after the last one

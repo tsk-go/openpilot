@@ -196,6 +196,7 @@ class TurnIntent:
       elif self.signal_stop_completed:
         # A completed stop may release after its final planner sample clears.
         self.signal_stop_hold = self.signal_stop_completed = False
+      turn_pullaway.after_signal_latch(self, cs, now_ns, bool(model_stop or plan.shouldStop))  # fork: patch 111
       if self.signal_stop_hold or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
       if getattr(self, 'starview_no_turn', False):  # fork: StarView's map has no street to turn into there (lanes.py)

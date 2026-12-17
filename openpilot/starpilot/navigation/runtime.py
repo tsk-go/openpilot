@@ -8,6 +8,7 @@ import uuid
 
 from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner, ValidationError, ROUTE_AVOIDANCES
 from openpilot.starpilot.system.starview.nav_routes import REFRESH_NS, fastest_first, keep_road, route_exclusions  # fork
+from openpilot.starpilot.system.starview.nav_routes import stopped_arrival  # fork: patch 112
 from openpilot.starpilot.system.starview import nav_rtk  # fork: off the route and new routes by the RTK fix
 from openpilot.starpilot.system.starview import turn_finish  # fork: the route's corner angles for modeld
 from openpilot.starpilot.navigation.route_engine import SLOW_MPS, MapboxRouteEngine, NavigationRoute, distance
@@ -203,6 +204,7 @@ class RouteRuntime:
     self.off_route_since = (self.off_route_since or now_ns) if off_route else 0
     arriving = progress.arrived or (speed is not None and speed < 2 and
                                     distance(coordinates, (selected['longitude'], selected['latitude'])) < STOPPED_RADIUS_M)
+    arriving = stopped_arrival(progress, arriving)  # fork: not at a red light before the route's last turn
     self.arrived_since = (self.arrived_since or now_ns) if fresh and arriving else 0
     # metres along the line (progress() counts in Mapbox's step metres; the line's own length differs a little)
     self.along = (max(0., self.route.steps[-1].end - progress.instruction['remainingDistanceMeters']) *

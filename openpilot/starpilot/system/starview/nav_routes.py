@@ -9,7 +9,8 @@ Upstream's navigation files only call in here, so a sync meets a few hook lines 
                    `record_details`; Google tiles for the traffic styles via `google_theme`; Mapbox search rows get
                    `search_extras` (distance, maki icon, category)
   runtime.py       route_exclusions (upstream's three options + ours), and the live-traffic refresh every REFRESH_NS
-                   with keep_road / fastest_first (that state stays in RouteRuntime.update, marked "fork")
+                   with keep_road / fastest_first (that state stays in RouteRuntime.update, marked "fork");
+                   `stopped_arrival` (patch 112: a red light before the route's last turn is not arriving)
   google_places.py autocomplete's `google_origin` (distances) and `google_row` (distance, icon, category)
 StarView's own callers (nav_link.py) use route_more, route_exclusions, offered_details and configure_more here.
 Standard library only at import: upstream's navigation modules import this one, so theirs are imported in functions.
@@ -369,3 +370,27 @@ def google_row(row: dict, prediction: dict) -> dict:
     if named:
       row["category"] = named.replace("_", " ").capitalize()[:60]
   return row
+
+
+# ---- arriving (runtime.py, patch 112)
+
+TURN_MODIFIERS = ('left', 'right', 'sharpLeft', 'sharpRight', 'slightLeft', 'slightRight', 'uturn')
+
+
+def stopped_arrival(progress, arriving: bool) -> bool:
+  """runtime.py's hook right after upstream's `arriving`: stopped near the destination is not arriving while the route
+  still has a turn before it (owner's Dec 17 drive: waiting at a red light 15 m before the last turn, the destination
+  27 m on, both upstream rules - stopped within 100 m of the destination, and the route engine's within 40 m of the
+  route's end - counted it as arriving: guidance stopped at once (controlValid), so no route turn for the model, and the
+  route ended 9 s later). The route still ends there once that turn is taken, or when the drive ends nearby."""
+  try:
+    if not arriving:
+      return arriving
+    instruction = progress.instruction
+    kind, modifier = str(instruction.get('maneuverType', '')), str(instruction.get('maneuverModifier', ''))
+    distance, remaining = float(instruction['distanceMeters']), float(instruction['remainingDistanceMeters'])
+    if kind != 'arrive' and modifier in TURN_MODIFIERS and math.isfinite(distance) and 0. <= distance < remaining:
+      return False
+    return arriving
+  except (AttributeError, KeyError, TypeError, ValueError):
+    return arriving

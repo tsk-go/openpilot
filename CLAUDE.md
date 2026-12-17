@@ -1304,6 +1304,21 @@ Paths are under `openpilot/` unless noted.
     have had none (never under 5.7 mph). The model taking the parking lane is the model's own. Tests: 18 (no reminder
     driving through a turn - that drive in miniature - reminders standing and creeping, none with the wheel straight,
     the pull-away pulse, a long stop then driving on).
+    Patch 110 (Dec 17; owner's drive, AOL steering, him on the pedals: four of five route turns not taken - "it forgets
+    or something"; the comma on 247740f5 with patches 105 - 109): the model got the turn as one pulse when the blinker
+    came on (Turn Signal Guidance's path; the tablet's blinker is ~260 ft before the corner) and had forgotten it 5 -
+    6.5 s later, before the corner, while TurnIntent still said turn - the same desire, so no new pulse; patch 107 had
+    just taken away the moving reminders that would have kept it. One log line shows it: a "remind" at 11:29:08.9 with
+    the desire still "turn right" while the model's own read of it was already 0. Now, before the wheel turns in (under
+    20 degrees toward the turn and never 45 since this desire began), the turn desire is reminded every history length
+    - 2 frames at any speed, stopped included: while the route's instruction is a turn on that side within 150 m
+    (`intent.current_instruction`, upstream's own lookup, modeld's monotonic clock), or without one (no destination, no
+    tablet; owner: "this should be a regular thing") for the first 120 m driven since the desire began (waiting
+    doesn't count). As the wheel turns in (20 degrees) one fresh pulse if the last is over 2 s old - a 4.9 s old one
+    would be gone ~1 s into the turn. After that the patch 107 rule (no reminders while moving). Logs `remind` with
+    why "approach" / "turn in". Tests: 23 (the missed turn in miniature: forgotten with upstream alone, kept with it;
+    none once the wheel turned in; only a turn on that side close ahead goes past 120 m; a queue; without a route for
+    120 m; a broken lookup acts as no route).
 
 63. The route's turn when pulling away (patch 106, Dec 16; owner's bookmark, a left turn from a red light openpilot didn't
     finish: "Why didn't it finish the turn"). Upstream's TurnIntent holds a route turn back while the model or the
@@ -1324,6 +1339,17 @@ Paths are under `openpilot/` unless noted.
     new street, on its own switch). Tests: `starview/tests/test_turn_pullaway.py` (9: through upstream's real
     TurnIntent - the red light, upstream alone, a real stop ahead, a later stop, no standstill, the switch, upstream's
     premises, Galaxy, the hooks). Not yet driven.
+    Patch 111 (Dec 17; owner: "there could be a few cars ahead of me ... more than 5 seconds to go in to the
+    intersection"): upstream's latch also sets while rolling in a line of cars (the stopped car ahead is the planner's
+    "stop") and stayed until a full standstill, so a line moving on before the van quite stopped, or a light turning
+    green as it rolled up, held the turn back through the corner. Now any route latch goes once neither the model nor
+    the planner has said stop for a full second while moving (a stop coming back sets it again; the first-second rule
+    stays), and the same for turns signalled without a route: upstream's signal path has its own latch
+    (`signal_stop_hold`, let go only after a completed stop), released by `turn_pullaway.after_signal_latch` - one more
+    hook line in `intent.py`'s signal_desire after upstream's latch. Same switch; its description now says both. Logs
+    `released` with why "pulling away" / "cleared" (path "signal"). Tests: 10 (through the real TurnIntent: a line of
+    cars that moves on, a real stop ahead held while it lasts then let go a second after it clears, the signal path's
+    line of cars, upstream alone for both).
 
 64. Finish route turns (patch 109, Dec 16 evening; part 2 of the 18:46 fix, owner: "build it but it should be default
     off"). In that left turn the model itself straightened 52 degrees into the 90-degree corner (its own curve, turn
@@ -1343,6 +1369,18 @@ Paths are under `openpilot/` unless noted.
     instead of 63, a turn the model finishes itself is untouched, a 70-degree corner ends near 72. Risk: a turn onto
     another street than the route's would be held to the route's angle (the driver's hands end it). Tests:
     `starview/tests/test_turn_finish.py` (16). Not yet driven.
+
+65. A red light before the route's last turn is not arriving (patch 112, Dec 17; the same drive: waiting at a red light
+    15 m before the last turn, the destination 27 m on). Upstream counts stopped within 100 m of the destination
+    (runtime.py, STOPPED_RADIUS_M) and the route engine's within 40 m of the route's end as arriving: `controlValid`
+    went false at once - no route turn for the model, it got the turn only from the blinker path 2.7 s after pulling
+    away, already in the intersection - status "arrived" after 5 s and the route ended at the light 9 s later.
+    `starview/nav_routes.py` `stopped_arrival`: while the instruction is still a turn (left / right / sharp / slight /
+    uturn, not "arrive") before the route's end, stopping there isn't arriving; the route still ends once that turn is
+    taken, or when the drive ends nearby (upstream's parked rule). Hook in `navigation/runtime.py`: the import and
+    `arriving = stopped_arrival(progress, arriving)` right after upstream's `arriving`. Tests:
+    `starview/tests/test_nav_arrival.py` (5, through the real RouteRuntime: guiding through 20 s at the light, arrived
+    at the destination after the turn, upstream alone ending it, no turn ahead = upstream's arrival, the hook).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

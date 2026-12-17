@@ -228,12 +228,19 @@ def test_reminded_while_stopped_in_the_middle_of_a_turn(tmp_path):
   assert gaps == [57, 115, 173]
 
 
-def test_a_stop_with_the_wheel_straight_is_not_reminded(tmp_path):
-  """A turn desire on with the wheel still straight (waiting at the corner before turning): no reminder - only the
-  middle of a turn."""
+def test_a_turn_without_a_route_is_reminded_for_400_ft(tmp_path):
+  """No destination, no tablet (patch 110): the turn desire the driver's blinker gives is reminded on the way, waiting
+  included, until 120 m have been driven since it began - then it fades as upstream's does. The wheel turned in ends
+  it as with a route."""
   hold = _hold(tmp_path)
-  assert not any(hold.update(RIGHT, _sm(v=0.0, wheel=-5.0), (Catalog(),)) and hold.gap for _ in range(300))
-  assert not any(hold.update(RIGHT, _sm(v=0.0, wheel=60.0), (Catalog(),)) and hold.gap for _ in range(300))
+  gaps = [i for i in range(300) if hold.update(RIGHT, _sm(v=0.0, wheel=-5.0), (Catalog(),)) and hold.gap]
+  assert gaps == [97, 195, 293]                                         # waiting at the corner with the turn given
+  hold = _hold(tmp_path)
+  gaps = [i for i in range(300) if hold.update(RIGHT, _sm(v=12.0, wheel=-2.0), (Catalog(),)) and hold.gap]
+  assert gaps == [97, 195]                                              # 58 m, 117 m; at 293 it is 176 m
+  hold = _route_hold(tmp_path, _route(distance=100.))                    # a route turn ahead goes past the 120 m
+  gaps = [i for i in range(300) if hold.update(RIGHT, _sm(v=12.0, wheel=-2.0), (Catalog(),)) and hold.gap]
+  assert gaps == [97, 195, 293]
 
 
 def test_a_fresh_pulse_when_pulling_away_in_the_middle_of_a_turn(tmp_path):
@@ -260,6 +267,76 @@ def test_a_long_stop_then_driving_on(tmp_path):
   pulses, _ = _pulses(hold, model, ((RIGHT, _sm(v=3.0), 20), (NONE, _sm(v=0.0), 240),
                                     (NONE, _sm(v=3.0), 160)))
   assert pulses == [0, 98, 196, 261] and hold.reminders == 3
+
+
+def _route(modifier="right", distance=60., kind="turn"):
+  nav = SimpleNamespace(instruction=SimpleNamespace(maneuverType=kind, maneuverModifier=modifier, distanceMeters=distance))
+  return lambda sm, now: nav
+
+
+def _route_hold(tmp_path, route):
+  return th.TurnHold(_cp(), live=False, path=str(tmp_path / "off"), route=route, clock=lambda: 0)
+
+
+def test_the_way_to_a_route_turn_keeps_the_model_reminded(tmp_path):
+  """The owner's Dec 17 drive in miniature (the third missed turn): the blinker on ~250 ft before the corner at
+  19 mph, the pulse with it, then slowing to the corner - 9 s. Upstream alone forgets the turn after 5 s, before the
+  corner; now the model is reminded every 4.9 s until the wheel turns in, and once more as it turns in (the last
+  reminder 4.1 s old), so it has the turn through the turn."""
+  approach = ((RIGHT, _sm(v=8.5, wheel=-2.), 60), (RIGHT, _sm(v=5., wheel=1.), 60), (RIGHT, _sm(v=2., wheel=-5.), 60))
+  turning = ((RIGHT, _sm(v=2.5, wheel=-150.), 40),)                      # the wheel turns in at the corner
+  model = Model()
+  (tmp_path / "off").write_text("off\n")
+  alone = _route_hold(tmp_path, _route())
+  _, forgot = _pulses(alone, model, approach + turning)
+  assert forgot == 120 and alone.reminders == 0                         # upstream alone: one pulse, forgotten
+  (tmp_path / "off").unlink()
+  hold = _route_hold(tmp_path, _route())
+  model = Model()
+  pulses, forgot = _pulses(hold, model, approach + turning)
+  assert forgot == 0 and pulses == [0, 98, 181] and hold.reminders == 2  # 98: on the way; 181: as the wheel turns in
+
+
+def test_no_reminder_once_the_wheel_has_turned_in(tmp_path):
+  """After the wheel turned in, the way back to straight is the end of the turn: nothing of ours while moving, even with
+  the turn desire and a route turn on the same side still ahead (patch 107's rule). Turning in 1 s after a pulse adds
+  none."""
+  hold = _route_hold(tmp_path, _route())
+  model = Model()
+  pulses, _ = _pulses(hold, model, ((RIGHT, _sm(v=4., wheel=-2.), 20), (RIGHT, _sm(v=4., wheel=-200.), 60),
+                                    (RIGHT, _sm(v=5., wheel=-3.), 200)))
+  assert pulses == [0] and hold.reminders == 0
+
+
+def test_only_a_route_turn_on_that_side_close_ahead_goes_past_the_400_ft(tmp_path):
+  for route in (_route("left"), _route("right", 200.), _route("right", kind="end of road"), _route("slightRight"),
+                lambda sm, now: None):
+    hold = _route_hold(tmp_path, route)                                 # as without a route: 120 m at 12 m/s
+    assert [i for i in range(300) if hold.update(RIGHT, _sm(v=12., wheel=0.), (Catalog(),)) and hold.gap] == [97, 195]
+  hold = _route_hold(tmp_path, _route("sharpRight", 140.))
+  gaps = [i for i in range(300) if hold.update(RIGHT, _sm(v=12., wheel=0.), (Catalog(),)) and hold.gap]
+  assert gaps == [97, 195, 293]
+
+
+def test_the_way_to_the_turn_through_a_queue(tmp_path):
+  """Waiting in a line of cars before the turn: moving, stopped with the turn still given (creeping), moving again - the
+  reminders go on at any speed until the wheel turns in. (A full stop gives no turn at all - upstream's - and pulling
+  away is a fresh pulse.)"""
+  hold = _route_hold(tmp_path, _route(distance=40.))
+  model = Model()
+  pulses, forgot = _pulses(hold, model, ((RIGHT, _sm(v=3., wheel=0.), 60), (RIGHT, _sm(v=0.5, wheel=0.), 120),
+                                         (RIGHT, _sm(v=2., wheel=-1.), 60), (RIGHT, _sm(v=2., wheel=-120.), 30)))
+  assert forgot == 0 and pulses == [0, 98, 196, 241] and hold.reminders == 3   # 241: turning in, 2.2 s after the last
+
+
+def test_the_route_lookup_never_breaks_the_hold(tmp_path):
+  def broken(sm, now):
+    raise KeyError("starpilotNavigation")
+  hold = _route_hold(tmp_path, broken)
+  assert [hold.update(RIGHT, _sm(v=12., wheel=0.), (Catalog(),)) for _ in range(300)] == [RIGHT] * 300
+  assert hold.reminders == 2                                            # as a turn without a route
+  hold = th.TurnHold(_cp(), live=False, path=str(tmp_path / "off"))      # the real lookup on a plain dict: no route
+  assert [i for i in range(300) if hold.update(RIGHT, _sm(v=12., wheel=0.), (Catalog(),)) and hold.gap] == [97, 195]
 
 
 def test_the_reminder_frame_and_the_next_pulse():
