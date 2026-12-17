@@ -1303,6 +1303,25 @@ Paths are under `openpilot/` unless noted.
     TurnIntent - the red light, upstream alone, a real stop ahead, a later stop, no standstill, the switch, upstream's
     premises, Galaxy, the hooks). Not yet driven.
 
+64. Finish route turns (patch 109, Dec 16 evening; part 2 of the 18:46 fix, owner: "build it but it should be default
+    off"). In that left turn the model itself straightened 52 degrees into the 90-degree corner (its own curve, turn
+    desire on, torque fine). `starview/turn_finish.py`, 4th-gen Sienna, route turns only: the navigation side
+    (`route_turn`, hooked after nav_rtk.progress in `navigation/runtime.py`; only while the switch is on, at most 5
+    writes a second) works out the instruction's corner from the route line - its direction 10 - 40 m before the
+    maneuver against 10 - 40 m after - into /dev/shm/starview_route_turn.json. modeld (`TurnFinish.update`, right after
+    turn_curve on the action): at a turn desire with the wheel within 30 degrees of straight, a fresh (3 s) left / right /
+    sharp corner of 45 - 165 degrees on that side within 150 m starts it; how far the van has turned comes from
+    controlsState.curvature x speed; from 20 degrees turned, the largest curve it followed (0.3 s smoothed) is a floor
+    for the model's curve toward the turn - full until 15 degrees before the corner's angle, gone by 5 before it. Ends at
+    once on the driver's steering or brake, steering off, the gear, another desire, 20 mph or the turn done; fades over
+    0.5 s after 12 s of turning; no 20 degrees within 2 s of the desire ending = nothing; no new start for 5 s after a
+    turn. Galaxy: "Finish route turns" under "Start the turn when pulling away" (rows / apply hooks in
+    feature_settings_owner, `torque` authority), default OFF; On = /data/starview/turn_finish_on. Logs
+    `starview.turn_finish` start / hold / end. In a simulated van (4 m/s, 0.25 s lag) the 18:46 shape ends at 90 degrees
+    instead of 63, a turn the model finishes itself is untouched, a 70-degree corner ends near 72. Risk: a turn onto
+    another street than the route's would be held to the route's angle (the driver's hands end it). Tests:
+    `starview/tests/test_turn_finish.py` (16). Not yet driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

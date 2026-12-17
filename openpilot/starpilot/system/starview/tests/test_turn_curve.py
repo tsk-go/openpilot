@@ -235,6 +235,7 @@ def test_the_hooks_are_in_place():
   assert "  turn_curve = TurnCurve(CP)  # fork\n" in modeld
   assert ("      filter_action(action, prev_action, v_ego, steering_smoothing)\n" +
           "      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns\n" +
+          "      turn_finish.update(action, v_ego, desire, sm)  # fork: finish route turns\n" +   # patch 109, after ours
           "      prev_action = action\n") in modeld
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_curve.rows(self, configurable))  # fork\n" in owner

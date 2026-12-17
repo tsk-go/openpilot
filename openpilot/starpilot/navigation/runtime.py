@@ -9,6 +9,7 @@ import uuid
 from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner, ValidationError, ROUTE_AVOIDANCES
 from openpilot.starpilot.system.starview.nav_routes import REFRESH_NS, fastest_first, keep_road, route_exclusions  # fork
 from openpilot.starpilot.system.starview import nav_rtk  # fork: off the route and new routes by the RTK fix
+from openpilot.starpilot.system.starview import turn_finish  # fork: the route's corner angles for modeld
 from openpilot.starpilot.navigation.route_engine import SLOW_MPS, MapboxRouteEngine, NavigationRoute, distance
 from openpilot.starpilot.navigation.google_routes import (
   GoogleRouteEngine, GoogleRoutesFailed, essentials_budget, route_budget, write_route_status,
@@ -195,6 +196,7 @@ class RouteRuntime:
       return result
     progress = self.route.progress(coordinates, speed, bearing)
     progress = nav_rtk.progress(self, progress, now_ns)  # fork
+    turn_finish.route_turn(self.route, progress, now_ns)  # fork
     fresh = now_ns <= stamp + GPS_MAX_AGE_NS
     off_route = fresh and progress.off_route and self._may_reroute(coordinates, progress, selected)
     self.off_route_since = (self.off_route_since or now_ns) if off_route else 0

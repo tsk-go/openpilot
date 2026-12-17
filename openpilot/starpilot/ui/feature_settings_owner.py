@@ -1060,6 +1060,8 @@ class FeatureSettingsOwner:
       rows.extend(turn_hold.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_pullaway  # fork: the route's turn when pulling away
       rows.extend(turn_pullaway.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import turn_finish  # fork: finish route turns
+      rows.extend(turn_finish.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
       if setup_row is not None:
         rows.append(setup_row)
@@ -1467,6 +1469,9 @@ class FeatureSettingsOwner:
     if key == "starview:turn_pullaway":  # fork: the route's turn when pulling away
       from openpilot.starpilot.system.starview import turn_pullaway  # fork
       return turn_pullaway.apply(self, request)  # fork
+    if key == "starview:turn_finish":  # fork: finish route turns
+      from openpilot.starpilot.system.starview import turn_finish  # fork
+      return turn_finish.apply(self, request)  # fork
     if key == 'LateralControllerSelection':
       return self.controller.apply(request)
     if key == SETUP_ACTION:
