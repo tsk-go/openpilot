@@ -673,7 +673,7 @@ Paths are under `openpilot/` unless noted.
     Dec 17 (the owner's drive: turns from a red light not taken): the tablet looks for the street only with a GPS heading
     (above 4.5 mph), so a blinker put on at a stop or crawling behind cars got "none" and the comma held its turn back
     until 4.5 mph (the turn desire came at 4.8 and 5.1 mph, already in the intersection). StarView 2.96.0
-    (`BlinkerHold.kt`, branch `bookmark-logs`, waits for the owner's OK): the last heading seen moving is kept while
+    (`BlinkerHold.kt`, released Dec 17, starview-data `main` `637ba1d`): the last heading seen moving is kept while
     the van stands (within 15 m), and with no heading at all the tablet says nothing instead of "none". No comma change.
 26. Advice from StarView's New ideas (patch 39): `starview/advice.py` (starviewd action `advice` {cap, follow, offset,
     why} -> /dev/shm/starview_advice, read at most every 0.25 s, 1.5 s old = none). Only ever gentler: the planner's
@@ -1404,7 +1404,7 @@ Paths are under `openpilot/` unless noted.
     (`carOn`): the download shares the USB hub with the eGPU (fork history 28); the tablet then exports as before and
     makes a second zip with the logs by itself once the car is off. Read-only (no params resend). Not from the USB
     stick copy (it is only mounted while the archive copies). The app side: StarView 2.96.0 (`BookmarkLogs.kt`,
-    starview-data branch `bookmark-logs`, waits for the owner's OK). Tests: `starview/tests/test_bookmark_logs.py`.
+    released Dec 17, starview-data `main` `637ba1d`). Tests: `starview/tests/test_bookmark_logs.py`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
