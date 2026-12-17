@@ -38,7 +38,9 @@ ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collaps
               "coordinateLocked", "defaultValue", "displayScale", "heading", "id", "label", "learnedValue",
               "learningEligible", "level", "links", "maximum", "minimum", "page", "previewSound", "reason", "repairValue",
               "resetAvailable", "status", "step", "unit", "url", "value"}
-PRESENTATION_SHA256 = "8a5e0c5a823b8e46cbee25c956421669249d195e23b5b2b46a4664e48f5ed3b9"
+# Dec 17 sync: Alpha Longitudinal's description keeps its paragraph breaks (`gx-row__desc--paragraphs`, white-space
+# pre-line). StarView already shows every description's line breaks as they are (a plain TextView), so no app change.
+PRESENTATION_SHA256 = "57f7f94e1da5c6b6ccb8d9737c487d71e958b19fd3c19eff56e08768462b72d8"
 # Dec 15 sync: marks settings.py page() lays over each row beside _projection (upstream e1b138d36 / d64c43fa6, Galaxy's
 # alpha-why.js: "alphaLong" / "cableRequired" - a lock and its explanation - and "alphaLongChoices", the choices Galaxy
 # greys under "Alpha Long Required"), mirrored in StarView 2.95.2 (GalaxyMirror.locks, starview-data galaxy-dec15);

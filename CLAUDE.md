@@ -455,6 +455,28 @@ uploader and navigation 534 pass (2 need the solver); test_low_speed_smoothing_p
 the merge too). In this shell `git log --format=%G?` shows B for every commit unless run with
 `-c gpg.ssh.program=ssh-keygen` (verification picks up the global /tmp/code-sign); with it they read G and the key.
 
+Dec 17: synced `testing` up to upstream `testing` `f05cd7aa1` (63 commits, Dec 14 - 17). No source conflicts; only the
+panda images, rebuilt from the merged source (upstream changed Ford, GM / GM AOL, Hyundai / CAN-FD / CAN-FD AOL and
+Subaru (Gen 2 steering limits) safety and safety.h, and the bootstubs, which follow upstream; ours are upstream's + 300
+bytes, as before); mapd untouched. Nothing of the Sienna's limit was touched (the Toyota carcontroller: Avalon SmartDSU
+pedal launch and stop lines only; Toyota carstate: the 4th-gen Sienna's pt / cam CAN parsers no longer keep message
+history, `store_history=False` - nothing of ours reads it; no latcontrol.py, Toyota safety, toyota_aol.h or aol.py): the
+protected set passes. Brings model-guided Enhanced Stops for every car (was the Ioniq 6 only; offset 0, at signs), Loud
+Blindspot Alert as one chime for a car in the blind spot on the signalled side, less SecOC / Auto Learn work in the
+driving loop, prompt rerouting after leaving a joined route (runtime.py, beside nav_rtk's and turn_finish's hooks;
+test_nav_rtk passes), "We'll Always Have WD40" (firestar removed ~5,700 lines of Conditional Mode: manual mode switching
+by wheel button, the Experimental release handoff, CEM green-light / stopped-lead release, its lead behaviour, the
+planner host - all only active under Conditional Mode), Alpha Longitudinal in Galaxy's Simple mode, StarPort pairing
+through an adapter and presenting as a smartphone, the Big UI cruise dial, Ford / Volt / Subaru Gen 2 / Tesla /
+Palisade / Avalon / Odyssey (modified EPS firmware) fixes. Galaxy parity: galaxy-setting-row.js keeps Alpha
+Longitudinal's paragraph breaks (`gx-row__desc--paragraphs`, pre-line); StarView already shows every description's line
+breaks as they are, so only the test's fingerprint changed. Our hooks merged by themselves (card.py,
+longitudinal_planner.py, runtime.py, feature_settings_owner.py, models/manager.py). No fork fix is fixed upstream
+(modeld.py, controlsd.py, updated.py, power_monitoring.py, hardwared.py, uploader.py, custom.capnp, map_source.py
+untouched); no new params. Tests here: the protected set passes; StarView + navigation 1115 pass with the same 13
+environment failures (the 11 + the two solver navigation tests); Low Speed Smoothing, modeld start-up, creep turn and
+uploader preferences pass; upstream's new blind-spot tests need visionipc / raylib_nb here.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
