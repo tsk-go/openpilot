@@ -1382,6 +1382,17 @@ Paths are under `openpilot/` unless noted.
     `starview/tests/test_nav_arrival.py` (5, through the real RouteRuntime: guiding through 20 s at the light, arrived
     at the destination after the turn, upstream alone ending it, no turn ahead = upstream's arrival, the hook).
 
+66. The comma's logs in StarView's bookmark export (patch 113, Dec 17; owner: "the same zip file as we had till now for
+    each bookmark but that folder should also contain the logs", "the less clicking I have to do the better").
+    `starview/bookmark_logs.py`, starviewd action `bookmark_logs` {times: [unix ms]} -> for each bookmark the
+    one-minute segments from 90 s before it to 15 s after (a segment's end = its log file's time, as replay takes it),
+    rlog, else qlog, from /data/media/0/realdata: {name "<route>--<n>--rlog.zst", path, size}. The tablet downloads
+    them through the files API (/fs/get) into that bookmark's folder in the zip. Refused while openpilot is started
+    (`carOn`): the download shares the USB hub with the eGPU (fork history 28); the tablet then exports as before and
+    makes a second zip with the logs by itself once the car is off. Read-only (no params resend). Not from the USB
+    stick copy (it is only mounted while the archive copies). The app side: StarView 2.96.0 (`BookmarkLogs.kt`,
+    starview-data branch `bookmark-logs`, waits for the owner's OK). Tests: `starview/tests/test_bookmark_logs.py`.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

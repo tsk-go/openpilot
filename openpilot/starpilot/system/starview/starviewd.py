@@ -63,7 +63,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.system.starview import border_cues, compat, confidence, doorbelt, encoder_restart, live_hold, offline as offline_mode, pairing, replay
-from openpilot.starpilot.system.starview import torque_scale
+from openpilot.starpilot.system.starview import bookmark_logs, torque_scale
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -2403,6 +2403,10 @@ class Hub:
         return self._wipe(req)
       if act == "auto_wipers":   # {"op": "status" | "set", mode?, sens?, rear?, stopSlow?, hwyFast?, max?, tap?}
         return self._auto_wipers(req)
+      if act == "bookmark_logs":  # {"times": [unix ms]}: the log pieces around each bookmark (bookmark_logs.py)
+        if self.started:
+          return {"ok": False, "carOn": True, "error": "The logs come once the car is off."}
+        return bookmark_logs.find(req.get("times"))
       return {"ok": False, "error": f"unknown action {act}"}
     except Exception as e:
       cloudlog.exception("starview: control")
@@ -2487,7 +2491,7 @@ async def _action(ws, hub, c, req):
   except Exception as e:
     cloudlog.warning(f"starview: action {req.get('action')}: {e}")
   if req.get("action") in ("nav_state", "nav_list", "nav_search", "nav_category", "nav_tiles", "nav_relay", "software_status",
-                           "nav_share_parse") or (req.get("action") == "nav_google" and req.get("op", "status") != "set"):
+                           "nav_share_parse", "bookmark_logs") or (req.get("action") == "nav_google" and req.get("op", "status") != "set"):
     return   # reads only: no params resend (the map asks every 2 s, the search on every keystroke)
   hub.invalidate_params_snapshot()
   c.force_params = True
