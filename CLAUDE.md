@@ -1382,6 +1382,27 @@ Paths are under `openpilot/` unless noted.
     route / signal. Simulated: no route, the 18:46 shape ends at 88 degrees (63 alone); the 12:33 crawl (1.5 m/s, the
     model letting go 35 degrees in) at 81 (39 alone). Risk: an angled street (60 degrees) is held ~10 degrees past;
     a signal turn into a driveway too - the driver's steering or brake ends it. Tests: 18.
+    Patch 115 (Dec 17 evening; the owner's 19:01 left turn from a red light, AOL steering, him on the pedals, Finish turns
+    off: "It gave up two times in the middle of a turn"; then "anything that can make it work ... it shouldn't be related
+    to the tablet"). The logs (the first bookmark zip with the comma's logs inside) showed three hold-backs: (1) the
+    model's own planned path (modelV2.position) bends far more than its steering ask in every logged turn - at the first
+    give-up plan 0.115 / m against an ask of 0.028 (the model halved its push in one frame, the van at 2.6 mph, 1 degree
+    turned), at the second 0.147 against 0.086 (the wheel overshot to 264 degrees, the torque reversed, and with the
+    rate limits it sat near zero for a second while the wheel spun back to 160); the same at 12:31 (0.109 / 0.042) and
+    12:34 (0.118 / 0.027); (2) Finish turns ended on the brake (he brakes into turns) and on the steering's one-frame
+    "pressed" readings while the wheel spins fast (four 20 ms blips in that turn); (3) its floor began only at 20 degrees
+    turned. Now: the floor is also the plan's curve (upstream's `_plan_dual_probe` 1.3 s ahead, 4 - 14 m and 3 m beyond,
+    as its Ioniq 6 turn lead uses it) x 0.85, at most 0.15 / m, smoothed 0.2 s, from the turn desire on and through the
+    turn, only toward the turn, from a plan reaching 7 m, not before the turn while the model steers the other way; the
+    corner's angle no longer ends it while the plan still turns (a 120-degree corner is followed); the brake doesn't end
+    it; the driver's steering only when held 0.25 s; the floor of the curve followed begins at 20 degrees turned or the
+    wheel 90 degrees toward the turn. The hook moved after upstream's creep-turn correction, onto the modelV2 modeld
+    sends (`turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)`), so the model's prev_action stays its own.
+    Replayed open loop on the 19:01 turn: give-up 1 asked 0.104 instead of 0.028, give-up 2 0.123 instead of 0.086, the
+    turn-in half a second sooner, ended by his hand at 58.4; on the 12:28 - 12:36 drive it acts only in the turns
+    (the good 12:36 right turn: 0.083 instead of 0.058 at 9 mph, done at 102 degrees). Same switch, still default OFF.
+    Tests: 24 (the plan followed, a 120-degree corner, the plan only toward the turn and from 7 m, the wheel turned in
+    hard, the brake and blips, the probe's sign, the hook after the creep correction).
 
 65. A red light before the route's last turn is not arriving (patch 112, Dec 17; the same drive: waiting at a red light
     15 m before the last turn, the destination 27 m on). Upstream counts stopped within 100 m of the destination

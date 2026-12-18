@@ -785,7 +785,6 @@ def main(demo=False):
         action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
       filter_action(action, prev_action, v_ego, steering_smoothing)
       turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns
-      turn_finish.update(action, v_ego, desire, sm)  # fork: finish route turns
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
@@ -807,6 +806,7 @@ def main(demo=False):
           creep_turn_state = 0.
       else:
         creep_turn_state = 0.
+      turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: finish turns (after the creep correction)
 
       desire_state = modelv2_send.modelV2.meta.desireState
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]

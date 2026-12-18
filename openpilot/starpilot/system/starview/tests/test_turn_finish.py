@@ -1,6 +1,7 @@
-"""Finish turns (patches 109, 114): in a turn (a route turn or one signalled without a route), the curve the van was following is a floor for the model's curve
-until the van has turned as far as the route's corner, so the model straightening early doesn't leave the turn half
-done. Off by default; route turns only."""
+"""Finish turns (patches 109, 114, 115): in a turn (a route turn or one signalled without a route) the curve the van was
+following, and the curve of the model's own planned path, are a floor for the model's curve until the van has turned as
+far as the corner, so the model asking too little or straightening early doesn't leave the turn half done. Off by
+default."""
 import json
 import math
 from pathlib import Path
@@ -93,6 +94,27 @@ def test_which_route_turns_count(tmp_path):
 
 # --- modeld's side: a van following the curve ---
 
+def msg(curve, plan_k=0.0, reach=40.0):
+  """modelV2 as modeld sends it: the action's curve, and a planned path bending `plan_k` / m (right +) through 90
+  degrees, then straight (openpilot's frame: x ahead, y to the right)."""
+  m = log.ModelDataV2.new_message()
+  m.action.desiredCurvature = curve
+  xs, ys = [], []
+  arc = math.pi / 2 / abs(plan_k) if plan_k else 0.0
+  for i in range(33):
+    d = reach * i / 32
+    if not plan_k:
+      x, y = d, 0.0
+    elif d <= arc:
+      x, y = math.sin(plan_k * d) / plan_k, (1 - math.cos(plan_k * d)) / plan_k
+    else:
+      x, y = 1 / abs(plan_k), math.copysign(1 / abs(plan_k) + d - arc, plan_k)
+    xs.append(x)
+    ys.append(y)
+  m.position.x, m.position.y = xs, ys
+  return m
+
+
 class Van:
   """At 4 m/s; the curve follows the asked one with a 0.25 s lag (the wheel and the EPS); controlsd's curvature is the
   van's; turned = degrees toward the turn."""
@@ -130,7 +152,7 @@ def model_ask(van, phase, *, lets_go_at=52., finish_at=78.):
 
 
 def drive(tmp_path, *, on=True, side=-1.0, desire=LEFT, angle=-90., lets_go_at=52., finish_at=78., seconds=10.,
-          route=True, cp=None, events=None, during=None):
+          route=True, cp=None, events=None, during=None, plan=None, model=None, keep_desire=False):
   clock = [10**9]
   on_path = tmp_path / "turn_finish_on"
   if on:
@@ -146,10 +168,11 @@ def drive(tmp_path, *, on=True, side=-1.0, desire=LEFT, angle=-90., lets_go_at=5
   while phase["t"] < seconds:
     if during is not None:
       during(phase["t"], van)
-    ask = model_ask(van, phase, lets_go_at=lets_go_at, finish_at=finish_at)
-    action = log.ModelDataV2.Action.new_message(desiredCurvature=side * ask)
-    finish.update(action, van.v, desire if ask > 0 or phase["t"] < 2.0 else NONE, van.sm())
-    van.step(action.desiredCurvature)
+    ask = model_ask(van, phase, lets_go_at=lets_go_at, finish_at=finish_at) if model is None else model(phase["t"], van)
+    m = msg(side * ask, side * plan(phase["t"], van) if plan is not None else 0.0)
+    want = desire if (ask > 0 or phase["t"] < 2.0 or keep_desire) else NONE
+    finish.update(m, van.v, want, van.sm())
+    van.step(m.action.desiredCurvature)
     clock[0] += int(tf.DT * 1e9)
     phase["t"] += tf.DT
   return finish, van
@@ -212,10 +235,25 @@ def test_the_driver_ends_it(tmp_path):
   assert not finish.side and van.turned < 72
   assert [kw["why"] for _, kw in events if kw["what"] == "end"] == ["driver steering"]
 
+
+def test_the_brake_and_the_steerings_blips_dont_end_it(tmp_path):
+  """Patch 115: the owner brakes into turns, and the wheel spinning fast reads "pressed" for a frame now and then (four
+  20 ms blips in the 19:01 turn). Neither ends it; the driver's steering held a quarter of a second does."""
   def brake(t, van):
     van.brake = 4.0 <= t
   finish, van = drive(tmp_path, during=brake)
-  assert not finish.side and van.turned < 72
+  assert 84 <= van.turned <= 95 and finish.lifts > 0
+
+  def blips(t, van):
+    van.pressed = 3.0 <= t and round(t / tf.DT) % 10 == 0          # one frame in ten
+  finish, van = drive(tmp_path, during=blips)
+  assert 84 <= van.turned <= 95 and finish.lifts > 0
+
+  def short_hold(t, van):
+    van.pressed = 4.0 <= t < 4.2
+  finish, van = drive(tmp_path, during=short_hold, events=(events := []))
+  assert 84 <= van.turned <= 95
+  assert "driver steering" not in [kw.get("why") for _, kw in events]
 
 
 def test_never_starts_in_the_middle_of_a_turn(tmp_path):
@@ -227,10 +265,10 @@ def test_never_starts_in_the_middle_of_a_turn(tmp_path):
                          clock=lambda: 10**9)
   van = Van(-1.0)
   van.k = -0.03                                                   # about 90 degrees of wheel to the left
-  finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), 4.0, LEFT, van.sm())
+  finish.update(msg(-0.05), 4.0, LEFT, van.sm())
   assert not finish.side
   van.k = 0.0
-  finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), 4.0, LEFT, van.sm())
+  finish.update(msg(-0.05), 4.0, LEFT, van.sm())
   assert finish.side == -1.0 and finish.target == 90.
 
 
@@ -242,21 +280,21 @@ def test_a_desire_that_never_turns_ends_it_and_a_turn_done_rests_5_s(tmp_path):
                          clock=lambda: clock[0])
   van = Van(-1.0)
   for i in range(80):                                             # 1 s with the desire, 3 s without, never turning
-    finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=0.0), 4.0, LEFT if i < 20 else NONE, van.sm())
+    finish.update(msg(0.0), 4.0, LEFT if i < 20 else NONE, van.sm())
     clock[0] += int(tf.DT * 1e9)
   assert not finish.side and finish.lifts == 0
   finish = tf.TurnFinish(_cp(), live=False, on_path=str(on), route_path=_route_file(tmp_path, t=10**9),
                          clock=lambda: clock[0])
   van = Van(-1.0)
-  finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), 4.0, LEFT, van.sm())
+  finish.update(msg(-0.05), 4.0, LEFT, van.sm())
   finish.heading = 30.
   finish._end("done")
   clock[0] += 10**9
-  finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), 4.0, LEFT, van.sm())
+  finish.update(msg(-0.05), 4.0, LEFT, van.sm())
   assert not finish.side                                          # within 5 s
   clock[0] += 5 * 10**9
   Path(finish.route_path).write_text(json.dumps({"t": clock[0], "dist": 20., "angle": -90., "mod": "left"}))
-  finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), 4.0, LEFT, van.sm())
+  finish.update(msg(-0.05), 4.0, LEFT, van.sm())
   assert finish.side == -1.0
 
 
@@ -267,10 +305,10 @@ def test_ends_on_other_desires_speed_and_steering_off(tmp_path):
     finish = tf.TurnFinish(_cp(), live=False, on_path=str(on), route_path=_route_file(tmp_path, t=10**9),
                            clock=lambda: 10**9)
     van = Van(-1.0)
-    finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), 4.0, LEFT, van.sm())
+    finish.update(msg(-0.05), 4.0, LEFT, van.sm())
     assert finish.side
     sm, desire, v = change(van.sm())
-    finish.update(log.ModelDataV2.Action.new_message(desiredCurvature=-0.05), v, desire, sm)
+    finish.update(msg(-0.05), v, desire, sm)
     return finish.side
   assert not run(lambda sm: (sm, log.Desire.laneChangeLeft, 4.0))
   assert not run(lambda sm: (sm, LEFT, 21 * 0.44704))
@@ -288,11 +326,11 @@ def test_a_long_turn_fades_out_after_12_s(tmp_path):
   van = Van(-1.0, v=0.4)
   floors = []
   for i in range(int(30 / tf.DT)):
-    ask = 0.083 if i < 400 else 0.01
-    action = log.ModelDataV2.Action.new_message(desiredCurvature=-ask)
-    finish.update(action, van.v, LEFT, van.sm())
+    ask = 0.083 if i < 150 else 0.01                              # (the wheel past 90 degrees begins it at once)
+    m = msg(-ask)
+    finish.update(m, van.v, LEFT, van.sm())
     floors.append(finish.last_floor)
-    van.step(action.desiredCurvature)
+    van.step(m.action.desiredCurvature)
     clock[0] += int(tf.DT * 1e9)
   assert not finish.side and max(floors) > 0.05 and floors[-1] == 0.
 
@@ -359,8 +397,11 @@ def test_the_hooks_are_in_place():
   assert "from openpilot.starpilot.system.starview.turn_finish import TurnFinish  # fork" in modeld
   assert "  turn_finish = TurnFinish(CP, log_event=cloudlog.event)  # fork\n" in modeld
   assert ("      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns\n" +
-          "      turn_finish.update(action, v_ego, desire, sm)  # fork: finish route turns\n" +
-          "      prev_action = action\n") in modeld
+          "      prev_action = action\n") in modeld                      # the model's prev_action never gets the floor
+  assert ("      else:\n        creep_turn_state = 0.\n" +
+          "      turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: finish turns (after the creep correction)\n" +
+          "\n      desire_state = modelv2_send.modelV2.meta.desireState\n") in modeld
+  assert modeld.count("turn_finish.update(") == 1
   runtime = (OPENPILOT / "starpilot/navigation/runtime.py").read_text()
   assert "from openpilot.starpilot.system.starview import turn_finish  # fork" in runtime
   assert ("    progress = nav_rtk.progress(self, progress, now_ns)  # fork\n" +
@@ -368,3 +409,94 @@ def test_the_hooks_are_in_place():
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_finish.rows(self, configurable))  # fork\n" in owner
   assert "      return turn_finish.apply(self, request)  # fork\n" in owner
+
+
+# --- patch 115: the model's own planned path ---
+
+def test_upstreams_plan_probe_reads_our_paths():
+  """upstream's dual probe: right positive like openpilot's curve; a straight plan 0; a short one is no plan."""
+  from openpilot.starpilot.lateral.model_turn_assist import _plan_dual_probe, get_plan_reach
+  assert _plan_dual_probe(msg(0., 0.10), 4., 7.) == pytest.approx(0.10, rel=0.05)
+  assert _plan_dual_probe(msg(0., -0.10), 4., 7.) == pytest.approx(-0.10, rel=0.05)
+  assert _plan_dual_probe(msg(0., 0.), 4., 7.) == 0.
+  assert get_plan_reach(msg(0., 0.10)) == pytest.approx(10., abs=0.1) and get_plan_reach(msg(0., 0.)) == 40.
+
+
+def _asks_less(t, van):
+  """The model's ask at 40 % of its plan's curve (the Dec 17 turns: 0.028 against 0.115, 0.042 against 0.109)."""
+  return 0.04 if t >= 1.0 and van.turned < 88 else 0.0
+
+
+def _plan_turn(t, van, k=0.10, until=85.):
+  return k if t >= 1.0 and van.turned < until else 0.0
+
+
+def test_the_models_own_plan_is_followed(tmp_path):
+  """The model plans a 10 m radius corner but asks for a 25 m one: alone the van takes over 8 s to come 80 degrees
+  round; with the plan as the floor (x 0.85) under 6 s, and it lets go as the plan straightens."""
+  def run(on):
+    times = {}
+    def note(t, van):
+      times["kmax"] = max(times.get("kmax", 0.), -van.k)
+      if van.turned >= 80 and "t80" not in times:
+        times["t80"] = t
+    finish, van = drive(tmp_path, on=on, route=False, model=_asks_less, plan=_plan_turn, keep_desire=True, seconds=8.,
+                        during=note, events=(events := []))
+    return finish, van, times, events
+  _, alone, t_alone, _ = run(False)
+  finish, van, t_with, events = run(True)
+  assert t_with["t80"] < 6.0 and t_alone.get("t80", 99.) > t_with["t80"] + 3.0   # 4 m/s: ~20 degrees a second
+  assert 82 <= van.turned <= 100 and finish.lifts > 0
+  hold = next(kw for _, kw in events if kw["what"] == "hold")
+  assert hold["source"] == "plan" and hold["floor"] > hold["model"] == pytest.approx(0.04, abs=0.001)
+  assert t_with["kmax"] == pytest.approx(0.085, abs=0.006) and t_alone["kmax"] == pytest.approx(0.04, abs=0.002)
+
+
+def test_a_sharper_corner_than_assumed_is_followed_by_the_plan(tmp_path):
+  """A 120-degree corner signalled without a route (the 12:34 turn's shape): the plan keeps bending past the assumed
+  85 degrees and the floor goes with it to the end."""
+  def plan(t, van):
+    return _plan_turn(t, van, until=115.)
+  def ask(t, van):
+    return 0.04 if t >= 1.0 and van.turned < 118 else 0.0
+  finish, van = drive(tmp_path, route=False, model=ask, plan=plan, keep_desire=True, seconds=10.)
+  assert 112 <= van.turned <= 130
+
+
+def test_the_plan_only_toward_the_turn_and_only_a_real_one(tmp_path):
+  """A plan bending the other way, one too short to read (under 7 m ahead), or the model steering the other way before
+  the turn begins: nothing from the plan."""
+  away = drive(tmp_path, route=False, model=_asks_less, plan=lambda t, van: -0.10, keep_desire=True, seconds=3.)[0]
+  assert away.lifts == 0
+  on = tmp_path / "on"
+  on.write_text("on\n")
+  finish = tf.TurnFinish(_cp(), live=False, on_path=str(on), route_path=str(tmp_path / "none.json"), clock=lambda: 10**9)
+  van = Van(-1.0)
+  for curve, plan_k, reach in ((-0.02, -0.10, 6.0), (0.01, -0.10, 40.)):   # short plan; the model steering right
+    finish._end("reset")
+    m = msg(curve, plan_k, reach)
+    for _ in range(3):
+      finish.update(m, 4.0, LEFT, van.sm())
+    assert finish.last_floor == 0. and m.action.desiredCurvature == pytest.approx(curve)
+
+
+def test_the_wheel_turned_in_hard_begins_the_floor(tmp_path):
+  """19:01:51 in miniature: crawling at 1.15 m/s, the wheel already 110 degrees in but the van barely turned (1
+  degree), the model halves its ask. The curve it was on holds (before patch 115 nothing until 20 degrees turned)."""
+  on = tmp_path / "on"
+  on.write_text("on\n")
+  clock = [10**9]
+  finish = tf.TurnFinish(_cp(), live=False, on_path=str(on), route_path=str(tmp_path / "none.json"),
+                         clock=lambda: clock[0])
+  van = Van(-1.0, v=1.15)
+  asks = []
+  for i in range(80):
+    t = i * tf.DT
+    ask = 0.0 if t < 0.5 else (0.08 if t < 2.0 else 0.02)        # into the turn, then let go of half and more
+    m = msg(-ask)
+    finish.update(m, van.v, LEFT, van.sm())
+    asks.append(-m.action.desiredCurvature)
+    van.step(m.action.desiredCurvature)
+    clock[0] += int(tf.DT * 1e9)
+  assert van.turned < 20                                          # barely round at 1.15 m/s
+  assert min(asks[45:]) > 0.05                                    # held near the curve it was on, not the 0.02 asked
