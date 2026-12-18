@@ -11,8 +11,8 @@ is making, this keeps the curve the van was turning on until the van points down
   instruction's maneuver, written to /dev/shm/starview_route_turn.json (only while the switch is on). Only left / right
   / sharp turns of 45 - 165 degrees on the side of the turn desire, the maneuver within 150 m.
 - modeld (`TurnFinish.update`; since patch 115 on the message modeld sends, after upstream's creep-turn correction): from the turn desire on, how far the van
-  has turned comes from controlsd's curvature (from the wheel) x speed. Once it has turned 20 degrees, the curve it was
-  following (its largest, smoothed over 0.3 s) is a floor for the model's curve toward the turn - the model may ask
+  has turned comes from controlsd's curvature (from the wheel) x speed. Until patch 116 (below): once it had turned 20
+  degrees, the curve it was following (its largest, smoothed over 0.3 s) was a floor for the model's curve toward the turn - the model may ask
   for more, never less - in full until 15 degrees before the corner's angle, then fading out by 5 degrees before it,
   where the model's own straightening finishes the turn.
 - Ends at once when the driver steers (held 0.25 s since patch 115; the brake ended it too before that), steering
@@ -47,6 +47,23 @@ tablet"). Three things held it back, and one runs through every logged turn:
 And it is applied to the message modeld sends, after upstream's creep-turn correction, instead of the model's own
 action: the model's prev_action input stays its own (upstream's own turn helpers never feed back either).
 
+Patch 116 (Dec 17 night; the owner's first drive with Finish turns on, 20:51 and 20:53, both near misses: "it almost
+drove onto the sidewalk into the pole", "almost drove me into a car. Parked car"). Both came from the floor of the curve
+followed (patch 109): it held the tightest curve the van had reached even after the model's own plan had left it.
+20:51: the model turned right about 23 m before the route's corner (the route said so at the driver's take-over), the
+wheel reached 96 degrees (the turn "begun" by patch 115's wheel rule), then the model's plan went straight (0.000 /
+m: that was no street), and the floor held 0.036 / m for 1.5 s toward the curb until the owner steered. 20:53: a full
+104-degree right turn, but as the plan eased out of it (0.148 -> 0.105 -> 0.076 / m) the floor kept the 0.17 - 0.19 /
+m it had reached, too tight toward the parked cars, until the owner braked. Now:
+- No floor of the curve followed at all: the floor is only the plan's (0.85 x, as patch 115), so it never asks for
+  more than the model's own path; it eases as the plan eases and is gone when the plan goes straight.
+- Only once the turn has begun (20 degrees turned, or the wheel 90 degrees toward it); nothing on the way in - the
+  model's own turn-in is left alone.
+- On a route, nothing while the route's corner is more than `CORNER_NEAR_M` (20 m) ahead: the instruction's distance,
+  read twice a second and counted down with the speed between reads; once the instruction moves on (a different
+  maneuver, its distance jumping up, or no fresh route) the corner is behind and the floor may follow the plan.
+The rest is as before (the ends, the driver's steering, the corner's angle for "done", the 12 s fade).
+
 openpilot's curvature is positive to the right (turn_curve.SIDES). Galaxy's switch "Finish turns" (was "Finish route turns") (Driving
 controls, under "Start the turn when pulling away"), default OFF: On is the file /data/starview/turn_finish_on, looked
 at once a second. Logs `starview.turn_finish` start / hold / end in the rlog.
@@ -64,10 +81,9 @@ from openpilot.starpilot.system.starview import turn_curve
 
 KEY = "starview:turn_finish"
 LABEL = "Finish turns"
-REASON = ("In a turn openpilot is making, steers at least most of the curve of the path the driving model itself plans " +
-          "(it often asks for less), and keeps the curve until the van points down the new street: on your route to the " +
-          "corner's own angle, in a turn you signal yourself to about 85 degrees or as far as the plan still turns. " +
-          "Braking doesn't stop it; holding the wheel does. Takes effect within a second.")
+REASON = ("Once openpilot is in a turn (on your route, at the corner itself), steers at least most of the curve of the " +
+          "path the driving model itself plans - it often asks for less - and never more than that path: it eases out " +
+          "with the plan. Braking doesn't stop it; holding the wheel does. Takes effect within a second.")
 ON_FILE = "/data/starview/turn_finish_on"
 ROUTE_FILE = "/dev/shm/starview_route_turn.json"
 
@@ -82,11 +98,9 @@ SIGNAL_ANGLE = 85.0           # a turn without a route turn on its side: most st
 NEAR_M, FAR_M = 10.0, 40.0    # the route's direction this far before / after the maneuver
 TURN_MODIFIERS = ("left", "right", "sharpLeft", "sharpRight")
 START_DEG = 20.0              # turned this far: the floor begins
-HOLD_TO_DEG = 15.0            # in full until this far from the corner's angle
-DONE_DEG = 5.0                # ... fading out by this far from it: done
-MIN_CURVE = 0.02              # 1/m (a 50 m radius): smaller is no street corner
-MAX_CURVE = 0.25
-SMOOTH_S = 0.3
+DONE_DEG = 5.0                # this far from the corner's angle and the plan asks no more: done
+CORNER_NEAR_M = 20.0          # a route turn: no floor while its corner is farther ahead than this (patch 116)
+NEW_MANEUVER_M = 15.0         # the route's distance jumping up this much: the next maneuver, this corner is behind
 MAX_TURNING_S = 12.0
 FADE_S = 0.5
 NO_TURN_S = 2.0
@@ -101,7 +115,6 @@ PLAN_SCALE = 0.85             # upstream's TURN_LEAD_SCALE
 PLAN_CAP = 0.15               # 1/m (a 6.7 m radius; the Sienna's full lock is ~0.2)
 PLAN_REACH_MIN = 7.0          # upstream's CURVATURE_HOLD_REACH_MIN
 PLAN_SMOOTH_S = 0.2
-MODEL_OPPOSE = 0.003          # upstream's TURN_LEAD_MODEL_OPPOSE
 MAX_TURN_DEG = 180.0
 DRIVE = turn_curve.DRIVE
 SIDES = turn_curve.SIDES      # the sign of a curve toward the turn: left -1, right +1
@@ -217,8 +230,6 @@ class TurnFinish:
     self.desire = log.Desire.none
     self.target = 0.0                 # the corner's angle, degrees
     self.heading = 0.0                # turned so far, degrees toward the turn
-    self.smooth = 0.0
-    self.peak = 0.0
     self.turning_s = 0.0
     self.no_desire_s = 0.0
     self.fade = 1.0
@@ -227,6 +238,11 @@ class TurnFinish:
     self.press_s = 0.0
     self.begun = False
     self.plan = 0.0                   # the plan's curve toward the turn, smoothed
+    self.route = False                # a route turn (its corner's distance is known)
+    self.corner_m = 0.0               # the route's corner this far ahead (counted down between reads)
+    self._corner_read_m = 0.0
+    self._corner_read_ns = 0
+    self.passed = True                # the route's corner is behind (or there is no route): the floor may follow the plan
     self._last_ns = None
 
   def _run(self):
@@ -263,9 +279,28 @@ class TurnFinish:
     self._reset()
     self.side, self.desire = SIDES[desire], desire
     self.target = abs(turn[0]) if route else SIGNAL_ANGLE
+    self.route, self.passed = route, not route
+    self.corner_m = self._corner_read_m = turn[1] if route else 0.0
+    self._corner_read_ns = now_ns
     self._last_ns = now_ns
     self._event("start", side="left" if self.side < 0 else "right", target=round(self.target, 1),
                 source="route" if route else "signal", dist=round(turn[1], 1) if route else None)
+
+  def _corner_near(self, now_ns: int, v: float, dt: float) -> bool:
+    """A route turn: is its corner within CORNER_NEAR_M (or behind)? The instruction's distance twice a second, counted
+    down with the speed in between; the instruction moving on (another maneuver or side, its distance jumping up, no
+    fresh route) means the corner is behind. Without a route: always."""
+    if not self.route or self.passed:
+      return True
+    self.corner_m -= v * dt
+    if now_ns - self._corner_read_ns >= ROUTE_READ_NS:
+      self._corner_read_ns = now_ns
+      turn = read_route_turn(now_ns, self.route_path)
+      if turn is None or turn[0] * self.side <= 0 or turn[1] > self._corner_read_m + NEW_MANEUVER_M:
+        self.passed = True
+        return True
+      self.corner_m = self._corner_read_m = turn[1]
+    return self.corner_m <= CORNER_NEAR_M
 
   def _plan_curve(self, model, v: float) -> float:
     """The plan's curve toward the turn (upstream's dual probe 1.3 s ahead), 0 when it bends the other way or is short."""
@@ -313,8 +348,7 @@ class TurnFinish:
       if not (math.isfinite(toward) and math.isfinite(v) and math.isfinite(wheel)):
         return self._end("data")
       self.heading += math.degrees(toward * v * dt)
-      a = min(dt / SMOOTH_S, 1.0)
-      self.smooth += a * (toward - self.smooth)
+      near = self._corner_near(now, v, dt)
       plan = self._plan_curve(model, v) if (desire in SIDES or self.begun) else 0.0
       self.plan += min(dt / PLAN_SMOOTH_S, 1.0) * (plan - self.plan)
       if not self.begun:
@@ -328,7 +362,6 @@ class TurnFinish:
         return self._end("done")
       if self.begun:
         self.turning_s += dt
-        self.peak = min(max(self.peak, self.smooth), MAX_CURVE)
         if self.turning_s >= MAX_TURNING_S and not self.fading:
           self.fading = True
       if self.fading:
@@ -339,20 +372,16 @@ class TurnFinish:
       if not math.isfinite(model_k):
         return
       remaining = self.target - self.heading
-      peak_floor = 0.0
-      if self.begun and self.peak >= MIN_CURVE and remaining > DONE_DEG:
-        peak_floor = self.peak * min(1.0, (remaining - DONE_DEG) / (HOLD_TO_DEG - DONE_DEG))
-      plan_floor = min(PLAN_SCALE * self.plan, PLAN_CAP) if v >= MIN_SPEED else 0.0
-      if not self.begun and model_k < -MODEL_OPPOSE:
-        plan_floor = 0.0                                  # the model steering the other way before the turn: its call
+      # patch 116: only the plan's floor, only once the turn has begun, on a route only at its corner
+      plan_floor = min(PLAN_SCALE * self.plan, PLAN_CAP) if (v >= MIN_SPEED and self.begun and near) else 0.0
       if self.begun and remaining <= DONE_DEG and plan_floor <= max(model_k, 0.0):
         return self._end("done")                          # the corner's angle reached and the plan asks no more
-      floor = max(peak_floor, plan_floor) * self.fade
+      floor = plan_floor * self.fade
       if floor > 0.0 and model_k < floor:
         if not self.holding:
           self.holding = True
           self._event("hold", heading=round(self.heading, 1), model=round(model_k, 4), floor=round(floor, 4),
-                      source="plan" if plan_floor >= peak_floor else "peak", v=round(v, 2))
+                      source="plan", v=round(v, 2), corner_m=None if self.passed else round(self.corner_m, 1))
         self.lifts += 1
         self.last_floor = floor
         action.desiredCurvature = float(self.side * floor)

@@ -1,7 +1,7 @@
-"""Finish turns (patches 109, 114, 115): in a turn (a route turn or one signalled without a route) the curve the van was
-following, and the curve of the model's own planned path, are a floor for the model's curve until the van has turned as
-far as the corner, so the model asking too little or straightening early doesn't leave the turn half done. Off by
-default."""
+"""Finish turns (patches 109, 114 - 116): in a turn (a route turn or one signalled without a route) the curve of the
+model's own planned path (x 0.85) is a floor for the model's curve once the turn has begun - on a route only at its
+corner - so the model asking less than its own path doesn't leave the turn half done; it never asks more than that
+path and eases out with it (patch 116: no floor of the curve followed any more). Off by default."""
 import json
 import math
 from pathlib import Path
@@ -152,7 +152,11 @@ def model_ask(van, phase, *, lets_go_at=52., finish_at=78.):
 
 
 def drive(tmp_path, *, on=True, side=-1.0, desire=LEFT, angle=-90., lets_go_at=52., finish_at=78., seconds=10.,
-          route=True, cp=None, events=None, during=None, plan=None, model=None, keep_desire=False):
+          route=True, cp=None, events=None, during=None, plan=None, model=None, keep_desire=False, corner_m=None,
+          record=None):
+  """`corner_m`: the route's corner this far ahead at the start, the route file rewritten 4 times a second as the van
+  drives (a different maneuver once 5 m past it), as navigation does. `record`: a list getting (t, model's ask, plan,
+  asked, the corner's distance) toward the turn every frame."""
   clock = [10**9]
   on_path = tmp_path / "turn_finish_on"
   if on:
@@ -165,28 +169,54 @@ def drive(tmp_path, *, on=True, side=-1.0, desire=LEFT, angle=-90., lets_go_at=5
                          clock=lambda: clock[0])
   van = Van(side)
   phase = {"t": 0.0}
+  travelled = 0.0
   while phase["t"] < seconds:
     if during is not None:
       during(phase["t"], van)
+    ahead = None
+    if corner_m is not None:
+      ahead = corner_m - travelled
+      if round(phase["t"] / tf.DT) % 5 == 0:
+        value = ({"t": clock[0], "dist": max(ahead, 0.), "angle": angle, "type": "turn", "mod": "left" if angle < 0 else "right"}
+                 if ahead > -5. else {"t": clock[0], "dist": 120., "angle": None, "type": "arrive", "mod": ""})
+        Path(route_path).write_text(json.dumps(value))
     ask = model_ask(van, phase, lets_go_at=lets_go_at, finish_at=finish_at) if model is None else model(phase["t"], van)
-    m = msg(side * ask, side * plan(phase["t"], van) if plan is not None else 0.0)
+    k_plan = plan(phase["t"], van) if plan is not None else 0.0
+    m = msg(side * ask, side * k_plan)
     want = desire if (ask > 0 or phase["t"] < 2.0 or keep_desire) else NONE
     finish.update(m, van.v, want, van.sm())
+    if record is not None:
+      record.append((phase["t"], ask, k_plan, m.action.desiredCurvature * side, ahead))
     van.step(m.action.desiredCurvature)
+    travelled += van.v * tf.DT
     clock[0] += int(tf.DT * 1e9)
     phase["t"] += tf.DT
   return finish, van
 
 
+def _corner_plan(until=85.):
+  """the model's own path: a corner (0.10 / m, a 10 m radius) from 2 s on, straight again at `until` degrees"""
+  return lambda t, van: 0.10 if t >= 2.0 and van.turned < until else 0.0
+
+
 def test_a_turn_the_model_lets_go_of_is_finished(tmp_path):
-  """The 18:46 shape: the model lets go 52 degrees into a 90-degree left turn. Alone the van ends ~25 degrees short;
-  with the floor it ends within a few degrees of the corner, and not past it."""
-  _, alone = drive(tmp_path, on=False)
-  finish, van = drive(tmp_path)
+  """The 18:46 shape: the model lets go 52 degrees into a 90-degree left turn while its own path still turns the
+  corner. Alone the van ends ~25 degrees short; following the plan it ends within a few degrees of the corner."""
+  _, alone = drive(tmp_path, on=False, plan=_corner_plan())
+  finish, van = drive(tmp_path, plan=_corner_plan())
   assert alone.turned < 72
   assert 84 <= van.turned <= 95 and finish.lifts > 0 and not finish.side          # done and let go
-  _, van = drive(tmp_path, side=1.0, desire=RIGHT, angle=90.)                      # the same to the right
+  _, van = drive(tmp_path, side=1.0, desire=RIGHT, angle=90., plan=_corner_plan())   # the same to the right
   assert 84 <= van.turned <= 95
+
+
+def test_nothing_is_held_once_the_plan_lets_go(tmp_path):
+  """Patch 116, 20:51 in miniature: the model and its own path both straighten 52 degrees in (that was no street).
+  Before, the floor of the curve followed held the turn toward the curb until the driver steered; now nothing."""
+  _, alone = drive(tmp_path, on=False, plan=_corner_plan(until=52.))
+  finish, van = drive(tmp_path, plan=_corner_plan(until=52.), record=(rec := []))
+  assert van.turned == pytest.approx(alone.turned, abs=4.)
+  assert all(asked <= max(ask, 0.85 * 0.10) + 1e-6 for _, ask, _, asked, _ in rec)
 
 
 def test_a_turn_the_model_finishes_is_left_alone(tmp_path):
@@ -195,9 +225,9 @@ def test_a_turn_the_model_finishes_is_left_alone(tmp_path):
   assert finish.lifts <= 2 and van.turned == pytest.approx(alone.turned, abs=1.)
 
 
-def test_the_corners_own_angle_decides(tmp_path):
-  """A 70-degree corner: held to 55, fading out by 65 - the van ends near 70, not at 90."""
-  _, van = drive(tmp_path, angle=-70., lets_go_at=40., finish_at=60.)
+def test_a_70_degree_corner_ends_with_its_plan(tmp_path):
+  """A 70-degree corner: the model lets go at 40 degrees, its path straightens at 66 - the van ends near 70, not at 90."""
+  _, van = drive(tmp_path, angle=-70., lets_go_at=40., finish_at=60., plan=_corner_plan(until=66.))
   assert 64 <= van.turned <= 76
 
 
@@ -209,21 +239,24 @@ def test_nothing_with_the_switch_off_or_on_another_car(tmp_path):
 
 def test_a_turn_without_a_route_is_finished_to_most_corners_angle(tmp_path):
   """Patch 114: no route (or the route's corner on the other side - the driver turning elsewhere): the corner is taken
-  as 85 degrees - held in full to 70, gone by 80, the model's own straightening finishes it."""
+  as 85 degrees for "done"; the floor follows the model's own path round it."""
   for kw in ({"route": False}, {"angle": 90.}):              # no route; the route's corner to the right, the turn left
-    _, alone = drive(tmp_path, on=False, **kw)
-    finish, van = drive(tmp_path, **kw)
+    _, alone = drive(tmp_path, on=False, plan=_corner_plan(), **kw)
+    finish, van = drive(tmp_path, plan=_corner_plan(), **kw)
     assert alone.turned < 72
-    assert 80 <= van.turned <= 92 and finish.lifts > 0 and not finish.side
+    assert 80 <= van.turned <= 95 and finish.lifts > 0 and not finish.side
 
 
 def test_the_right_turn_behind_a_car_the_model_unwound(tmp_path):
   """Dec 17, 12:33 in miniature: a right turn signalled without a route, crawling at 1 - 2 m/s behind a car; the model
-  let go about 35 degrees in (the wheel back from 110 to 45 degrees). With the floor the van keeps turning to ~80."""
+  let go about 35 degrees in (the wheel back from 110 to 45 degrees) while its path still turned. With the floor the van
+  keeps turning to ~80."""
   def crawl(t, van):
     van.v = 1.5
-  _, alone = drive(tmp_path, on=False, side=1.0, desire=RIGHT, route=False, lets_go_at=35., seconds=25., during=crawl)
-  finish, van = drive(tmp_path, side=1.0, desire=RIGHT, route=False, lets_go_at=35., seconds=25., during=crawl)
+  _, alone = drive(tmp_path, on=False, side=1.0, desire=RIGHT, route=False, lets_go_at=35., seconds=25., during=crawl,
+                   plan=_corner_plan())
+  finish, van = drive(tmp_path, side=1.0, desire=RIGHT, route=False, lets_go_at=35., seconds=25., during=crawl,
+                      plan=_corner_plan())
   assert alone.turned < 55
   assert 78 <= van.turned <= 92 and finish.lifts > 0
 
@@ -231,7 +264,7 @@ def test_the_right_turn_behind_a_car_the_model_unwound(tmp_path):
 def test_the_driver_ends_it(tmp_path):
   def steer(t, van):
     van.pressed = 4.0 <= t
-  finish, van = drive(tmp_path, during=steer, events=(events := []))
+  finish, van = drive(tmp_path, during=steer, events=(events := []), plan=_corner_plan())
   assert not finish.side and van.turned < 72
   assert [kw["why"] for _, kw in events if kw["what"] == "end"] == ["driver steering"]
 
@@ -241,17 +274,17 @@ def test_the_brake_and_the_steerings_blips_dont_end_it(tmp_path):
   20 ms blips in the 19:01 turn). Neither ends it; the driver's steering held a quarter of a second does."""
   def brake(t, van):
     van.brake = 4.0 <= t
-  finish, van = drive(tmp_path, during=brake)
+  finish, van = drive(tmp_path, during=brake, plan=_corner_plan())
   assert 84 <= van.turned <= 95 and finish.lifts > 0
 
   def blips(t, van):
     van.pressed = 3.0 <= t and round(t / tf.DT) % 10 == 0          # one frame in ten
-  finish, van = drive(tmp_path, during=blips)
+  finish, van = drive(tmp_path, during=blips, plan=_corner_plan())
   assert 84 <= van.turned <= 95 and finish.lifts > 0
 
   def short_hold(t, van):
     van.pressed = 4.0 <= t < 4.2
-  finish, van = drive(tmp_path, during=short_hold, events=(events := []))
+  finish, van = drive(tmp_path, during=short_hold, events=(events := []), plan=_corner_plan())
   assert 84 <= van.turned <= 95
   assert "driver steering" not in [kw.get("why") for _, kw in events]
 
@@ -327,7 +360,7 @@ def test_a_long_turn_fades_out_after_12_s(tmp_path):
   floors = []
   for i in range(int(30 / tf.DT)):
     ask = 0.083 if i < 150 else 0.01                              # (the wheel past 90 degrees begins it at once)
-    m = msg(-ask)
+    m = msg(-ask, -0.083)                                         # its path keeps turning
     finish.update(m, van.v, LEFT, van.sm())
     floors.append(finish.last_floor)
     van.step(m.action.desiredCurvature)
@@ -337,13 +370,13 @@ def test_a_long_turn_fades_out_after_12_s(tmp_path):
 
 def test_logs_start_hold_end(tmp_path):
   events = []
-  drive(tmp_path, events=events)
+  drive(tmp_path, events=events, plan=_corner_plan())
   whats = [kw["what"] for name, kw in events if name == "starview.turn_finish"]
   assert whats == ["start", "hold", "end"]
   start = next(kw for _, kw in events if kw["what"] == "start")
   assert start["side"] == "left" and start["target"] == 90. and start["source"] == "route"
   events = []
-  drive(tmp_path, events=events, route=False)
+  drive(tmp_path, events=events, route=False, plan=_corner_plan())
   start = next(kw for _, kw in events if kw["what"] == "start")
   assert start["source"] == "signal" and start["target"] == 85. and start["dist"] is None
   assert next(kw for _, kw in events if kw["what"] == "end")["why"] == "done"
@@ -433,7 +466,7 @@ def _plan_turn(t, van, k=0.10, until=85.):
 
 def test_the_models_own_plan_is_followed(tmp_path):
   """The model plans a 10 m radius corner but asks for a 25 m one: alone the van takes over 8 s to come 80 degrees
-  round; with the plan as the floor (x 0.85) under 6 s, and it lets go as the plan straightens."""
+  round; with the plan as the floor (x 0.85, from 20 degrees turned) under 7 s, and it lets go as the plan straightens."""
   def run(on):
     times = {}
     def note(t, van):
@@ -445,7 +478,7 @@ def test_the_models_own_plan_is_followed(tmp_path):
     return finish, van, times, events
   _, alone, t_alone, _ = run(False)
   finish, van, t_with, events = run(True)
-  assert t_with["t80"] < 6.0 and t_alone.get("t80", 99.) > t_with["t80"] + 3.0   # 4 m/s: ~20 degrees a second
+  assert t_with["t80"] < 7.0 and t_alone.get("t80", 99.) > t_with["t80"] + 2.0   # 4 m/s: ~20 degrees a second
   assert 82 <= van.turned <= 100 and finish.lifts > 0
   hold = next(kw for _, kw in events if kw["what"] == "hold")
   assert hold["source"] == "plan" and hold["floor"] > hold["model"] == pytest.approx(0.04, abs=0.001)
@@ -482,7 +515,8 @@ def test_the_plan_only_toward_the_turn_and_only_a_real_one(tmp_path):
 
 def test_the_wheel_turned_in_hard_begins_the_floor(tmp_path):
   """19:01:51 in miniature: crawling at 1.15 m/s, the wheel already 110 degrees in but the van barely turned (1
-  degree), the model halves its ask. The curve it was on holds (before patch 115 nothing until 20 degrees turned)."""
+  degree), the model halves its ask while its path still turns. The plan's floor holds (before patch 115 nothing until
+  20 degrees turned)."""
   on = tmp_path / "on"
   on.write_text("on\n")
   clock = [10**9]
@@ -493,10 +527,72 @@ def test_the_wheel_turned_in_hard_begins_the_floor(tmp_path):
   for i in range(80):
     t = i * tf.DT
     ask = 0.0 if t < 0.5 else (0.08 if t < 2.0 else 0.02)        # into the turn, then let go of half and more
-    m = msg(-ask)
+    m = msg(-ask, -0.10)                                          # its path: a 10 m radius corner
     finish.update(m, van.v, LEFT, van.sm())
     asks.append(-m.action.desiredCurvature)
     van.step(m.action.desiredCurvature)
     clock[0] += int(tf.DT * 1e9)
   assert van.turned < 20                                          # barely round at 1.15 m/s
   assert min(asks[45:]) > 0.05                                    # held near the curve it was on, not the 0.02 asked
+
+
+# --- patch 116: the owner's two near misses (Dec 17, 20:51 and 20:53) ---
+
+def test_nothing_on_the_way_in(tmp_path):
+  """The model's own turn-in is left alone: before the van has turned 20 degrees (or the wheel 90), no floor, however
+  much the plan bends."""
+  def gentle(t, van):                                             # 0.02 / m: the wheel ~62 degrees, under 90
+    return 0.02 if t >= 1.0 and van.turned < 88 else 0.0
+  finish, van = drive(tmp_path, route=False, model=gentle, plan=_plan_turn, keep_desire=True, seconds=10.,
+                      record=(rec := []))
+  lifted = [t for t, ask, _, asked, _ in rec if asked > ask + 1e-6]
+  assert lifted and lifted[0] > 4.0                               # 0.02 / m at 4 m/s: 20 degrees after ~4.5 s
+
+
+def test_a_route_turn_waits_for_its_corner(tmp_path):
+  """20:51 in miniature: the model turns in early, 40 m before the route's corner (a driveway), its plan bending with it.
+  Nothing from the floor while the corner is more than 20 m ahead; at the corner it follows the plan as before."""
+  finish, van = drive(tmp_path, side=1.0, desire=RIGHT, angle=90., model=_asks_less, plan=_plan_turn, keep_desire=True,
+                      seconds=12., corner_m=40., record=(rec := []))
+  early = [(t, ahead) for t, ask, _, asked, ahead in rec if asked > ask + 1e-6 and ahead > tf.CORNER_NEAR_M + 1.5]
+  assert early == []                                              # (1.5 m: counted down between reads at 4 m/s)
+  assert any(asked > ask + 1e-6 for _, ask, _, asked, ahead in rec if ahead <= tf.CORNER_NEAR_M)
+  assert finish.lifts > 0
+
+
+def test_past_the_corner_or_a_new_maneuver_the_floor_may_follow(tmp_path):
+  on = tmp_path / "on"
+  on.write_text("on\n")
+  clock = [10**9]
+  route = _route_file(tmp_path, angle=90., dist=15., mod="right", t=clock[0])
+  finish = tf.TurnFinish(_cp(), live=False, on_path=str(on), route_path=route, clock=lambda: clock[0])
+  van = Van(1.0)
+  finish.update(msg(0.0), 4.0, RIGHT, van.sm())
+  assert finish.side == 1.0 and finish.route and not finish.passed
+  clock[0] += 10**9
+  Path(route).write_text(json.dumps({"t": clock[0], "dist": 90., "angle": 85., "type": "turn", "mod": "right"}))
+  assert finish._corner_near(clock[0], 4.0, 0.05) and finish.passed          # the next right turn: this corner is behind
+  finish._end("reset")
+  Path(route).write_text(json.dumps({"t": clock[0], "dist": 60., "angle": 90., "type": "turn", "mod": "right"}))
+  finish._read_at = 0
+  finish.update(msg(0.0), 4.0, RIGHT, van.sm())
+  assert finish.side == 1.0 and not finish._corner_near(clock[0] + 10**9, 4.0, 0.05)   # 60 m ahead: not yet
+  clock[0] += 10 * 10**9                                                       # the route goes stale: no route, no gate
+  assert finish._corner_near(clock[0], 4.0, 0.05) and finish.passed
+
+
+def test_the_floor_never_asks_more_than_the_plan(tmp_path):
+  """20:53 in miniature: a right turn whose plan eases out of the corner (0.15 / m down to straight from 60 degrees on)
+  while the model asks little. The asked curve follows 0.85 x the plan down - never the tightest curve reached."""
+  def plan(t, van):
+    if t < 1.0:
+      return 0.0
+    return 0.15 if van.turned < 60 else max(0.0, 0.15 - 0.004 * (van.turned - 60))
+  def ask(t, van):
+    return 0.03 if t >= 1.0 and van.turned < 110 else 0.0
+  finish, van = drive(tmp_path, side=1.0, desire=RIGHT, angle=105., model=ask, plan=plan, keep_desire=True, seconds=12.,
+                      record=(rec := []))
+  for i, (t, a, _, asked, _) in enumerate(rec):
+    recent = max(p for _, _, p, _, _ in rec[max(0, i - 8):i + 1])           # the plan of the last 0.4 s (its smoothing)
+    assert asked <= max(a, 0.85 * recent) + 1e-4, (t, asked, recent)
+  assert finish.lifts > 0

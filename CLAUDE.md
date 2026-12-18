@@ -1403,6 +1403,21 @@ Paths are under `openpilot/` unless noted.
     (the good 12:36 right turn: 0.083 instead of 0.058 at 9 mph, done at 102 degrees). Same switch, still default OFF.
     Tests: 24 (the plan followed, a 120-degree corner, the plan only toward the turn and from 7 m, the wheel turned in
     hard, the brake and blips, the probe's sign, the hook after the creep correction).
+    Patch 116 (Dec 17 night; the owner's first drive with Finish turns on, two near misses: 20:51 "it almost drove onto
+    the sidewalk into the pole", 20:53 "almost drove me into a car. Parked car"; "Yes" to the fix). Both were the floor
+    of the curve followed (patch 109) holding the tightest curve reached after the model's own plan had left it.
+    20:51: the model turned right about 23 m before the route's corner (the route's distance at the take-over), the
+    wheel reached 96 degrees (begun by patch 115's wheel rule), the plan went straight (0.000 / m: no street there) and
+    the floor held 0.036 / m toward the curb for 1.5 s until the owner steered. 20:53: a full 104-degree right turn whose
+    plan eased out (0.148 -> 0.105 -> 0.076 / m) while the floor kept 0.17 - 0.19 / m, too tight toward the parked cars,
+    until the owner braked. Now no floor of the curve followed at all: the floor is only 0.85 x the plan (as patch 115),
+    only once the turn has begun (20 degrees turned or the wheel 90 degrees in; nothing on the way in), and on a route
+    only within `CORNER_NEAR_M` 20 m of its corner - the instruction's distance read twice a second and counted down with
+    the speed; the instruction moving on (another maneuver or side, its distance jumping up 15 m, no fresh route) means
+    the corner is behind. `hold` logs `corner_m`. Replayed open loop: at 20:51 the new floor adds nothing during that
+    hold; at 20:53 it asks at most 0.85 x the plan (0.12 -> 0.08 / m at the end, where the hold kept 0.17 - 0.19) and
+    nothing before the corner was 20 m ahead. Same switch, still default OFF. Tests: 29 (both near misses in miniature,
+    nothing on the way in, the corner's distance and a new maneuver, the old ones now with a plan to follow).
 
 65. A red light before the route's last turn is not arriving (patch 112, Dec 17; the same drive: waiting at a red light
     15 m before the last turn, the destination 27 m on). Upstream counts stopped within 100 m of the destination
