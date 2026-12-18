@@ -63,7 +63,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.system.starview import border_cues, compat, confidence, doorbelt, encoder_restart, live_hold, offline as offline_mode, pairing, replay
-from openpilot.starpilot.system.starview import bookmark_logs, torque_scale
+from openpilot.starpilot.system.starview import bookmark_logs, torque_scale, ui_export
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -1514,6 +1514,20 @@ class Hub:
     self.invalidate_params_snapshot()
     return ack
 
+  def _ui_export(self, req) -> dict:
+    """A drive's video with the comma's screen on it and only the pieces ticked on the tablet (ui_export.py, patch 117).
+    Parked only, like Galaxy's exports (the replay owner runs only offroad). Starting one pauses the tablet's own replay
+    (both would read the same drive at once); allow_record lets the tablet record its own screen (its exports of the
+    tablet's screen)."""
+    if self.started:
+      return {"ok": False, "carOn": True, "error": "Videos are made with the car off."}
+    ex = getattr(self, "ui_exports", None)
+    if ex is None:
+      ex = self.ui_exports = ui_export.Exports()
+    if req.get("op") == "start" and getattr(self, "replay", None) is not None and self.replay.active:
+      self.replay.control("pause")
+    return ex.action(req, adb=_adb)
+
   def _chestnut_display(self) -> dict:
     """The tablet's GPU icon the way the comma's own screen decides it (compat.chestnut_state): green driving on the
     big model, gray loading, orange "GPU!" when it fell back to the small model, and the reason when the comma has one."""
@@ -2407,6 +2421,8 @@ class Hub:
         if self.started:
           return {"ok": False, "carOn": True, "error": "The logs come once the car is off."}
         return bookmark_logs.find(req.get("times"))
+      if act == "ui_export":  # {"op": pieces | start | status | cancel | clear | allow_record}: videos with the comma's screen
+        return self._ui_export(req)
       return {"ok": False, "error": f"unknown action {act}"}
     except Exception as e:
       cloudlog.exception("starview: control")
@@ -2491,7 +2507,7 @@ async def _action(ws, hub, c, req):
   except Exception as e:
     cloudlog.warning(f"starview: action {req.get('action')}: {e}")
   if req.get("action") in ("nav_state", "nav_list", "nav_search", "nav_category", "nav_tiles", "nav_relay", "software_status",
-                           "nav_share_parse", "bookmark_logs") or (req.get("action") == "nav_google" and req.get("op", "status") != "set"):
+                           "nav_share_parse", "bookmark_logs", "ui_export") or (req.get("action") == "nav_google" and req.get("op", "status") != "set"):
     return   # reads only: no params resend (the map asks every 2 s, the search on every keystroke)
   hub.invalidate_params_snapshot()
   c.force_params = True

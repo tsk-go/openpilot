@@ -71,7 +71,8 @@ hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
-  `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
+  hooks for the tablet's video exports); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -1441,6 +1442,31 @@ Paths are under `openpilot/` unless noted.
     makes a second zip with the logs by itself once the car is off. Read-only (no params resend). Not from the USB
     stick copy (it is only mounted while the archive copies). The app side: StarView 2.96.0 (`BookmarkLogs.kt`,
     released Dec 17, starview-data `main` `637ba1d`). Tests: `starview/tests/test_bookmark_logs.py`.
+
+67. Videos with the comma's screen for the tablet (patch 117, Dec 18; owner: "In Galaxy in routes you have the option to
+    download segments with UI, I want to have the same option on the tablet but 1 you can select device UI or tablet UI 2
+    you can select what part of the UI u want to export every single icon should be able to add or remove"; "Yes" to the
+    plan). Galaxy's exporter (Routes > Replay with UI > Export: the replay owner plays the drive at normal speed and draws
+    the comma's screen over the road camera into an MP4, parked only) made for the tablet with the pieces the owner ticks:
+    `starview/ui_export.py`. starviewd action `ui_export` {op: pieces | start | status | cancel | clear | allow_record}
+    (car off only; start pauses the tablet's own replay): pieces = the comma's onroad layout widgets for its screen size
+    (PROFILES, upstream's labels, "on" = the comma's layout now) plus path, lane lines and road edges, lead car and stop
+    markers, alerts, border; start writes /dev/shm/starview_ui_export.json (its own client id, the pieces left out, a
+    window) and asks the owner over its socket (export-start, the window's segment); status gives the progress and, when
+    ready, the file's path for the tablet's /fs/get; allow_record sets StarView's PROJECT_MEDIA app op over adb (the
+    tablet's recordings of its own screen). Hooks: owner.py `_run` right after its display snapshot,
+    `ui_export.claim(...)` - a request with the export's client id (fresh, 60 s) writes the session's choice and lays the
+    layout's on / off over the session's copy of OnroadCustomizations (and PIPPreviewEnabled for the side camera); the
+    comma's own layout never changes, Galaxy's exports never match; render.py: `ui_export.apply(self)` at the end of
+    Compositor._new_view (every new camera / view after a seek: the model renderer's path / lanes / markers drawn as
+    nothing, alerts blanked, the status edge not drawn), `ui_export.window(exporter, status)` after ExportVideo is made
+    (a bookmark's 90 s before to 15 s after: the tablet's drive time, segment n at n x 60 s, mapped onto the owner's
+    segmentRanges, gaps left out) and `ui_export.lead_in(...)` before `exporter.advance` (the export starts paused at its
+    segment's start and plays only after its first frame: a window starting later gets one seek there). replay.py's
+    status carries `wall0` (the drive's wall time at drive time 0) for the tablet's bookmarks. StarView 2.98.0 (starview-data
+    `ui-export`, waits for the owner's OK). Tests: `starview/tests/test_ui_export.py` (21: the pieces, the claim and what it
+    leaves alone, apply on fakes, the window mapping, a bookmark's part through upstream's own ExportVideo - stuck paused
+    without the lead-in, filmed with it - starviewd's action, the hooks). Not yet run on the comma.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

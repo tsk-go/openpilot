@@ -28,6 +28,7 @@ import uuid
 from openpilot.starpilot.replay.client import MAX_REQUEST, MAX_RESPONSE, MAX_WORKER_STATUS, encode, parse, receive, replay_root
 from openpilot.starpilot.replay.export import BITRATE_KBPS, EXPORT_TTL, MAX_EXPORT_BYTES, disk_budget
 from openpilot.starpilot.replay.timeline import file_identity, read_page
+from openpilot.starpilot.system.starview import ui_export  # fork: the tablet's exports (ui_export.py)
 from openpilot.starpilot.ui.native.renderer import FORCE_ENV
 from openpilot.tools.replay.display_clock import RECORD
 
@@ -666,6 +667,7 @@ class ReplayOwner:
       if self.cancel.is_set() or not self.authority():
         raise Rejected('not_offroad')
       self._display_snapshot(directory)
+      ui_export.claim(directory, self.status, self.export_client)  # fork: a tablet export's pieces
       for name in ('params', 'cache'):
         _owned_dir(directory / name)
       ipc.mkdir(mode=0o700)

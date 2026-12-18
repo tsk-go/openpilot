@@ -440,6 +440,21 @@ def recording(p: Path) -> bool:
     return False
 
 
+def wall_zero(segs: dict[int, Path]) -> float | None:
+  """The wall time (unix s) of drive time 0 (segment n starts at n x 60 s): the first segment's log is closed as its
+  minute ends, so its time less a minute is that segment's start (as list_drives takes it). For StarView's exports of a
+  bookmark's part of a drive (ui_export.py, patch 117). None when no log tells."""
+  if not segs:
+    return None
+  first = min(segs)
+  for name in LOG_NAMES:
+    try:
+      return round((segs[first] / name).stat().st_mtime - SEGMENT_S - first * SEGMENT_S, 1)
+    except OSError:
+      continue
+  return None
+
+
 def segment_dirs(root: Path, route: str) -> dict[int, Path]:
   """The finished segments of a drive that have a log: number -> folder."""
   out = {}
@@ -585,7 +600,8 @@ class DriveReplay:
         self._latest = {}
         self.last_result = ""
         self._status = {"active": True, "route": route, "t": float(at_s), "dur": float((max(segs) + 1) * SEGMENT_S),
-                        "first": min(segs), "paused": False, "speed": speed, "loading": True, "video": False, "full": True}
+                        "first": min(segs), "paused": False, "speed": speed, "loading": True, "video": False, "full": True,
+                        "wall0": wall_zero(segs)}
       self._thread = threading.Thread(target=self._run, args=(gen, segs, float(at_s), speed, stop_ev),
                                       name="starview-replay", daemon=True)
       self._thread.start()

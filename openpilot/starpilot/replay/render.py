@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, cast
 from openpilot.starpilot.replay.client import MAX_WORKER_STATUS
 from openpilot.starpilot.replay.frames import ReplayFramePublisher, SESSION
 from openpilot.starpilot.replay.media import MediaMux, MediaStore, web_media_dir
+from openpilot.starpilot.system.starview import ui_export  # fork: the tablet's exports (ui_export.py)
 
 if TYPE_CHECKING:
   from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView as CompactRoadView
@@ -367,6 +368,7 @@ class Compositor:
         self.view.stock_confidence_layer = lambda rect, state: confidence_layer(rect, lateral_active=state.lateral_active)
         self.view.stock_confidence_reset = getattr(self.camera, 'reset_stock_confidence_layer', None)
       self.view.extra_overlays = lambda rect, state: self.camera.render_model_source_layer(rect, show_long_indicator=None)
+    ui_export.apply(self)  # fork: the pieces a tablet export leaves out
 
   def _camera_layer(self, rect, state):
     from openpilot.starpilot.ui.path_markers import path_markers
@@ -701,6 +703,7 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
         if export_budget and exporter is None and status.get('segmentRanges'):
           exporter = ExportVideo(session_dir, width, height, export_ranges(status, start_segment), export_budget)
           resources.callback(exporter.close)
+          ui_export.window(exporter, status)  # fork: a tablet export's part of the drive
       sample = core.update()
       if sample is not None and sample.epoch is not None:
         clock_epoch = max(clock_epoch, sample.epoch)
@@ -747,6 +750,7 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
         fragment = mux.frame(packet, pts_us=pts_us, duration_us=duration, keyframe=keyframe)
         media.publish(fragment, position=position, keyframe=keyframe)
         published_epoch, published_at = epoch, captured_ns / 1e9
+      ui_export.lead_in(exporter, engine, status, published_epoch)  # fork: to that part's start
       if exporter is not None and status and exporter.advance(engine, status, core.readback.pending):
         final = {**status, 'error': None, 'frameReady': False, 'mediaReady': False, 'exportProgress': 1.}
         emit({**final, 'exportState': 'finalizing'})
