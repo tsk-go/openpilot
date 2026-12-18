@@ -1047,7 +1047,7 @@ Paths are under `openpilot/` unless noted.
     against onroad.py's own by a test). Sent as `edgeC` ("rrggbb", "" with stale inputs) in the "i" block beside `edge`;
     a replay gets it from the replayed messages. The tablet draws it in its own 6 dp frame with the comma's gradient,
     sweeps and pulses, and no border without a colour from the comma (StarView 2.98.0, Settings › Effects › "Status
-    border", starview-data `ui-export`, waits for the owner's OK). Tests: `test_border_cues.py` (21).
+    border", released Dec 18, starview-data `main` `2f430ff`). Tests: `test_border_cues.py` (21).
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a
@@ -1475,8 +1475,8 @@ Paths are under `openpilot/` unless noted.
     (a bookmark's 90 s before to 15 s after: the tablet's drive time, segment n at n x 60 s, mapped onto the owner's
     segmentRanges, gaps left out) and `ui_export.lead_in(...)` before `exporter.advance` (the export starts paused at its
     segment's start and plays only after its first frame: a window starting later gets one seek there). replay.py's
-    status carries `wall0` (the drive's wall time at drive time 0) for the tablet's bookmarks. StarView 2.98.0 (starview-data
-    `ui-export`, waits for the owner's OK). Tests: `starview/tests/test_ui_export.py` (21: the pieces, the claim and what it
+    status carries `wall0` (the drive's wall time at drive time 0) for the tablet's bookmarks. StarView 2.98.0 (released Dec 18,
+    starview-data `main` `2f430ff`). Tests: `starview/tests/test_ui_export.py` (21: the pieces, the claim and what it
     leaves alone, apply on fakes, the window mapping, a bookmark's part through upstream's own ExportVideo - stuck paused
     without the lead-in, filmed with it - starviewd's action, the hooks). Not yet run on the comma.
 
@@ -1490,7 +1490,7 @@ Paths are under `openpilot/` unless noted.
     tall as the screen, made again every 30 s (addresses change), and two lines on what scans it. The tablet can show the
     same code for a phone: starviewd action `pair_link` gives the link only to a tablet that proved the key on this
     connection (`DataClient.keyed`, `pairing.session_valid`; never on the bare USB link with "usb needs key" off), read
-    only (no params resend). The app side: StarView 2.98.0 (`TabletPair`: Settings › Device › "Pair this tablet" asks:
+    only (no params resend). The app side: StarView 2.98.0 (released Dec 18; `TabletPair`: Settings › Device › "Pair this tablet" asks:
     scan the comma's code, or show the code for a phone). Tests: `starview/tests/test_comma_pair.py` (the link, the
     button's place and offroad gate, the page's refresh, no UI, `pair_link` only with the key, the hook). The comma
     four's page itself is drawn with raylib, which this x86 box lacks: not yet seen on the comma.
