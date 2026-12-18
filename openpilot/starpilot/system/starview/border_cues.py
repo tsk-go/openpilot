@@ -20,6 +20,28 @@ A curve wins over Boost. Alerts stop both, except the notices the comma four kee
 personality or drive-mode change, a bookmark: small or mid, not critical, no prompt, no visual alert; upstream Dec 6
 "Keep the comma four border animated through informational notices"). Anything stale or unreadable -> "off".
 Upstream's timestamp pairing between the plans is left out: the tablet's pulse is a picture, not a control input.
+
+The border's colour (Dec 18, owner: "add it back but to make sure it's the same way that's on the device of course don't
+use the same pixels"): StarView 2.97.0 had taken the border away - the tablet worked its colour out itself and with End
+to End always on (Dec 16) it was always orange. Now the comma works it out as the comma four does (onroad.py
+`displayed_edge_color` / `axis_status_color` on `compact_edge_state`, runtime_snapshot's inputs) and sends it as "edgeC"
+(rrggbb) in the "i" block; the tablet draws it in its own frame. `Cues.color`:
+  off       dark blue (18, 40, 57): openpilot not steering or driving the pedals, or an alert showing (not the notices
+            above; with Always On Lateral latched or the driver overriding only a critical or full-screen one);
+  override  grey: the driver steering while openpilot steers, or the gas while openpilot (or stock cruise) drives the
+            pedals - not the first moments of a hand-over (the gas already down as cruise engages, the wheel held as
+            Always On Lateral takes it);
+  slow      orange: openpilot drives the pedals and End to End shows a slowdown - a stop, a slower lead, the curve
+            controller, a speed-limit ceiling, or a plain slowdown deep or long enough (runtime_snapshot's e2e_slowdown
+            with _show_generic_slowdown);
+  traffic   red: Traffic Mode while openpilot drives the pedals;
+  engaged   green: steering and pedals (or steering with the car's own cruise);
+  aol       teal: Always On Lateral steering alone;
+  long      pink: the pedals alone.
+Left out as they never show on this fork's comma four: Conditional Mode's colours (gone upstream Dec 16; its border
+state only comes from replays), the Ioniq 6's switchback purple and the Subaru-only "AOL armed at a stop".
+Always On Lateral's latch comes from aolAxisState (desiredLateral; selfdrived sends it only while AOL runs: none = not
+known, which counts as latched, as upstream's None does). "" = nothing to show (the car off, inputs stale).
 """
 from __future__ import annotations
 
@@ -36,8 +58,13 @@ CURVE_SLOWING_DELTA_MPS = 1.0   # upstream's onroad_conditional.CURVE_SLOWING_DE
 CEM_HOLD_CURVE, CEM_HOLD_STOP = 3, 8   # onroad_conditional._CEM_HOLD_REASONS
 SLOWDOWN_A = -0.15              # runtime_snapshot: a plan target under this is a slowdown shown ...
 GENERIC_SHOW_A, GENERIC_HOLD_A, GENERIC_HOLD_S = -0.45, -0.30, 0.75   # ... a plain one only this deep / this long
-INFO_NOTICES = ("personalityChanged/warning", "driveModeChanged/warning", "userBookmark/permanent")
-SOURCES = ("slcState", "starpilotLongitudinalPlan", "longitudinalPlan", "carState", "carControl", "selfdriveState")
+INFO_NOTICES = ("personalityChanged/warning", "driveModeChanged/warning", "userBookmark/permanent", "turnLeft/info",
+                "turnRight/info")   # onroad.compact_edge_state's notices (is_personality_notice + info_notice)
+# onroad.axis_status_color's colours, by name (the tablet gets the rgb)
+COLORS = {"off": (18, 40, 57), "override": (145, 155, 149), "slow": (218, 111, 37), "traffic": (201, 34, 49),
+          "engaged": (22, 127, 64), "aol": (10, 186, 181), "long": (255, 105, 180)}
+SOURCES = ("slcState", "starpilotLongitudinalPlan", "longitudinalPlan", "carState", "carControl", "selfdriveState",
+           "aolAxisState")
 LAYOUT_KEY, LAYOUT_MAX_BYTES = "OnroadCustomizations", 512 * 1024   # Galaxy's onroad layout (onroad_customization.py)
 COMPACT_WIDTH = 80              # onroad_border.compact_border's default "borderWidth" (the comma four)
 WIDTH_EVERY_S = 5.0
@@ -138,12 +165,83 @@ def alert_shown(selfdrive) -> bool:
   return not notice
 
 
+class SlowdownRule:
+  """runtime_snapshot's e2e_slowdown while openpilot drives the pedals in End to End (the force-stop branch is covered by
+  "Slowing"): a stop, a slower lead, the curve controller in charge, a speed-limit ceiling, or a plain slowdown deep or
+  long enough (_show_generic_slowdown: -0.45 m/s2 at once, -0.30 held 0.75 s). Its own timer for each user."""
+
+  def __init__(self) -> None:
+    self.since: float | None = None   # a plain slowdown at -0.30 m/s2 or more since
+
+  def check(self, plan, car, slc, curve, now: float) -> bool:
+    if plan.shouldStop:
+      self.since = None
+      return True
+    target = float(plan.aTarget)
+    if not math.isfinite(target) or target >= SLOWDOWN_A:
+      self.since = None
+      return False
+    source = str(plan.longitudinalPlanSource)
+    if source in ("lead0", "lead1"):
+      self.since = None
+      return True
+    if source == "cruise" and curve is not None and curve.applied and curve.controlling:
+      self.since = None
+      return True
+    v_cruise = float(car.vCruise) / 3.6
+    known = 0 < v_cruise < 250 / 3.6
+    limit_braking = bool(slc is not None and known and slc.hasCeiling and float(slc.effectiveCap) < v_cruise)
+    if source == "cruise" and known and float(car.vEgo) > v_cruise and not limit_braking:
+      self.since = None
+      return False                                       # coming down to the set speed: no slowdown shown
+    if limit_braking:
+      self.since = None
+      return True
+    if target > GENERIC_HOLD_A:
+      self.since = None
+      return False
+    if self.since is None:
+      self.since = now
+    return target <= GENERIC_SHOW_A or now - self.since >= GENERIC_HOLD_S
+
+
+def axis_color(*, lateral: bool, longitudinal_active: bool, overridden: bool, driver_override: bool, slowdown: bool,
+               traffic: bool, stock_cruise: bool, initial_gas: bool = False, initial_steering: bool = False) -> str:
+  """onroad.axis_status_color, by name (the branches this fork's comma four can show; see the module's notes)."""
+  longitudinal = longitudinal_active or (initial_gas and overridden)
+  if not (initial_gas or initial_steering) and (driver_override or overridden):
+    return "override"
+  if longitudinal and slowdown:
+    return "slow"
+  if longitudinal and traffic:
+    return "traffic"
+  if lateral and longitudinal:
+    return "engaged"
+  if lateral:
+    return "engaged" if stock_cruise else "aol"
+  if longitudinal:
+    return "long"
+  return "off"
+
+
+def rgb(name: str) -> str:
+  r, g, b = COLORS[name]
+  return f"{r:02x}{g:02x}{b:02x}"
+
+
 class Cues:
-  """starviewd's border cue, kept between ticks (Boost's on / off timing)."""
+  """starviewd's border cue, kept between ticks (Boost's on / off timing), and the border's colour (`color`)."""
 
   def __init__(self) -> None:
     self.boost = BoostDisplay()
-    self._deep_since: float | None = None   # a plain slowdown at -0.30 m/s2 or more since (upstream's 0.75 s)
+    self._slow = SlowdownRule()          # the pulse's
+    self._color_slow = SlowdownRule()    # the colour's
+    self.color = ""                      # rrggbb, "" = nothing to show
+    self.long_control: bool | None = None   # CarParams.openpilotLongitudinalControl (starviewd, per drive); None = yes
+    self._last_cruise: bool | None = None
+    self._last_aol: bool | None = None
+    self._initial_gas = False
+    self._initial_steering = False
 
   def update(self, last_raw: dict, now: float) -> str:
     """last_raw: starviewd's {service: (arrival monotonic s, raw Event bytes)}; now: monotonic s."""
@@ -151,44 +249,78 @@ class Cues:
       cue, sample = self._judge(last_raw, now)
     except Exception:
       cue, sample = OFF, 0.
+    try:
+      self.color = self._color(last_raw, now)
+    except Exception:
+      self.color = ""
     active = self.boost.update(int(now * 1e9), sample)
     if cue == NONE and active:
       return BOOST
     return cue
 
-  def _slowdown(self, plan, car, now: float) -> bool:
-    """runtime_snapshot's e2e_slowdown while openpilot drives the pedals in End to End (the force-stop branch is
-    covered by "Slowing"): a stop, a slower lead, a curve, or a plain slowdown deep or long enough."""
-    if plan.shouldStop:
-      self._deep_since = None
-      return True
-    target = float(plan.aTarget)
-    if not math.isfinite(target) or target >= SLOWDOWN_A:
-      self._deep_since = None
-      return False
-    source = str(plan.longitudinalPlanSource)
-    if source in ("lead0", "lead1"):
-      return True
-    v_cruise = float(car.vCruise) / 3.6
-    if source == "cruise" and 0 < v_cruise and float(car.vEgo) > v_cruise:
-      self._deep_since = None
-      return False                                       # coming down to the set speed: no slowdown shown
-    if target > GENERIC_HOLD_A:
-      self._deep_since = None
-      return False
-    if self._deep_since is None:
-      self._deep_since = now
-    return target <= GENERIC_SHOW_A or now - self._deep_since >= GENERIC_HOLD_S
+  def _slowdown(self, plan, car, now: float, slc=None, curve=None) -> bool:
+    return self._slow.check(plan, car, slc, curve, now)
+
+  def _color(self, last_raw: dict, now: float) -> str:
+    """displayed_edge_color(compact_edge_state(state)) for the comma four, as a rrggbb for the tablet."""
+    selfdrive = _decode(last_raw, "selfdriveState", now)
+    control = _decode(last_raw, "carControl", now)
+    car = _decode(last_raw, "carState", now)
+    if selfdrive is None or control is None or car is None:
+      self._color_slow.since = None
+      self._last_cruise = self._last_aol = None
+      self._initial_gas = self._initial_steering = False
+      return ""
+    axis = _decode(last_raw, "aolAxisState", now)
+    aol_latched = bool(axis.desiredLateral) if axis is not None else None
+    long_control = self.long_control is not False
+    lat_active = bool(control.latActive)
+    long_active = bool(control.longActive)
+    gas, steering = bool(car.gasPressed), bool(car.steeringPressed)
+    overridden = bool(gas and selfdrive.enabled and str(selfdrive.state) == "overriding" and long_control)
+    stock_cruise = bool(car.cruiseState.enabled and not long_control)
+    cruise_active = long_active or overridden or stock_cruise
+    # the first moments of a hand-over (runtime_snapshot's _initial_gas / _initial_steering)
+    if not cruise_active or not gas or self._last_cruise is None:
+      self._initial_gas = False
+    elif not self._last_cruise:
+      self._initial_gas = True
+    self._last_cruise = cruise_active
+    aol_active = lat_active and aol_latched is not False and not cruise_active
+    if not aol_active or not steering:
+      self._initial_steering = False
+    elif self._last_aol is not True:
+      self._initial_steering = self._last_aol is False
+    self._last_aol = aol_active
+    slc = _decode(last_raw, "slcState", now)
+    plan = _decode(last_raw, "longitudinalPlan", now)
+    slowdown = False
+    if bool(selfdrive.experimentalMode) and long_active and not overridden and plan is not None:
+      slowdown = self._color_slow.check(plan, car, slc, _curve(slc) if slc is not None else None, now)
+    else:
+      self._color_slow.since = None
+    traffic = bool(slc is not None and slc.trafficMode.effective)
+    driver_override = bool(lat_active and steering or cruise_active and gas)
+    size = str(selfdrive.alertSize)
+    critical = str(selfdrive.alertStatus) == "critical"
+    alert = alert_shown(selfdrive)
+    if alert and (not (driver_override or aol_latched) or critical or size == "full"):
+      return rgb("off")
+    handoff = not alert and not critical
+    return rgb(axis_color(lateral=lat_active and aol_latched is not False, longitudinal_active=long_active,
+                          overridden=overridden, driver_override=driver_override, slowdown=slowdown, traffic=traffic,
+                          stock_cruise=stock_cruise, initial_gas=self._initial_gas and not steering and handoff,
+                          initial_steering=self._initial_steering and handoff))
 
   def _judge(self, last_raw: dict, now: float) -> tuple[str, float]:
     selfdrive = _decode(last_raw, "selfdriveState", now)
     control = _decode(last_raw, "carControl", now)
     car = _decode(last_raw, "carState", now)
     if selfdrive is None or control is None or car is None:
-      self._deep_since = None
+      self._slow.since = None
       return OFF, 0.
     if alert_shown(selfdrive) or not control.longActive:
-      self._deep_since = None
+      self._slow.since = None
       return OFF, 0.
     overridden = bool(car.gasPressed)
     slc = _decode(last_raw, "slcState", now)
@@ -203,7 +335,7 @@ class Cues:
     plan = _decode(last_raw, "longitudinalPlan", now)
     lp = _decode(last_raw, "starpilotLongitudinalPlan", now)
     e2e = bool(selfdrive.experimentalMode)
-    slowdown = e2e and not overridden and plan is not None and self._slowdown(plan, car, now)
+    slowdown = e2e and not overridden and plan is not None and self._slowdown(plan, car, now, slc, curve)
     steering = bool(control.latActive and car.steeringPressed)
     if (overridden or steering or slowdown or reason == "cem_stop" or
         (slc is not None and slc.trafficMode.effective)):

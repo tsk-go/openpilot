@@ -20,6 +20,7 @@ from openpilot.starpilot.ui.slc_offset_feature import native_parked
 from openpilot.starpilot.ui.calibration_reset import calibration_reset
 from openpilot.system.ui.widgets.html_render import ElementType, HtmlRenderer
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.starpilot.system.starview import comma_pair  # fork: StarView & StarLock pairing QR
 
 
 class ReviewTermsPage(TermsPage, NavScroller):
@@ -214,6 +215,7 @@ class DeviceLayoutMici(PagedActions):
       reboot_btn,
       self._power_off_btn,
     ]
+    comma_pair.add(controls, self._pairing_button)  # fork: StarView & StarLock pairing QR (comma_pair.py)
     if hasattr(self,"show_item"):
       reboot_btn.deck_title="Restart"
       self._power_off_btn.deck_title="Power off"

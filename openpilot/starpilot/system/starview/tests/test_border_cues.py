@@ -183,13 +183,13 @@ def test_starviewd_sends_the_cue():
   src = Path(starviewd.__file__).read_text()
   assert "self.edge_tick(now)" in src
   assert "self.edge_cues = border_cues.Cues()" in src
-  assert "self.edge_cues.update(self.last_raw, now)" in src
+  assert 'cues.update(getattr(self, "replay_raw", {}) if replaying else self.last_raw, now)' in src
   assert '"edge": getattr(self, "edge_cue", border_cues.NONE)' in src   # live_info, in the "i" block ...
   assert "**self.live_info()," in src
   assert "live = hub.live_info()" in src                               # a new cue goes out at once ...
   assert 'snap = dict(snap, i=dict(snap["i"], **live))' in src          # ... laid over the cached snapshot
   assert set(bc.SOURCES) <= set(starviewd.compat.BUILT["starpilotPlan"]) | {"longitudinalPlan", "carState", "carControl",
-                                                                              "selfdriveState"}
+                                                                              "selfdriveState", "aolAxisState"}
 
 
 class FakeParams:
@@ -227,3 +227,143 @@ def test_starviewd_sends_the_border_width():
   # upstream's comma four border: its width setting and default (onroad_border.compact_border)
   upstream = Path(__file__).parents[5].joinpath("openpilot/starpilot/ui/onroad_border.py").read_text()
   assert 'round(7 * document.get("borderWidth", 80) / 100)' in upstream
+
+
+# ------------------------------------------------------------------------------------------ the border's colour
+def colour(raw, cues=None, now=NOW):
+  cues = cues or bc.Cues()
+  cues.update(raw, now)
+  return cues.color
+
+
+def car(raw, *, t=NOW, lat=True, long_active=True, enabled=None, state="enabled", gas=False, steering=False,
+        experimental=True, alert="none", alert_type="", alert_status="normal", v_ego=20.0, v_cruise_kph=100.0,
+        cruise_enabled=True):
+  enabled = long_active if enabled is None else enabled
+
+  def sd(s):
+    s.experimentalMode = experimental
+    s.enabled = enabled
+    s.state = state
+    s.alertSize = alert
+    s.alertType = alert_type
+    s.alertStatus = alert_status
+
+  def cc(c):
+    c.latActive = lat
+    c.longActive = long_active
+    c.enabled = enabled
+
+  def cs(c):
+    c.gasPressed = gas
+    c.steeringPressed = steering
+    c.vEgo = v_ego
+    c.vCruise = v_cruise_kph
+    c.cruiseState.enabled = cruise_enabled
+  raw.update(selfdriveState=ev("selfdriveState", sd, t), carControl=ev("carControl", cc, t), carState=ev("carState", cs, t))
+  return raw
+
+
+def aol(raw, latched=True, t=NOW):
+  def fill(a):
+    a.desiredLateral = latched
+    a.lateralActive = latched
+  raw["aolAxisState"] = ev("aolAxisState", fill, t)
+  return raw
+
+
+def test_the_colours_are_upstreams():
+  """The comma four's own colours (onroad.axis_status_color), read from upstream's source."""
+  src = (Path(bc.__file__).parents[3] / "starpilot/ui/onroad.py").read_text()
+  for name, (r, g, b) in bc.COLORS.items():
+    assert f"rl.Color({r}, {g}, {b}, 255)" in src, name
+
+
+def test_engaged_green_aol_teal_pedals_pink_off_dark():
+  assert colour(car({})) == bc.rgb("engaged") == "167f40"
+  assert colour(aol(car({}, long_active=False, enabled=False))) == bc.rgb("aol")
+  assert colour(car({}, long_active=False, enabled=False)) == bc.rgb("aol")          # latch unknown counts as latched
+  assert colour(aol(car({}, long_active=False, enabled=False), latched=False)) == bc.rgb("off")
+  assert colour(car({}, lat=False)) == bc.rgb("long")
+  assert colour(car({}, lat=False, long_active=False, enabled=False)) == bc.rgb("off")
+  assert colour({}) == ""                                                             # car off / nothing fresh
+  assert colour(car({}, t=NOW - 5)) == ""
+
+
+def test_orange_only_while_it_shows_a_slowdown_not_for_end_to_end_itself():
+  """2.97.0's tablet border was always orange with End to End on; the comma four's is orange only while slowing."""
+  assert colour(plans(car({}), a_target=0.3)) == bc.rgb("engaged")
+  assert colour(plans(car({}), a_target=-0.2, should_stop=True)) == bc.rgb("slow")
+  assert colour(plans(car({}), a_target=-0.2, source="lead0")) == bc.rgb("slow")
+  assert colour(plans(car({}), a_target=-0.5)) == bc.rgb("slow")                      # a plain slowdown, deep
+  cues = bc.Cues()
+  raw = plans(car({}), a_target=-0.35)
+  assert colour(raw, cues, NOW) == bc.rgb("engaged")                                  # shallow: only once it lasts 0.75 s
+  raw = plans(car({}, t=NOW + 0.8), a_target=-0.35, t=NOW + 0.8)
+  assert colour(raw, cues, NOW + 0.8) == bc.rgb("slow")
+  # coming down to a lower set speed is no slowdown, a speed limit ceiling is
+  assert colour(plans(car({}, v_ego=30.0, v_cruise_kph=72.0), a_target=-0.5)) == bc.rgb("engaged")
+  def ceiling(x):
+    x.hasCeiling, x.effectiveCap = True, 25.0
+  raw = plans(car({}, v_ego=30.0, v_cruise_kph=120.0), a_target=-0.2)
+  raw["slcState"] = ev("slcState", ceiling)
+  assert colour(raw) == bc.rgb("slow")                                                # held down by the limit: at once
+  # AOL alone never shows the pedals' slowdown
+  assert colour(plans(car({}, long_active=False, enabled=False), a_target=-0.5, should_stop=True)) == bc.rgb("aol")
+
+
+def test_override_grey_but_not_the_first_moments_of_a_hand_over():
+  assert colour(car({}, steering=True)) == bc.rgb("override")
+  assert colour(car({}, gas=True, state="overriding")) == bc.rgb("override")
+  cues = bc.Cues()
+  assert colour(car({}, lat=False, long_active=False, enabled=False, gas=True), cues) == bc.rgb("off")
+  # cruise engages with the gas already down: not the override grey while it stays down
+  raw = car({}, t=NOW + 0.1, gas=True)
+  assert colour(raw, cues, NOW + 0.1) == bc.rgb("engaged")
+  raw = car({}, t=NOW + 0.2)
+  assert colour(raw, cues, NOW + 0.2) == bc.rgb("engaged")
+  raw = car({}, t=NOW + 0.3, gas=True)
+  assert colour(raw, cues, NOW + 0.3) == bc.rgb("override")                        # pressed again later: grey
+
+
+def test_traffic_mode_red_while_openpilot_drives_the_pedals():
+  raw = slc(car({}), traffic=True)
+  assert colour(raw) == bc.rgb("traffic")
+  raw = slc(car({}, long_active=False, enabled=False), traffic=True)
+  assert colour(raw) == bc.rgb("aol")
+
+
+def test_alerts_dark_except_notices_and_aol_or_override_keep_theirs():
+  assert colour(car({}, alert="small", alert_type="steerSaturated/warning")) == bc.rgb("off")
+  assert colour(car({}, alert="small", alert_type="personalityChanged/warning")) == bc.rgb("engaged")
+  assert colour(car({}, alert="small", alert_type="turnLeft/info")) == bc.rgb("engaged")
+  raw = aol(car({}, long_active=False, enabled=False, alert="small", alert_type="steerSaturated/warning"))
+  assert colour(raw) == bc.rgb("aol")                                              # AOL latched keeps its colour ...
+  raw = aol(car({}, long_active=False, enabled=False, alert="full", alert_type="x"))
+  assert colour(raw) == bc.rgb("off")                                              # ... not under a full-screen one
+  raw = aol(car({}, long_active=False, enabled=False, alert="small", alert_type="x", alert_status="critical"))
+  assert colour(raw) == bc.rgb("off")
+
+
+def test_starviewd_sends_the_colour_and_follows_a_replay():
+  src = Path(starviewd.__file__).read_text()
+  assert '"edgeC": getattr(self, "edge_color", "")' in src
+  assert 'self.edge_color = getattr(cues, "color", "")' in src
+  assert "self.replay_raw[name] = (now, raw)" in src
+  hub = object.__new__(starviewd.Hub)
+  hub._edge_t = 0.0
+  hub.started = True
+  hub.last_raw = car({})
+  hub.replay_raw = {}
+  hub.replay = None
+  hub.edge_cues = bc.Cues()
+  hub.conf_state = type("C", (), {"update": lambda self, raw, now: ("", None)})()
+  hub._wipers_t = NOW
+  hub.ops = type("O", (), {"car_params": lambda self: None})()
+  hub._edge_aol_sock = type("S", (), {"receive": lambda self, non_blocking=False: None})()
+  hub.edge_tick(NOW)
+  assert hub.edge_color == bc.rgb("engaged") and hub.live_info()["edgeC"] == "167f40"
+  hub.replay = type("R", (), {"active": True})()
+  hub.replay_raw = car({}, lat=False)
+  hub.edge_tick(NOW + 0.2)
+  assert hub.edge_color == bc.rgb("long")                                        # the recorded drive's, not the live one

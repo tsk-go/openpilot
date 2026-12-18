@@ -63,7 +63,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.system.starview import border_cues, compat, confidence, doorbelt, encoder_restart, live_hold, offline as offline_mode, pairing, replay
-from openpilot.starpilot.system.starview import bookmark_logs, torque_scale, ui_export
+from openpilot.starpilot.system.starview import bookmark_logs, comma_pair, torque_scale, ui_export
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
 
@@ -892,6 +892,9 @@ class Hub:
     self.enc_fix = encoder_restart.Recovery(log=cloudlog.warning)
     self.edge_cue, self._edge_t = border_cues.NONE, 0.0   # the status border's pulse for the tablet (border_cues.py)
     self.edge_cues = border_cues.Cues()                   # its Boost on / off timing between ticks
+    self.edge_color = ""                                  # its colour (rrggbb), as the comma four's (border_cues.py)
+    self.replay_raw: dict = {}                            # a recorded drive's newest messages, for the border's cue / colour
+    self._edge_aol_sock = None                            # aolAxisState for the colour (Always On Lateral's latch)
     self.edge_width = border_cues.BorderWidth()           # Galaxy's border width, read every 5 s
     self.conf_state = confidence.Confidence()             # the comma four's model confidence (confidence.py)
     self.conf = (confidence.NONE, None)                   # (colour, value) for the tablet's Model confidence widget
@@ -1484,6 +1487,10 @@ class Hub:
     return keep or None
 
   def _replay_event(self, name, raw, now):
+    if name in border_cues.SOURCES:
+      if getattr(self, "replay_raw", None) is None:
+        self.replay_raw = {}
+      self.replay_raw[name] = (now, raw)   # the border's cue and colour follow the recorded drive (edge_tick)
     with self.lock:
       wanted = frozenset(self.wanted_services)
     if wanted != self._replay_routed:
@@ -1632,15 +1639,41 @@ class Hub:
   EDGE_EVERY = 0.1
 
   def edge_tick(self, now: float) -> None:
-    """10x a second from the relay loop: which pulse the comma's border would show (curve / boost / none)."""
+    """10x a second from the relay loop: which pulse the comma's border would show (curve / boost / none) and its colour
+    (border_cues.py) - from the live drive, or while a recorded drive plays to the tablet from that drive's messages."""
     if now - self._edge_t < self.EDGE_EVERY:
       return
     self._edge_t = now
-    self.edge_cue = self.edge_cues.update(self.last_raw, now) if not self._replaying() else border_cues.OFF
+    replaying = self._replaying()
+    if not replaying:
+      self._aol_axis_tick(now)
+    cues = self.edge_cues
+    if hasattr(cues, "long_control"):
+      if (self.started or replaying) and cues.long_control is None:
+        cp = self.ops.car_params() if getattr(self, "ops", None) is not None else None
+        cues.long_control = bool(cp.openpilotLongitudinalControl) if cp is not None else True
+      elif not (self.started or replaying):
+        cues.long_control = None
+    self.edge_cue = cues.update(getattr(self, "replay_raw", {}) if replaying else self.last_raw, now)
+    self.edge_color = getattr(cues, "color", "")
     self.conf = self.conf_state.update(self.last_raw, now) if not self._replaying() else (confidence.NONE, None)
     if now - self._wipers_t >= 0.25:
       self._wipers_t = now
       self.wipers = self._wipers_status() if self.started and not self._replaying() else None
+
+  def _aol_axis_tick(self, now: float) -> None:
+    """Always On Lateral's latch for the border's colour: the newest aolAxisState (selfdrived sends it only while AOL
+    runs), read without waiting from a conflated socket of its own, made once openpilot is started."""
+    if not self.started:
+      return
+    try:
+      if getattr(self, "_edge_aol_sock", None) is None:
+        self._edge_aol_sock = messaging.sub_sock("aolAxisState", conflate=True)
+      raw = self._edge_aol_sock.receive(non_blocking=True)
+      if raw is not None:
+        self.last_raw["aolAxisState"] = (now, raw)
+    except Exception as e:
+      cloudlog.warning(f"starview: aolAxisState for the border: {e}")
 
   @staticmethod
   def _wipers_status():
@@ -1657,8 +1690,8 @@ class Hub:
     """The \"i\" block's fields that change many times a second: laid over the cached snapshot at every push, so they go
     out at once without the whole snapshot (~150 param reads) being built again."""
     lv, value = getattr(self, "conf", (confidence.NONE, None))
-    return {"edge": getattr(self, "edge_cue", border_cues.NONE), "confLv": lv, "conf": value,
-            "wip": getattr(self, "wipers", None)}
+    return {"edge": getattr(self, "edge_cue", border_cues.NONE), "edgeC": getattr(self, "edge_color", ""),
+            "confLv": lv, "conf": value, "wip": getattr(self, "wipers", None)}
 
   def _auto_wipers(self, req: dict) -> dict:
     """The tablet's wipers widget (fork patch 99): op "status" - its settings and what the watcher is doing; op "set" -
@@ -2423,6 +2456,10 @@ class Hub:
         return bookmark_logs.find(req.get("times"))
       if act == "ui_export":  # {"op": pieces | start | status | cancel | clear | allow_record}: videos with the comma's screen
         return self._ui_export(req)
+      if act == "pair_link":  # the pairing link, for the tablet's "show the code to pair a phone" (comma_pair.py)
+        if not req.get("_keyed"):   # a tablet that proved the key: never handed out on the bare USB link
+          return {"ok": False, "error": "Pair this tablet with the comma's code first."}
+        return {"ok": True, "uri": comma_pair.uri(self.params)}
       return {"ok": False, "error": f"unknown action {act}"}
     except Exception as e:
       cloudlog.exception("starview: control")
@@ -2500,6 +2537,8 @@ def hello(hub: Hub):
 async def _action(ws, hub, c, req):
   if req.get("action") == "nav_relay":
     req["_peer"] = c.peer        # the tablet's address on the link
+  if req.get("action") == "pair_link":
+    req["_keyed"] = bool(getattr(c, "keyed", False))
   try:
     ack = await asyncio.get_running_loop().run_in_executor(None, hub.control, req)
     ack.update(type="ack", id=req.get("id"))
@@ -2507,7 +2546,8 @@ async def _action(ws, hub, c, req):
   except Exception as e:
     cloudlog.warning(f"starview: action {req.get('action')}: {e}")
   if req.get("action") in ("nav_state", "nav_list", "nav_search", "nav_category", "nav_tiles", "nav_relay", "software_status",
-                           "nav_share_parse", "bookmark_logs", "ui_export") or (req.get("action") == "nav_google" and req.get("op", "status") != "set"):
+                           "nav_share_parse", "bookmark_logs", "ui_export", "pair_link") or (
+                             req.get("action") == "nav_google" and req.get("op", "status") != "set"):
     return   # reads only: no params resend (the map asks every 2 s, the search on every keystroke)
   hub.invalidate_params_snapshot()
   c.force_params = True
@@ -2520,6 +2560,7 @@ async def ws_data(request):
   await ws.prepare(request)
   c = DataClient(ws, asyncio.get_running_loop())
   c.peer = request.remote
+  c.keyed = pairing.session_valid(request.remote or "", _request_session(request))   # proved the pairing key
   await ws.send_str(json.dumps(hello(hub)))
   hub.add_data(c)
   cloudlog.info(f"starview: data client {c.peer} connected")

@@ -72,7 +72,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `comma_pair.py` (the comma four's Device page: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -1036,6 +1036,18 @@ Paths are under `openpilot/` unless noted.
     2.92.3 (released the same hour, `2ce282e`) has the tablet's own 6 dp border and 29 dp corners again, with the comma
     four's glow strength. `edgeW` is still sent; the tablet doesn't use it. Test:
     `test_border_cues.test_border_width_for_the_tablets_frame`.
+    Patch 118 (Dec 18; owner: StarView 2.97.0 took the tablet's border away, "I want it to add it back but to make sure
+    it's the same way that's on the device of course don't use the same pixels"): the tablet picked its border's colour
+    itself (orange whenever End to End was on); the comma four's comes from upstream's onroad.py `displayed_edge_color` /
+    `axis_status_color`. `border_cues.Cues` now works that colour out too, from what starviewd already relays plus one
+    conflated aolAxisState socket (`Hub._aol_axis_tick`, only while started): engaged green, Always On Lateral teal,
+    openpilot on the pedals only pink, the driver's gas grey (and upstream's hand-over rules), Traffic Mode red, orange only
+    while slowing down (`SlowdownRule`: a stop, a slower lead, the curve controller applied, a speed-limit ceiling, a plain
+    slowdown at -0.45 m/s2 or held at -0.30 for 0.75 s), alerts and notices as upstream (`axis_color`, COLORS read
+    against onroad.py's own by a test). Sent as `edgeC` ("rrggbb", "" with stale inputs) in the "i" block beside `edge`;
+    a replay gets it from the replayed messages. The tablet draws it in its own 6 dp frame with the comma's gradient,
+    sweeps and pulses, and no border without a colour from the comma (StarView 2.98.0, Settings › Effects › "Status
+    border", starview-data `ui-export`, waits for the owner's OK). Tests: `test_border_cues.py` (21).
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a
@@ -1467,6 +1479,21 @@ Paths are under `openpilot/` unless noted.
     `ui-export`, waits for the owner's OK). Tests: `starview/tests/test_ui_export.py` (21: the pieces, the claim and what it
     leaves alone, apply on fakes, the window mapping, a bookmark's part through upstream's own ExportVideo - stuck paused
     without the lead-in, filmed with it - starviewd's action, the hooks). Not yet run on the comma.
+
+68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
+    be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore", "Starlock also
+    used to have a barcode for pairing"). StarPilot 6's settings had a "starview" page with the code; StarPilot 7's
+    compact UI left it out and pairing went to `pair.py` over SSH. `starview/comma_pair.py`: a button "starview &
+    starlock / scan to pair" right after the comma four's own pairing button on its Device page (one hook line in
+    `selfdrive/ui/mici/layouts/settings/device/device_layout.py`, and its import), offroad only, opening a page with
+    the pairing link (`pairing.pairing_uri`: the key, the port, the dongle id, the comma's addresses now) as a QR code as
+    tall as the screen, made again every 30 s (addresses change), and two lines on what scans it. The tablet can show the
+    same code for a phone: starviewd action `pair_link` gives the link only to a tablet that proved the key on this
+    connection (`DataClient.keyed`, `pairing.session_valid`; never on the bare USB link with "usb needs key" off), read
+    only (no params resend). The app side: StarView 2.98.0 (`TabletPair`: Settings › Device › "Pair this tablet" asks:
+    scan the comma's code, or show the code for a phone). Tests: `starview/tests/test_comma_pair.py` (the link, the
+    button's place and offroad gate, the page's refresh, no UI, `pair_link` only with the key, the hook). The comma
+    four's page itself is drawn with raylib, which this x86 box lacks: not yet seen on the comma.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
