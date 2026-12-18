@@ -72,7 +72,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `comma_pair.py` (the comma four's Device page: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -1494,6 +1494,17 @@ Paths are under `openpilot/` unless noted.
     scan the comma's code, or show the code for a phone). Tests: `starview/tests/test_comma_pair.py` (the link, the
     button's place and offroad gate, the page's refresh, no UI, `pair_link` only with the key, the hook). The comma
     four's page itself is drawn with raylib, which this x86 box lacks: not yet seen on the comma.
+    Patch 119 (Dec 18; owner, on the comma: "I do not see the option on the device for pairing ... In device settings
+    there is connections, Galaxy, visuals, system"): the comma four's own menu (StarPilot's umbra settings,
+    `starpilot/ui/umbra/settings.py` GROUPS) shows that Device page only as Settings › Device › System › Device tools,
+    our button on its last card. `comma_pair.umbra` (one hook line after upstream's `cls._render, ... = render, press,
+    release` in its install, and the import) adds a "StarView & StarLock" card after System in Settings › Device (its
+    own third page, the pairing glyph of "pair a device") and takes taps on it before upstream's release (the same hit
+    test for one card: no swipe, not the page dots) to open the code page; SOURCE sends it to the Device page should a
+    tap ever reach upstream's release, which only knows its own cards. Both the card and the Device page's button show
+    the code parked or with the car standing still (`parked`: offroad, or carState.standstill), else the menu's notice
+    "Stop the car to show the pairing code". Tests: `test_comma_pair.py` (9: the card's taps, swipes, other folders and
+    the dots left to upstream, driving, a menu without a release, the hook).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

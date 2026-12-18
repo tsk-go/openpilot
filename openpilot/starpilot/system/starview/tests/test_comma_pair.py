@@ -76,14 +76,24 @@ class NavScroller:
     pass
 
 
+class Cars:
+  def __init__(self, state):
+    self.state = state
+
+  def __getitem__(self, key):
+    assert key == "carState"
+    return types.SimpleNamespace(standstill=self.state["still"])
+
+
 @pytest.fixture
 def ui(monkeypatch):
-  pushed, offroad = [], {"v": True}
+  pushed, offroad = [], {"v": True, "still": False}
   app = types.SimpleNamespace(texture=lambda name, w, h: name, push_widget=pushed.append)
   mods = {
     "openpilot.selfdrive.ui.mici.widgets.button": types.SimpleNamespace(BigButton=Widget, GreyBigButton=Widget),
     "openpilot.selfdrive.ui.mici.widgets.qr": types.SimpleNamespace(QR=QR),
-    "openpilot.selfdrive.ui.ui_state": types.SimpleNamespace(ui_state=types.SimpleNamespace(is_offroad=lambda: offroad["v"])),
+    "openpilot.selfdrive.ui.ui_state": types.SimpleNamespace(ui_state=types.SimpleNamespace(
+      is_offroad=lambda: offroad["v"], sm=Cars(offroad))),
     "openpilot.system.ui.lib.application": types.SimpleNamespace(gui_app=app),
     "openpilot.system.ui.widgets.scroller": types.SimpleNamespace(NavScroller=NavScroller),
     "openpilot.starpilot.ui.raylib": types.SimpleNamespace(rl=types.SimpleNamespace(Rectangle=lambda *a: a,
@@ -107,7 +117,9 @@ def test_the_button_sits_after_pair_to_connect_and_only_parked(ui):
   assert button.args == (comma_pair.LABEL, comma_pair.VALUE, comma_pair.ICON) and button.deck_title == "StarView pairing"
   assert button.enabled()
   offroad["v"] = False
-  assert not button.enabled()
+  assert not button.enabled()                                       # driving
+  offroad["still"] = True
+  assert button.enabled()                                           # the car on, standing still
   button.click()
   assert len(pushed) == 1 and pushed[0]._qr._url == "starview://pair?k=x"
   assert len(pushed[0]._scroller.items) == 3
@@ -154,3 +166,60 @@ def test_the_tablet_gets_the_link_only_after_proving_the_key(monkeypatch):
   src = Path(starviewd.__file__).read_text()
   assert 'c.keyed = pairing.session_valid(request.remote or "", _request_session(request))' in src
   assert 'req["_keyed"] = bool(getattr(c, "keyed", False))' in src
+
+
+class Menu:
+  """umbra's StarCompactSettings, as far as a tap goes."""
+  def __init__(self, folder, page, press, release_log):
+    self.folder, self.page_index, self.umbra_press = folder, page, press
+    self.rect = types.SimpleNamespace(x=0, y=0)
+    self.session = types.SimpleNamespace(_settings_gesture_snapshot=lambda: object(), notice="", notice_until=0)
+    self.release_log = release_log
+
+  def _handle_mouse_release(self, mouse_pos):
+    self.release_log.append((self.folder, self.page_index, mouse_pos.x, mouse_pos.y))
+
+
+def at(x, y):
+  return types.SimpleNamespace(x=x, y=y)
+
+
+def test_the_card_in_settings_device_opens_the_code(ui, monkeypatch):
+  pushed, offroad = ui
+  groups = {"Device": ("Connections", "Galaxy", "Visuals", "System"), "System": ("Display",)}
+  source = {"Display": "Device"}
+  cls = type("Settings", (Menu,), {"_handle_mouse_release": Menu._handle_mouse_release})
+  assert comma_pair.umbra(cls, groups, source) and comma_pair.umbra(cls, groups, source)   # twice = once
+  assert groups["Device"] == ("Connections", "Galaxy", "Visuals", "System", "StarView & StarLock")
+  assert source["StarView & StarLock"] == "Device"           # never upstream's KeyError, should a tap get past us
+  log = []
+  m = cls("Device", 2, (260, 100, None), log)                  # page 3: our card alone, full width
+  m._handle_mouse_release(at(262, 104))
+  assert len(pushed) == 1 and pushed[0]._qr._url == "starview://pair?k=x" and m.umbra_press is None and log == []
+  m = cls("Device", 2, (300, 100, None), log)                  # a swipe goes to upstream (page turns)
+  m._handle_mouse_release(at(150, 100))
+  m = cls("Device", 0, (100, 100, None), log)                  # Connections: upstream's
+  m._handle_mouse_release(at(100, 100))
+  m = cls("System", 2, (260, 100, None), log)                  # another folder: upstream's
+  m._handle_mouse_release(at(260, 100))
+  m = cls("Device", 2, (260, 230, None), log)                  # the page dots: upstream's
+  m._handle_mouse_release(at(262, 231))
+  assert len(log) == 4 and len(pushed) == 1
+  offroad["v"] = False                                         # driving: a note instead of the code
+  m = cls("Device", 2, (260, 100, None), log)
+  m._handle_mouse_release(at(260, 100))
+  assert len(pushed) == 1 and m.session.notice == comma_pair.NOTICE and len(log) == 4
+
+
+def test_a_broken_menu_never_gets_the_card(monkeypatch):
+  groups, source = {"Device": ("Connections",)}, {}
+  assert not comma_pair.umbra(object, groups, source)          # no release to wrap
+  assert groups == {"Device": ("Connections",)} and source == {}
+
+
+def test_menu_hook_in_place():
+  src = (REPO / "openpilot/starpilot/ui/umbra/settings.py").read_text()
+  assert "from openpilot.starpilot.system.starview import comma_pair  # fork" in src
+  release = "cls._render, cls._handle_mouse_press, cls._handle_mouse_release = render, press, release"
+  hook = "comma_pair.umbra(cls, GROUPS, SOURCE)  # fork"
+  assert release in src and hook in src and src.index(release) < src.index(hook)

@@ -6,6 +6,7 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.presentation import FontRole
 from openpilot.starpilot.ui.settings_state import COMPACT_MENU, SettingsAction, SettingsActionKind
 from openpilot.system.ui.widgets.nav_widget import NavWidget
+from openpilot.starpilot.system.starview import comma_pair  # fork: the StarView & StarLock pairing code
 
 GROUPS = {
   'Settings': ('Driving', 'Device', 'Updates', 'Drive state'),
@@ -314,6 +315,7 @@ def install():
             filter_preferences(panel, n == 'Privacy & units')
 
   cls._render, cls._handle_mouse_press, cls._handle_mouse_release = render, press, release
+  comma_pair.umbra(cls, GROUPS, SOURCE)  # fork: a "StarView & StarLock" card in Settings › Device (comma_pair.py)
 
   def event(self, mouse_event):
     NavWidget._handle_mouse_event(self, mouse_event)
