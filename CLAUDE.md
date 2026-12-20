@@ -911,6 +911,15 @@ Paths are under `openpilot/` unless noted.
     Patch 63: commadist.azureedge.net is Azure Front Door and changed address within a minute (150.171.109.118, then
     .72), so per-address rules never kept up; its anycast blocks UPDATE4 (150.171.0.0/16, 13.107.0.0/16) are let
     through whole, like CloudFront's for Mapbox.
+    Patch 120 (Dec 20; owner: "It's not updating since our last sync", the comma four's "Check failed"): offline mode let
+    GitHub through only by its four big blocks (GITHUB4) and the addresses its hosts had when offline turned on, but
+    GitHub also publishes ~60 single front ends on Azure (api.github.com/meta "web", "git", "api"; US ones in 172.182.252,
+    4.249.131, 48.202 / 48.204) and github.com moves between them: the update to `parallax` and its check stopped with
+    "Failed to connect to github.com port 443 after 6 ms" (rule 9200), and the same fetch worked by hand a minute later
+    on 140.82.113.4. GITHUB4 is now GitHub's whole list of 2026-10-21; "on" fetches the current one from
+    api.github.com/meta (`github()`, saved in /data/starview/offline_github for the boot, like CloudFront's); and the
+    30-min `update_allow` looks up GITHUB_HOSTS too. Tests: `test_offline.test_github_moves_between_its_published_front_ends`,
+    `test_githubs_list_is_fetched_saved_and_kept`.
 40. USB hub power follows the car (patch 65): with the car off the hub's own supply is off, so the hub ran on the
     comma's USB-C 5 V - tablet charging, radio dongle, RTK, Pico - from the car battery until the comma's low-voltage
     shutdown, and again after every wake. The comma switches its port's 5 V itself: the PMIC OTG regulator
