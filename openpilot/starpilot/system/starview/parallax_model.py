@@ -43,6 +43,7 @@ from openpilot.selfdrive.modeld.parallax.vision.side import SideStrips
 from openpilot.selfdrive.modeld.parallax.vision.taps import CHECKPOINT, SCHEMA, STOCK, WIDTH
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.starpilot.system.starview import parallax_mode
+from openpilot.starpilot.system.starview.parallax_aim import Aim
 
 # comma's settings (modeld.py on parallax-v3)
 PARALLAX_MAX_BRIDGE = 2      # up to this many skipped or invalid frames in a row are bridged, more restarts the warm-up
@@ -165,10 +166,12 @@ def parallax_step(runner, frame_id, timestamp_eof, row, car_state, curvature, va
         cloudlog.exception('Parallax replay frame rejected')
   if result is not None:
     runner.last_action, runner.held = result.as_action(), 0
+    runner.aim_plan = result.plan       # ours: the head's own plan, for parallax_aim (held with the action)
   elif runner.last_action is not None and runner.held < PARALLAX_MAX_BRIDGE:
     runner.held += 1      # hold the last command through a short skip: switching to Big's for one frame jerks the wheel
   else:
     runner.last_action = None
+    runner.aim_plan = None
   return runner.last_action is not None
 
 
@@ -179,7 +182,7 @@ class ParallaxModelState:
   lat_delay: float
   frame_drop_ratio: float
 
-  def __init__(self, cam_w: int, cam_h: int, head: str, mic: bool, host: dict, root: str, side: bool = True):
+  def __init__(self, cam_w: int, cam_h: int, head: str, mic: bool, host: dict, root: str, side: bool = True, aim: float = 0.):
     self.get_action_from_model = host['get_action_from_model']
     self.model_id = "parallax-" + head      # parallax_mode.model_id(), the requested model in its receipt
     root_path = Path(root)
@@ -188,6 +191,8 @@ class ParallaxModelState:
     self.head_name = self.runner.heads.name
     self.mic = mic
     self.side_on = side       # the wide camera's side strips (parallax_mode's "side"; off: V4 without side cells, as comma's)
+    self.aim = Aim(aim)       # parallax_mode's "aim": the Sienna's slower steering (parallax_aim; 0 = comma's curve)
+    self.aim_peak = 0.
     self.parallax_row = None
     self.model_device = jits['input_specs']['new_img'][2]
     self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
@@ -412,7 +417,12 @@ class ParallaxModelState:
     if drives:
       self.drove += 1
       action = log.ModelDataV2.Action(**self.runner.last_action)
+      own = action.desiredCurvature
+      action.desiredCurvature = self.aim.apply(own, getattr(self.runner, 'aim_plan', None))
+      self.aim_peak = max(self.aim_peak, abs(action.desiredCurvature - own))
       modelv2_send.modelV2.action = action
+    else:
+      self.aim.reset()
     self._status(drives)
     return action
 
@@ -433,4 +443,7 @@ class ParallaxModelState:
       # in the frame: the inputs' upload and the run's start, the CPU work in the eGPU's wait (side strips, sound, the
       # head's forecast), the eGPU still busy after it (0 = the CPU work is the slower part), the head's finish
       "parts_ms": {k: spread(v)["p50"] for k, v in self.parts.items() if v},
+      # aiming ahead: its seconds, and the most it added to the curve since the last status (1/m)
+      "aim": self.aim.extra, "aim_max": round(self.aim_peak, 4),
     })
+    self.aim_peak = 0.

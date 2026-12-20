@@ -1610,6 +1610,36 @@ Paths are under `openpilot/` unless noted.
     it, big_left = the eGPU still busy after it, finish) and counts skipped frames (`skipped`); and the side strips
     have their own setting (Galaxy "Parallax uses the side camera view", `parallax_mode side on|off`, default on; off:
     V4 without side cells, as comma's runs without a wide camera - Shane: it mostly ignores the wide view so far).
+    Side off: 40 ms frames (p95 41), nothing skipped through a 19-minute drive.
+    Plain Parallax (Dec 20; owner, after the side-off drives felt "lagging and has late reactions it's oversteering":
+    "strip out everything we added and starpilot for steering so we can experience the same experience he is
+    experiencing"; and "We should still have the ability to steer 2250"). `starview/parallax_plain.py`: a drive that
+    starts with Parallax chosen (`chosen()`: a head, its files, no failed start; on a comma) steers as comma's does -
+    controlsd's selection becomes StarPilot's "Stock" choice, comma's torque controller without StarPilot's torque
+    policy (`selection`, a hook line after upstream's read_selection); Turn Assist in the controller, Auto Learn
+    (upstream's own `_discard_global_learning`), FLM's route / manual effects, Lane Centering and Highway Smoothing off
+    for the drive (`startup`, a hook line at the end of __init__); and the curve sent to the controller is the model's
+    own again after StarPilot's layers (Low Speed Smoothing, Turn Assist's departure curve, the highway gain, Lane
+    Centering, lane-change pacing), right before comma's clip_curvature (`curvature`, a hook line after limit_rate; not
+    while a lateralManeuverPlan drives). Decided once at controls start for the whole drive, also while Big steers
+    (warm-up, gaps, a fallback). Kept: clip_curvature, the car's torque limits and the panda, and the flashed EPS's
+    2250 (protected, untouched: steer_max 1.5 in either controller; Parallax's turns reached 2250 through the
+    controller on Dec 20). Tests: `starview/tests/test_parallax_plain.py` (through the real controlsd on a 4th-gen
+    Sienna: a StarPilot layer made to double the curve shows through normally and not on a plain drive, the Stock
+    controller, the hooks' places).
+    Aiming ahead (same day, Galaxy "Parallax aims ahead" Off / 0.1 / 0.2 / 0.3 s, default Off, `parallax_mode aim`):
+    Parallax's curve is the driver's wheel 0.25 s later (comma's training on a Model Y); in the owner's Dec 20 drives the
+    Sienna followed the asked curve 0.35 s (side off) and 0.5 s (side on) behind (best match of the asked against the
+    van's own curve, moving, hands off; lateralDelay unestimated, 0.32). `starview/parallax_aim.py`: the curve sent is
+    Parallax's plus what its own planned path (Head.path: heading and x / y at 0.25, 0.5, 1, 1.5 ... s) still bends
+    between 0.25 s and 0.25 + the setting - the turn-in and the unwinding start that much sooner; at most 0.03 / m,
+    smoothed 0.1 s, nothing on a plan without length (standing). In parallax_model's drive (`runner.aim_plan` kept with
+    the action in parallax_step); status `aim`, `aim_max`. Tests: `test_parallax_plain.py` (straight / steady add
+    nothing, turn-in and unwinding sooner, left and right, the cap, standing), `test_parallax.test_aiming_ahead_through_the_glue`.
+    The early blinker (12:49 bookmark: the tablet's route blinker on at 20 mph ~360 ft before the corner, then at
+    7 mph behind traffic Parallax steered toward the parked cars, 30 degrees of wheel): Parallax reads the lamp itself
+    (10 s of history) and learned from a driver who signals at the turn; the tablet now signals ~100 ft before a route
+    turn (StarView, `TurnSignal.startDistance`).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

@@ -1477,7 +1477,7 @@ class FeatureSettingsOwner:
     if key == "starview:turn_finish":  # fork: finish route turns
       from openpilot.starpilot.system.starview import turn_finish  # fork
       return turn_finish.apply(self, request)  # fork
-    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side"):  # fork: comma's Parallax
+    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_aim"):  # fork
       from openpilot.starpilot.system.starview import parallax_mode  # fork
       return parallax_mode.apply(self, request)  # fork
     if key == 'LateralControllerSelection':

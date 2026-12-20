@@ -209,10 +209,10 @@ def test_startup_and_load(files, monkeypatch):
   made = []
 
   class Model:
-    def __init__(self, cam_w, cam_h, head, mic, host, root, side=True):
+    def __init__(self, cam_w, cam_h, head, mic, host, root, side=True, aim=0.):
       if head == "v3":
         raise RuntimeError("chestnut failed with 3")
-      made.append((cam_w, cam_h, head, mic, root, side))
+      made.append((cam_w, cam_h, head, mic, root, side, aim))
 
     def warmup(self):
       made.append("warm")
@@ -223,9 +223,9 @@ def test_startup_and_load(files, monkeypatch):
   with pytest.raises(RuntimeError):
     parallax_mode.load(1928, 1208, {})
   assert parallax_mode.state()["load_error"] == "RuntimeError: chestnut failed with 3"
-  parallax_mode.save_settings(head="v4", mic=False, side=False)
+  parallax_mode.save_settings(head="v4", mic=False, side=False, aim=.2)
   assert isinstance(parallax_mode.load(1928, 1208, {}), Model)
-  assert made == [(1928, 1208, "v4", False, parallax_mode.DIR, False), "warm"]
+  assert made == [(1928, 1208, "v4", False, parallax_mode.DIR, False, .2), "warm"]
   current = parallax_mode.state()
   assert "starting" not in current and "load_error" not in current and "loaded" in current
 
@@ -291,7 +291,8 @@ def request(owner, row, value, **changes):
 
 def test_galaxy_rows(files, monkeypatch):
   owner = Owner()
-  head, mic, side = parallax_mode.rows(owner, True)
+  head, mic, side, aim = parallax_mode.rows(owner, True)
+  assert (aim.key, aim.value, aim.choices, aim.default_value) == (parallax_mode.AIM_KEY, "Off", ("Off", "0.1 s", "0.2 s", "0.3 s"), "Off")
   assert (side.key, side.value, side.choices, side.default_value) == (parallax_mode.SIDE_KEY, "On", ("Off", "On"), "On")
   assert (head.key, head.label, head.value, head.choices, head.default_value) == (
     parallax_mode.KEY, "Parallax (comma experiment)", "Off", ("Off", "V3", "V4"), "Off")
@@ -303,17 +304,19 @@ def test_galaxy_rows(files, monkeypatch):
   assert parallax_mode.apply(owner, request(owner, head, "V4"))
   assert parallax_mode.apply(owner, request(owner, mic, "Off"))
   assert parallax_mode.apply(owner, request(owner, side, "Off"))
-  assert parallax_mode.settings() == {"head": "v4", "mic": False, "side": False}
-  head, mic, side = parallax_mode.rows(owner, True)
-  assert head.value == "V4" and mic.value == "Off" and side.value == "Off"
+  assert not parallax_mode.apply(owner, request(owner, aim, "0.5 s"))
+  assert parallax_mode.apply(owner, request(owner, aim, "0.2 s"))
+  assert parallax_mode.settings() == {"head": "v4", "mic": False, "side": False, "aim": .2}
+  head, mic, side, aim = parallax_mode.rows(owner, True)
+  assert head.value == "V4" and mic.value == "Off" and side.value == "Off" and aim.value == "0.2 s"
   ready(monkeypatch, files)
   assert "Model files ready." in parallax_mode.rows(owner, True)[0].reason
 
 
 def test_galaxy_rows_parked_only(files):
   owner = Owner(parked=False)
-  head, mic, side = parallax_mode.rows(owner, True)
-  assert not head.available and not mic.available and not side.available
+  head, mic, side, aim = parallax_mode.rows(owner, True)
+  assert not head.available and not mic.available and not side.available and not aim.available
   assert not parallax_mode.apply(owner, request(owner, head, "V4"))
   assert parallax_mode.settings()["head"] == "off"
 
@@ -322,9 +325,11 @@ def test_ssh_commands(files, capsys):
   assert parallax_mode.main(["v4"]) == 0 and parallax_mode.settings()["head"] == "v4"
   assert parallax_mode.main(["mic", "off"]) == 0 and not parallax_mode.settings()["mic"]
   assert parallax_mode.main(["side", "off"]) == 0 and not parallax_mode.settings()["side"]
+  assert parallax_mode.main(["aim", "0.2"]) == 0 and parallax_mode.settings()["aim"] == .2
+  assert parallax_mode.main(["aim", "0.7"]) == 2 and parallax_mode.settings()["aim"] == .2
   assert parallax_mode.main(["status"]) == 0
   out = capsys.readouterr().out
-  assert "Parallax: v4, microphone off, side view off" in out and "not downloaded" in out
+  assert "Parallax: v4, microphone off, side view off, aims ahead 0.2 s" in out and "not downloaded" in out
   assert parallax_mode.main(["what"]) == 2
 
 
@@ -359,7 +364,7 @@ def test_galaxy_hooks_in_place():
   assert ("      rows.extend(turn_finish.rows(self, configurable))  # fork\n" +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (parallax branch)\n" +
           "      rows.extend(parallax_mode.rows(self, configurable))  # fork\n") in owner
-  assert ('    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side"):  # fork: comma\'s Parallax\n' +
+  assert ('    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_aim"):  # fork\n' +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork\n" +
           "      return parallax_mode.apply(self, request)  # fork\n") in owner
 
@@ -439,6 +444,7 @@ def fake_model(monkeypatch, head):
   m.times, m.status_t, m.side_on, m.last_frame_id = [], 0., True, None
   m.parts, m.part_now = {k: [] for k in pm.PARTS}, {}
   m.prev_desire = np.zeros(8, np.float32)
+  m.aim, m.aim_peak = pm.Aim(0.), 0.
   m.vision_input_names, m.frame_copy_size = ('img', 'big_img'), 16
   m.frames_in = np.zeros((2, 16), np.uint8)
   m.npy = {'tfm': np.zeros((2, 3, 3), np.float32), 'desire': np.zeros((1, 8), np.float32),
@@ -572,3 +578,24 @@ def test_side_view_off(monkeypatch, files):
     action, _, big = one_frame(m, sm, i)
   assert m.side_strips is None and action is not big           # no strips cut, the head still drives (without side cells)
   assert json.loads(Path(parallax_mode.STATUS).read_text())["side"] is False
+
+
+def test_aiming_ahead_through_the_glue(monkeypatch, files):
+  from openpilot.starpilot.system.starview import parallax_aim
+  m = fake_model(monkeypatch, "v4")
+  m.aim = parallax_aim.Aim(.2)
+  sm = SM()
+  for i in range(40):
+    action, send, big = one_frame(m, sm, i)
+  assert action is not big and m.runner.aim_plan is not None          # V4's own plan is kept with its action
+  own = m.runner.last_action["desiredCurvature"]
+  assert action.desiredCurvature == pytest.approx(own + m.aim.added) and abs(m.aim.added) <= parallax_aim.MAX_ADD
+  assert send.modelV2.action.desiredCurvature == pytest.approx(action.desiredCurvature)
+  status = json.loads(Path(parallax_mode.STATUS).read_text())
+  assert status["aim"] == .2 and status["aim_max"] <= parallax_aim.MAX_ADD
+  calibrated_off = SM(calibrated=False)
+  m2 = fake_model(monkeypatch, "v4")
+  m2.aim = parallax_aim.Aim(.2)
+  for i in range(5):
+    one_frame(m2, calibrated_off, i)
+  assert m2.aim.added == 0.                                            # not driving: nothing kept
