@@ -209,10 +209,10 @@ def test_startup_and_load(files, monkeypatch):
   made = []
 
   class Model:
-    def __init__(self, cam_w, cam_h, head, mic, host, root):
+    def __init__(self, cam_w, cam_h, head, mic, host, root, side=True):
       if head == "v3":
         raise RuntimeError("chestnut failed with 3")
-      made.append((cam_w, cam_h, head, mic, root))
+      made.append((cam_w, cam_h, head, mic, root, side))
 
     def warmup(self):
       made.append("warm")
@@ -223,9 +223,9 @@ def test_startup_and_load(files, monkeypatch):
   with pytest.raises(RuntimeError):
     parallax_mode.load(1928, 1208, {})
   assert parallax_mode.state()["load_error"] == "RuntimeError: chestnut failed with 3"
-  parallax_mode.save_settings(head="v4", mic=False)
+  parallax_mode.save_settings(head="v4", mic=False, side=False)
   assert isinstance(parallax_mode.load(1928, 1208, {}), Model)
-  assert made == [(1928, 1208, "v4", False, parallax_mode.DIR), "warm"]
+  assert made == [(1928, 1208, "v4", False, parallax_mode.DIR, False), "warm"]
   current = parallax_mode.state()
   assert "starting" not in current and "load_error" not in current and "loaded" in current
 
@@ -291,7 +291,8 @@ def request(owner, row, value, **changes):
 
 def test_galaxy_rows(files, monkeypatch):
   owner = Owner()
-  head, mic = parallax_mode.rows(owner, True)
+  head, mic, side = parallax_mode.rows(owner, True)
+  assert (side.key, side.value, side.choices, side.default_value) == (parallax_mode.SIDE_KEY, "On", ("Off", "On"), "On")
   assert (head.key, head.label, head.value, head.choices, head.default_value) == (
     parallax_mode.KEY, "Parallax (comma experiment)", "Off", ("Off", "V3", "V4"), "Off")
   assert (mic.key, mic.value, mic.choices, mic.default_value) == (parallax_mode.MIC_KEY, "On", ("Off", "On"), "On")
@@ -301,17 +302,18 @@ def test_galaxy_rows(files, monkeypatch):
   assert not parallax_mode.apply(owner, request(owner, head, "V4", expected=b"V3"))
   assert parallax_mode.apply(owner, request(owner, head, "V4"))
   assert parallax_mode.apply(owner, request(owner, mic, "Off"))
-  assert parallax_mode.settings() == {"head": "v4", "mic": False}
-  head, mic = parallax_mode.rows(owner, True)
-  assert head.value == "V4" and mic.value == "Off"
+  assert parallax_mode.apply(owner, request(owner, side, "Off"))
+  assert parallax_mode.settings() == {"head": "v4", "mic": False, "side": False}
+  head, mic, side = parallax_mode.rows(owner, True)
+  assert head.value == "V4" and mic.value == "Off" and side.value == "Off"
   ready(monkeypatch, files)
   assert "Model files ready." in parallax_mode.rows(owner, True)[0].reason
 
 
 def test_galaxy_rows_parked_only(files):
   owner = Owner(parked=False)
-  head, mic = parallax_mode.rows(owner, True)
-  assert not head.available and not mic.available
+  head, mic, side = parallax_mode.rows(owner, True)
+  assert not head.available and not mic.available and not side.available
   assert not parallax_mode.apply(owner, request(owner, head, "V4"))
   assert parallax_mode.settings()["head"] == "off"
 
@@ -319,9 +321,10 @@ def test_galaxy_rows_parked_only(files):
 def test_ssh_commands(files, capsys):
   assert parallax_mode.main(["v4"]) == 0 and parallax_mode.settings()["head"] == "v4"
   assert parallax_mode.main(["mic", "off"]) == 0 and not parallax_mode.settings()["mic"]
+  assert parallax_mode.main(["side", "off"]) == 0 and not parallax_mode.settings()["side"]
   assert parallax_mode.main(["status"]) == 0
   out = capsys.readouterr().out
-  assert "Parallax: v4, microphone off" in out and "not downloaded" in out
+  assert "Parallax: v4, microphone off, side view off" in out and "not downloaded" in out
   assert parallax_mode.main(["what"]) == 2
 
 
@@ -356,7 +359,7 @@ def test_galaxy_hooks_in_place():
   assert ("      rows.extend(turn_finish.rows(self, configurable))  # fork\n" +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (parallax branch)\n" +
           "      rows.extend(parallax_mode.rows(self, configurable))  # fork\n") in owner
-  assert ("    if key in (\"starview:parallax\", \"starview:parallax_mic\"):  # fork: comma's Parallax (parallax branch)\n" +
+  assert ('    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side"):  # fork: comma\'s Parallax\n' +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork\n" +
           "      return parallax_mode.apply(self, request)  # fork\n") in owner
 
@@ -432,8 +435,9 @@ def fake_model(monkeypatch, head):
   m.head_name, m.mic = m.runner.heads.name, False
   m.parallax_row = m.side_strips = m.rpy = m.frame_ctx = m.early = None
   m.audio_buffer, m.audio_sock, m.alert_sock, m.audio_msgs, m.audio_t_read, m.audio = AudioBuffer(), None, None, None, 0, None
-  m.frames = m.drove = 0
-  m.times, m.status_t = [], 0.
+  m.frames = m.drove = m.skipped = 0
+  m.times, m.status_t, m.side_on, m.last_frame_id = [], 0., True, None
+  m.parts, m.part_now = {k: [] for k in pm.PARTS}, {}
   m.prev_desire = np.zeros(8, np.float32)
   m.vision_input_names, m.frame_copy_size = ('img', 'big_img'), 16
   m.frames_in = np.zeros((2, 16), np.uint8)
@@ -547,3 +551,24 @@ def test_no_frames_with_car_state_or_controls_dead_or_invalid(monkeypatch, files
     for i in range(40):
       action, _, big = one_frame(m, sm, i)
       assert action is big
+
+
+def test_status_says_where_the_time_goes_and_counts_skipped_frames(monkeypatch, files):
+  m = fake_model(monkeypatch, "v4")
+  sm = SM()
+  for i in list(range(36)) + [38, 39]:                        # frames 36 and 37 never reached modeld
+    one_frame(m, sm, i)
+  status = json.loads(Path(parallax_mode.STATUS).read_text())
+  assert status["skipped"] == 2
+  assert set(status["parts_ms"]) == {"enqueue", "in_wait", "side", "audio", "head", "big_left", "finish"}
+  assert status["frame_ms"]["p50"] >= 0.
+
+
+def test_side_view_off(monkeypatch, files):
+  m = fake_model(monkeypatch, "v4")
+  m.side_on = False
+  sm = SM()
+  for i in range(40):
+    action, _, big = one_frame(m, sm, i)
+  assert m.side_strips is None and action is not big           # no strips cut, the head still drives (without side cells)
+  assert json.loads(Path(parallax_mode.STATUS).read_text())["side"] is False

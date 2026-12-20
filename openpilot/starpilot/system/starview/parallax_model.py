@@ -50,6 +50,14 @@ SIDE_CUT_LIMIT = .015        # s; on a comma four the cut takes 2.1 ms and the e
 PARALLAX_SEEDS = (43,)       # V3: one predictor instead of the three-seed average, to stay inside the 50 ms frame budget
 LANE_CHANGES = (log.Desire.laneChangeLeft, log.Desire.laneChangeRight)
 STATUS_EVERY_S = 1.
+PARTS = ("enqueue", "in_wait", "side", "audio", "head", "big_left", "finish")
+
+
+def spread(values) -> dict:
+  ms = sorted(v * 1000. for v in values)
+  if not ms:
+    return {}
+  return {"p50": round(ms[len(ms) // 2], 1), "p95": round(ms[int(len(ms) * .95)], 1), "max": round(ms[-1], 1)}
 LOG_EVERY_S = 10.
 
 
@@ -171,7 +179,7 @@ class ParallaxModelState:
   lat_delay: float
   frame_drop_ratio: float
 
-  def __init__(self, cam_w: int, cam_h: int, head: str, mic: bool, host: dict, root: str):
+  def __init__(self, cam_w: int, cam_h: int, head: str, mic: bool, host: dict, root: str, side: bool = True):
     self.get_action_from_model = host['get_action_from_model']
     self.model_id = "parallax-" + head      # parallax_mode.model_id(), the requested model in its receipt
     root_path = Path(root)
@@ -179,6 +187,7 @@ class ParallaxModelState:
     self.runner = make_runner(head)
     self.head_name = self.runner.heads.name
     self.mic = mic
+    self.side_on = side       # the wide camera's side strips (parallax_mode's "side"; off: V4 without side cells, as comma's)
     self.parallax_row = None
     self.model_device = jits['input_specs']['new_img'][2]
     self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
@@ -213,9 +222,13 @@ class ParallaxModelState:
     self.audio_msgs = None
     self.audio_t_read = 0
     self.audio = None
-    # status
+    # status: where each frame's time goes, and frames the loop skipped
     self.frames = self.drove = 0
     self.times: list[float] = []
+    self.parts: dict[str, list[float]] = {k: [] for k in PARTS}
+    self.part_now: dict[str, float] = {}
+    self.last_frame_id = None
+    self.skipped = 0
     self.status_t = 0.
 
   # --- comma's ModelState ---
@@ -246,6 +259,7 @@ class ParallaxModelState:
     return {k: model_outputs[np.newaxis, v] for k, v in output_slices.items()}
 
   def run(self, bufs, transforms, inputs, after_enqueue=None) -> dict[str, np.ndarray]:
+    t_run = time.perf_counter()
     for i, key in enumerate(self.vision_input_names):
       np.copyto(self.frames_in[i], np.frombuffer(bufs[key].data, dtype=np.uint8, count=self.frame_copy_size))
       self.npy['tfm'][i] = transforms[key]
@@ -267,10 +281,14 @@ class ParallaxModelState:
     self.run_model(output_buffers=self.outputs, **self.input_queues)
     if (err := Device[str(self.outputs['outputs'].device)].error_state.host.view(fmt='q')[0]):
       raise RuntimeError(f"chestnut failed with {err}")
+    t_enqueued = time.perf_counter()
     if after_enqueue is not None:
       after_enqueue()
     self._during_big(bufs)
+    t_cpu = time.perf_counter()
     model_output = self.copy_outputs().numpy()[0]
+    t_big = time.perf_counter()
+    self.part_now.update(enqueue=t_enqueued - t_run, in_wait=t_cpu - t_enqueued, big_left=t_big - t_cpu)
     if not np.all(np.isfinite(model_output[:STOCK])):
       raise RuntimeError("model output not finite")
     for name, next_name in self.state_pairs.items():
@@ -305,6 +323,10 @@ class ParallaxModelState:
     """Before the run (parallax_mode.frame): calibration for the side strips, whether the head may use this frame,
     discontinuities, the microphone up to now."""
     self.t_frame = time.perf_counter()
+    self.part_now = {}
+    if self.last_frame_id is not None and meta_main.frame_id > self.last_frame_id + 1:
+      self.skipped += meta_main.frame_id - self.last_frame_id - 1
+    self.last_frame_id = meta_main.frame_id
     if self.early is not None and self.early[0]:
       # the last frame's early forecast was never finished (no modelV2 sent for it): it is held as a skipped frame
       try:
@@ -315,7 +337,7 @@ class ParallaxModelState:
     try:
       if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
         self.rpy = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
-        if self.side_strips is None and use_extra_client:
+        if self.side_strips is None and use_extra_client and self.side_on:
           dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
           self.side_strips = SideStrips(dc.wide_road.intrinsics)
       cameras_match = bool(use_extra_client and abs(meta_main.timestamp_sof - meta_extra.timestamp_sof) <= 10_000_000)
@@ -364,11 +386,15 @@ class ParallaxModelState:
     if self.frame_ctx is None:
       return
     sm, frame_id, eof, valid, cameras_match = self.frame_ctx
+    t0 = time.perf_counter()
     if getattr(self.runner.heads, 'side', None) is not None and self.side_strips is not None and cameras_match:
       prepare_side(self.runner, self.side_strips, self.rpy, bufs['big_img'], frame_id)
+    t1 = time.perf_counter()
     audio = self._audio_features()
+    t2 = time.perf_counter()
     if getattr(self.runner.context, 'EARLY', False):
       self.early = parallax_begin(self.runner, frame_id, eof, sm['carState'], sm['controlsState'].curvature, valid, audio)
+    self.part_now.update(side=t1 - t0, audio=t2 - t1, head=time.perf_counter() - t2)
 
   def drive(self, modelv2_send, sm, prev_action):
     """After StarPilot's loop filled modelV2 with Big's action: the head's action in its place while it drives."""
@@ -377,8 +403,10 @@ class ParallaxModelState:
       _sm, frame_id, eof, valid, _cameras = self.frame_ctx
       early, self.early = self.early, None
       early = (False, None) if early is None and getattr(self.runner.context, 'EARLY', False) else early
+      t0 = time.perf_counter()
       drives = parallax_step(self.runner, frame_id, eof, self.parallax_row, sm['carState'], sm['controlsState'].curvature,
                              valid and modelv2_send.valid, self.audio, early)
+      self.part_now['finish'] = time.perf_counter() - t0
     self.frames += 1
     action = prev_action
     if drives:
@@ -391,13 +419,18 @@ class ParallaxModelState:
   def _status(self, drives: bool) -> None:
     self.times.append(time.perf_counter() - getattr(self, "t_frame", time.perf_counter()))
     del self.times[:-200]
+    for k, v in self.part_now.items():
+      self.parts[k].append(v)
+      del self.parts[k][:-200]
     now = time.monotonic()
     if now - self.status_t < STATUS_EVERY_S:
       return
     self.status_t = now
-    ms = sorted(t * 1000. for t in self.times)
     parallax_mode.write_status({
       "t": parallax_mode._wall(), "head": self.head_name, "driving": bool(drives), "mic": self.mic,
-      "side": self.side_strips is not None, "frames": self.frames, "drove": self.drove,
-      "frame_ms": {"p50": round(ms[len(ms) // 2], 1), "p95": round(ms[int(len(ms) * .95)], 1), "max": round(ms[-1], 1)} if ms else None,
+      "side": self.side_strips is not None, "frames": self.frames, "drove": self.drove, "skipped": self.skipped,
+      "frame_ms": spread(self.times),
+      # in the frame: the inputs' upload and the run's start, the CPU work in the eGPU's wait (side strips, sound, the
+      # head's forecast), the eGPU still busy after it (0 = the CPU work is the slower part), the head's finish
+      "parts_ms": {k: spread(v)["p50"] for k, v in self.parts.items() if v},
     })

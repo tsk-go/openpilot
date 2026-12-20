@@ -28,6 +28,11 @@ import urllib.request
 
 KEY = "starview:parallax"
 MIC_KEY = "starview:parallax_mic"
+SIDE_KEY = "starview:parallax_side"
+SIDE_LABEL = "Parallax uses the side camera view"
+SIDE_REASON = ("Two strips of the wide camera, 28 to 58 degrees to each side, for the head (about 6 ms of the comma's " +
+               "frame). Off: it runs without them, as comma's does without a wide camera - comma says it mostly ignores " +
+               "them so far. Turn off if you see \"Driving Model Lagging\".")
 LABEL = "Parallax (comma experiment)"
 MIC_LABEL = "Parallax hears the microphone"
 CHOICES = ("Off", "V3", "V4")
@@ -86,15 +91,18 @@ def _write_json(path, value):
 def settings(path=None) -> dict:
   raw = _read_json(path or SETTINGS, {})
   head = raw.get("head", "off")
-  return {"head": head if head in ("off", "v3", "v4") else "off", "mic": raw.get("mic", True) is not False}
+  return {"head": head if head in ("off", "v3", "v4") else "off", "mic": raw.get("mic", True) is not False,
+          "side": raw.get("side", True) is not False}
 
 
-def save_settings(head=None, mic=None, path=None) -> dict:
+def save_settings(head=None, mic=None, side=None, path=None) -> dict:
   current = settings(path)
   if head is not None:
     current["head"] = head
   if mic is not None:
     current["mic"] = bool(mic)
+  if side is not None:
+    current["side"] = bool(side)
   _write_json(path or SETTINGS, current)
   return current
 
@@ -289,7 +297,7 @@ def load(cam_w: int, cam_h: int, host: dict):
   try:
     from openpilot.starpilot.system.starview.parallax_model import ParallaxModelState
     current = settings()
-    model = ParallaxModelState(cam_w, cam_h, current["head"], current["mic"], host, DIR)
+    model = ParallaxModelState(cam_w, cam_h, current["head"], current["mic"], host, DIR, side=current["side"])
     model.warmup()
   except Exception as e:
     error = f"{type(e).__name__}: {e}"[:200]
@@ -407,7 +415,10 @@ def rows(owner, configurable: bool) -> tuple:
                      reason=REASON + " " + status_line()),
           FeatureRow(MIC_KEY, MIC_LABEL, "On" if current["mic"] else "Off", b"1" if current["mic"] else b"0", ("Off", "On"),
                      available=available, default_value="On", vehicle_fingerprint=owner.vehicle_fingerprint(),
-                     capability=_capability(owner, MIC_KEY), reason=MIC_REASON),)
+                     capability=_capability(owner, MIC_KEY), reason=MIC_REASON),
+          FeatureRow(SIDE_KEY, SIDE_LABEL, "On" if current["side"] else "Off", b"1" if current["side"] else b"0",
+                     ("Off", "On"), available=available, default_value="On", vehicle_fingerprint=owner.vehicle_fingerprint(),
+                     capability=_capability(owner, SIDE_KEY), reason=SIDE_REASON),)
 
 
 def apply(owner, request) -> bool:
@@ -422,8 +433,10 @@ def apply(owner, request) -> bool:
       save_settings(head=HEADS[request.value])
       # a choice made after a failed start is a new try
       _update_state(lambda s: (s.pop("failed", None), s.pop("starting", None), s.pop("last", None)))
-    else:
+    elif request.key == MIC_KEY:
       save_settings(mic=request.value == "On")
+    else:
+      save_settings(side=request.value == "On")
   except OSError:
     return False
   return True
@@ -439,13 +452,14 @@ def main(argv=None) -> int:
   if command in ("off", "v3", "v4"):
     save_settings(head=command)
     _update_state(lambda s: (s.pop("failed", None), s.pop("starting", None), s.pop("last", None)))
-  elif command == "mic" and len(argv) > 1 and argv[1] in ("on", "off"):
-    save_settings(mic=argv[1] == "on")
+  elif command in ("mic", "side") and len(argv) > 1 and argv[1] in ("on", "off"):
+    save_settings(**{command: argv[1] == "on"})
   elif command != "status":
-    print("usage: parallax_mode [status | download | off | v3 | v4 | mic on|off]")
+    print("usage: parallax_mode [status | download | off | v3 | v4 | mic on|off | side on|off]")
     return 2
   current = settings()
-  print(f"Parallax: {current['head']}, microphone {'on' if current['mic'] else 'off'} (from the next start)")
+  print(f"Parallax: {current['head']}, microphone {'on' if current['mic'] else 'off'}, side view " +
+        f"{'on' if current['side'] else 'off'} (from the next start)")
   print(status_line())
   live = _read_json(STATUS, {})
   if live:

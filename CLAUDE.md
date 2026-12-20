@@ -1603,6 +1603,13 @@ Paths are under `openpilot/` unless noted.
     branch gives modeld `frequency=20`) while modeld reads at 20 Hz, so it never passed. Now alive + valid (the rest of
     all_checks); test `test_no_frames_with_car_state_or_controls_dead_or_invalid`, and the tests' fake SubMaster fails
     all_checks as the van's does.
+    Then it drove (210 of 246 frames, 46.6 ms p50 / 48.0 p95 parked) and the first drive had "TAKE CONTROL
+    IMMEDIATELY - Driving Model Lagging" 10 times: selfdrived's modeldLagging fires above 1 % frames dropped
+    (frameDropPerc, a 10 s filter of skipped camera frames), so the loop has to stay well under 50 ms. Status now says
+    where the time goes (`parts_ms`: enqueue, in_wait = the CPU work in the eGPU's wait, side / audio / head inside
+    it, big_left = the eGPU still busy after it, finish) and counts skipped frames (`skipped`); and the side strips
+    have their own setting (Galaxy "Parallax uses the side camera view", `parallax_mode side on|off`, default on; off:
+    V4 without side cells, as comma's runs without a wide camera - Shane: it mostly ignores the wide view so far).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
