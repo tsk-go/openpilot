@@ -66,12 +66,14 @@ def ip(tmp_path, monkeypatch):
   monkeypatch.setattr(offline, "RUN", fake)
   monkeypatch.setattr(offline, "FLAG", str(tmp_path / "offline"))
   monkeypatch.setattr(offline, "CF_CACHE", str(tmp_path / "offline_cloudfront"))
+  monkeypatch.setattr(offline, "GH_CACHE", str(tmp_path / "offline_github"))
   monkeypatch.setattr(offline, "DOOR_SETTINGS", str(tmp_path / "offline_door.json"))
   monkeypatch.setattr(offline, "DOOR_STATE", str(tmp_path / "door_state.json"))
   monkeypatch.setattr(offline, "DOOR_LOCK", str(tmp_path / "door.lock"))
   monkeypatch.setattr(offline, "UNIT", str(tmp_path / "sv-offline.service"))
   monkeypatch.setattr(offline, "AGNOS_MANIFEST", str(tmp_path / "agnos.json"))
   monkeypatch.setattr(offline, "cloudfront", lambda: ["13.32.0.0/15"])
+  monkeypatch.setattr(offline, "github", lambda: offline.GITHUB4)
   addrs = {"github.com": ["140.82.112.3"], "api.mapbox.com": ["13.32.1.1"], "huggingface.co": ["3.167.112.38"],
            "time.example.org": ["203.0.113.5"], "time.google.com": ["216.239.35.4"],
            "us.aws.cdn.hf.co": ["98.90.123.60", "32.193.91.216"], "commadist.azureedge.net": ["13.107.246.40"],
@@ -287,3 +289,48 @@ def test_agnos_update_servers_get_through(ip, tmp_path):
   assert offline.update_allow() == 0                     # nothing new: nothing added
   offline.off()
   assert offline.update_allow() == 0 and ip.rules == {"-4": [], "-6": []}
+
+
+def test_github_moves_between_its_published_front_ends(ip):
+  """Dec 20: an update stopped with "Failed to connect to github.com port 443 after 6 ms" with offline on - github.com
+  had moved to one of GitHub's single front ends outside its big blocks."""
+  offline.on()
+  assert "to 140.82.112.0/20 lookup main" in ip.prio(9000)
+  assert "to 172.182.252.133/32 lookup main" in ip.prio(9000)     # GitHub's US front ends on Azure
+  assert "to 48.202.248.40/32 lookup main" in ip.prio(9000)
+  n = len(ip.prio(9000))
+  ip.addrs["github.com"] = ["140.82.112.3", "20.0.0.9"]          # one GitHub doesn't list yet: the 30-min lookup adds it
+  assert offline.update_allow() == 1
+  assert "to 20.0.0.9/32 lookup main" in ip.prio(9000) and len(ip.prio(9000)) == n + 1
+  offline.off()
+
+
+def test_githubs_list_is_fetched_saved_and_kept(tmp_path, monkeypatch):
+  monkeypatch.setattr(offline, "GH_CACHE", str(tmp_path / "offline_github"))
+  meta = {"web": ["140.82.112.0/20", "192.30.252.0/22", "4.249.131.164/32", "2606:50c0::/32"],
+          "git": ["140.82.112.0/20", "143.55.64.0/20", "185.199.108.0/22", "48.204.201.5/32"],
+          "api": ["140.82.112.0/20"], "hooks": ["9.9.9.0/24"]}
+
+  class Response(io.BytesIO):
+    def __enter__(self):
+      return self
+
+    def __exit__(self, *exc):
+      return False
+
+  seen = []
+  def urlopen(url, timeout):
+    seen.append(url)
+    return Response(json.dumps(meta).encode())
+  monkeypatch.setattr(offline.urllib.request, "urlopen", urlopen)
+  nets = offline.github()
+  assert seen == ["https://api.github.com/meta"]
+  assert nets == ["4.249.131.164/32", "48.204.201.5/32", "140.82.112.0/20", "143.55.64.0/20", "185.199.108.0/22",
+                  "192.30.252.0/22"]                             # IPv4 of web, git and api only
+  assert offline.github_saved() == nets                          # saved for the boot
+  def fails(url, timeout):
+    raise OSError("unreachable")
+  monkeypatch.setattr(offline.urllib.request, "urlopen", fails)
+  assert offline.github() == nets                                # can't fetch: the saved one
+  (tmp_path / "offline_github").unlink()
+  assert offline.github() == offline.GITHUB4                      # nothing saved: the built-in one

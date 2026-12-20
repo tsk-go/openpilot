@@ -48,6 +48,7 @@ import urllib.request
 
 FLAG = "/data/starview/offline"
 CF_CACHE = "/data/starview/offline_cloudfront"   # Amazon's latest CloudFront list, saved by "on" for the boot
+GH_CACHE = "/data/starview/offline_github"   # GitHub's latest published ranges, saved by "on" for the boot
 DOOR_SETTINGS = "/data/starview/offline_door.json"   # {"autoClose": bool}
 DOOR_STATE = "/dev/shm/starview_offline_door.json"   # {"open", "since", "until", "jobs": [{"pid", "reason", "t"}]}
 # (times: monotonic, the same clock for every process; /dev/shm starts empty at every boot)
@@ -78,8 +79,25 @@ PRIO_ALLOW, PRIO_TIME, PRIO_DOOR, PRIO_LOCAL, PRIO_BLOCK = 9000, 9030, 9050, 910
 LOOKUP_S = 10   # "on" never waits longer than this for the lookups
 DOOR_HOLD_S = 3600   # with "close after downloads" off, the door still closes this long after the last download
 DOOR_KEEPALIVE_S = 20
-# GitHub (software updates): its published ranges, plus whatever its update hosts resolve to right now
-GITHUB4 = ["140.82.112.0/20", "143.55.64.0/20", "192.30.252.0/22", "185.199.108.0/22"]
+# GitHub (software updates): its published ranges, plus whatever its update hosts resolve to right now. Besides its own
+# blocks GitHub publishes single front ends on Azure around the world (api.github.com/meta, "web", "git" and "api"), and
+# github.com moves between them: Dec 20 an update and a check stopped with "Failed to connect to github.com port 443
+# after 6 ms" with offline on, then worked a minute later. "on" refreshes the list from GH_URL (saved for the boot);
+# the built-in one is GitHub's of 2026-10-21. The update hosts are looked up again every 30 min too (update_allow).
+GITHUB4 = ["140.82.112.0/20", "143.55.64.0/20", "192.30.252.0/22", "185.199.108.0/22",
+           "4.208.26.193/32", "4.208.26.197/32", "4.208.26.198/32", "4.225.11.194/32", "4.225.11.199/32", "4.225.11.200/32",
+           "4.228.31.144/32", "4.228.31.145/32", "4.228.31.150/32", "4.237.22.36/32", "4.237.22.38/32", "4.237.22.40/32",
+           "4.249.131.163/32", "4.249.131.164/32", "20.26.156.213/32", "20.26.156.214/32", "20.26.156.215/32",
+           "20.27.177.113/32", "20.27.177.118/32", "20.27.177.119/32", "20.29.134.19/32", "20.29.134.22/32",
+           "20.29.134.23/32", "20.87.245.0/32", "20.87.245.2/32", "20.87.245.4/32", "20.175.192.146/32",
+           "20.175.192.147/32", "20.199.39.227/32", "20.199.39.232/32", "20.200.245.244/32", "20.200.245.247/32",
+           "20.200.245.248/32", "20.201.28.151/32", "20.201.28.152/32", "20.205.243.160/32", "20.205.243.161/32",
+           "20.205.243.166/32", "20.207.73.81/32", "20.207.73.82/32", "20.207.73.83/32", "20.217.135.1/32",
+           "20.217.135.4/32", "20.217.135.5/32", "20.233.83.145/32", "20.233.83.148/32", "20.233.83.149/32",
+           "20.250.119.67/32", "20.250.119.68/32", "48.202.248.38/32", "48.202.248.40/32", "48.204.201.5/32",
+           "48.204.201.6/32", "172.182.252.130/32", "172.182.252.133/32", "172.182.252.135/32"]
+GH_URL = "https://api.github.com/meta"
+GH_KINDS = ("web", "git", "api")
 GITHUB_HOSTS = ["github.com", "codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com",
                 "media.githubusercontent.com", "github-cloud.githubusercontent.com", "lfs.github.com"]
 # AGNOS (the comma's own system, flashed by an update that needs a new one): its images come from comma's CDN and
@@ -193,6 +211,37 @@ def cloudfront_saved():
   return CLOUDFRONT4
 
 
+def github():
+  """GitHub's current list (web, git, api; IPv4) when it can be fetched (saved for the boot), else the saved one, else the
+  built-in one."""
+  try:
+    with urllib.request.urlopen(GH_URL, timeout=LOOKUP_S) as r:
+      d = json.load(r)
+    nets = sorted({str(n) for n in ipaddress.collapse_addresses(ipaddress.ip_network(x, strict=False)
+                                                                for kind in GH_KINDS for x in d.get(kind, ()) if ":" not in x)},
+                  key=lambda n: ipaddress.ip_network(n))
+    if len(nets) >= 4:
+      os.makedirs(os.path.dirname(GH_CACHE), exist_ok=True)
+      with open(GH_CACHE + ".tmp", "w") as f:
+        f.write("\n".join(nets) + "\n")
+      os.replace(GH_CACHE + ".tmp", GH_CACHE)
+      return nets
+  except Exception:
+    pass
+  return github_saved()
+
+
+def github_saved():
+  try:
+    with open(GH_CACHE) as f:
+      nets = [str(ipaddress.ip_network(x)) for x in f.read().split()]
+    if len(nets) >= 4:
+      return nets
+  except (OSError, ValueError):
+    pass
+  return GITHUB4
+
+
 def resolve(hosts, wait=LOOKUP_S):
   """{host: [IPv4 addresses]}, all looked up at once and never longer than `wait` (a hung lookup is left behind)."""
   out = {}
@@ -230,11 +279,11 @@ def update_hosts(manifest=None) -> list:
 
 
 def update_allow(resolve_hosts=True) -> int:
-  """Offline on: the AGNOS hosts' addresses now, added to the allowed ones (PRIO_ALLOW) if they aren't yet - CDN
-  addresses move, so this runs again with the time servers' refresh. How many were added."""
+  """Offline on: the AGNOS hosts' and GitHub's addresses now, added to the allowed ones (PRIO_ALLOW) if they aren't yet -
+  CDN addresses move, so this runs again with the time servers' refresh. How many were added."""
   if not enabled() or not resolve_hosts:
     return 0
-  found = resolve(update_hosts())
+  found = resolve(update_hosts() + GITHUB_HOSTS)
   have = rules()
   nets = [ipaddress.ip_network(line.split(" to ")[1].split()[0], strict=False) for line in have
           if line.startswith(f"{PRIO_ALLOW}:") and " to " in line]
@@ -247,13 +296,17 @@ def allowed_now():
   """GitHub + Mapbox + the AGNOS hosts: the published ranges plus whatever the hosts resolve to right now (if not already in them).
   With no internet route at all, the saved lists straight away."""
   if not sh("ip", "-4", "route", "show", "default", check=False).stdout.strip():
-    return GITHUB4 + UPDATE4 + cloudfront_saved()
+    return github_saved() + UPDATE4 + cloudfront_saved()
   out = {}
-  t = threading.Thread(target=lambda: out.setdefault("cf", cloudfront()), daemon=True)
-  t.start()
+  threads = [threading.Thread(target=lambda: out.setdefault("cf", cloudfront()), daemon=True),
+             threading.Thread(target=lambda: out.setdefault("gh", github()), daemon=True)]
+  for t in threads:
+    t.start()
   found = resolve(GITHUB_HOSTS + MAPBOX_HOSTS + update_hosts())
-  t.join(LOOKUP_S)
-  base = GITHUB4 + UPDATE4 + out.get("cf", cloudfront_saved())
+  end = time.monotonic() + LOOKUP_S
+  for t in threads:
+    t.join(max(0., end - time.monotonic()))
+  base = out.get("gh", github_saved()) + UPDATE4 + out.get("cf", cloudfront_saved())
   nets = [ipaddress.ip_network(c) for c in base]
   extra = {f"{ip}/32" for addrs in found.values() for ip in addrs
            if not any(ipaddress.ip_address(ip) in n for n in nets)}
@@ -272,7 +325,7 @@ def clear():
 
 def on(resolve_hosts=True):
   # look up before the door closes (not at boot: no network yet - the saved lists then)
-  allowed = allowed_now() if resolve_hosts else GITHUB4 + UPDATE4 + cloudfront_saved()
+  allowed = allowed_now() if resolve_hosts else github_saved() + UPDATE4 + cloudfront_saved()
   clear()
   if resolve_hosts:   # not at boot (root): /dev/shm is empty then, and a root-owned file there would lock the comma user out
     _door_write({"open": False, "jobs": []})
