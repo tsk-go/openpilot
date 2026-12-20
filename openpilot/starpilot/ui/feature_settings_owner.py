@@ -1059,6 +1059,8 @@ class FeatureSettingsOwner:
       rows.extend(turn_pullaway.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_finish  # fork: finish route turns
       rows.extend(turn_finish.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (parallax branch)
+      rows.extend(parallax_mode.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
       if setup_row is not None:
         rows.append(setup_row)
@@ -1475,6 +1477,9 @@ class FeatureSettingsOwner:
     if key == "starview:turn_finish":  # fork: finish route turns
       from openpilot.starpilot.system.starview import turn_finish  # fork
       return turn_finish.apply(self, request)  # fork
+    if key in ("starview:parallax", "starview:parallax_mic"):  # fork: comma's Parallax (parallax branch)
+      from openpilot.starpilot.system.starview import parallax_mode  # fork
+      return parallax_mode.apply(self, request)  # fork
     if key == 'LateralControllerSelection':
       return self.controller.apply(request)
     if key == SETUP_ACTION:

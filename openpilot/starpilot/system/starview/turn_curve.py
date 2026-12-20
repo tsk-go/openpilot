@@ -36,6 +36,7 @@ import os
 import threading
 
 from openpilot.cereal import log
+from openpilot.starpilot.system.starview import parallax_mode
 
 KEY = "starview:turn_curve"
 LABEL = "Full curve in slow turns"
@@ -84,7 +85,7 @@ def steering_hands_off(cs, cc) -> bool:
 
 class TurnCurve:
   def __init__(self, cp, *, live: bool = True, path: str | None = None):
-    self.supported = supported(cp)
+    self.supported = supported(cp) and not parallax_mode.ON   # Parallax (parallax branch) steers its slow turns itself
     self.path = path or OFF_FILE
     self.on = self.supported and switched_on(self.path)
     self.amount = 0.0

@@ -21,6 +21,7 @@ import threading
 
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
+from openpilot.starpilot.system.starview import parallax_mode
 
 KEY = "starview:low_speed_smoothing"
 LABEL = "Low Speed Smoothing"
@@ -76,7 +77,8 @@ class LowSpeedSmoothing:
   def _run(self):
     while not self._stop.wait(INTERVAL_S):
       try:
-        self.on = switched_on(self.path)
+        # parallax branch: while comma's Parallax steers, it gets its curvature as it is
+        self.on = switched_on(self.path) and not parallax_mode.driving_now()
       except OSError:
         pass
 

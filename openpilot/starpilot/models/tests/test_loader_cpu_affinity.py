@@ -33,6 +33,8 @@ def loader(source, *, demo=False, bundled=False, failure=None):
                    'load_verified_model': record('verified', (model, 'prepared')), 'ModelState': record('bundled', model),
                    'receipt_owner': SimpleNamespace(prepare=record('receipt', 'prepared')),
                    'big_artifact_identity': object(), 'cloudlog': SimpleNamespace(exception=record('error'))}
+  from openpilot.starpilot.system.starview import parallax_mode  # fork: modeld's Parallax hooks (off here)
+  namespace['parallax_mode'] = parallax_mode  # fork
   # this fork's load_big also keeps big_stage (program cache, fork fix 1): the outer scope needs it too
   outer = ast.parse('def outer():\n big_model = None\n big_prepared = None\n big_stage = "wait"\n return load_big, lambda: (big_model, big_prepared)\n').body[0]
   outer.body.insert(3, function)

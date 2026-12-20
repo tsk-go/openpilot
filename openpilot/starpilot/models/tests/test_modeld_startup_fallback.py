@@ -77,6 +77,8 @@ def test_inference_failure_uses_runner_identity(runner_chestnut, stored_active):
              "SERVICE_LIST": {"chestnutGpuState": SimpleNamespace(frequency=1)}, "bufs": {}, "transforms": {}, "inputs": {},
              "small_prepared": object(), "ModelVariant": ModelVariant, "jetlink_model": None, "drop_chestnut": Mock(), "cloudlog": Mock(),
              "big_warmup": BigModelWarmup(0.)}
+  from openpilot.starpilot.system.starview import parallax_mode  # fork: modeld's Parallax hooks (off here)
+  env["parallax_mode"] = parallax_mode  # fork
   code = compile(ast.fix_missing_locations(ast.Module(body=[fallback], type_ignores=[])), str(MODEL_SOURCE), "exec")
   if runner_chestnut:
     exec(code, env)
@@ -131,6 +133,8 @@ def execute(statements, env):
   env.setdefault("laboratory_request", None)
   from openpilot.starpilot.models.laboratory_runner import LaboratoryPair
   env.setdefault("LaboratoryPair", LaboratoryPair)
+  from openpilot.starpilot.system.starview import parallax_mode  # fork: modeld's Parallax hooks (off here)
+  env.setdefault("parallax_mode", parallax_mode)  # fork
   env.setdefault("set_core_affinity", Mock())
   from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
   env.setdefault("STARTUP_FALLBACK_EXIT", STARTUP_FALLBACK_EXIT)

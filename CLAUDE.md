@@ -96,6 +96,17 @@ Nov 24 the fork's changes to upstream's files went from 41 files / 1641 lines to
 what is left: mapd's Go fix, fork fixes 1 and 2, the traffic refresh); behaviour unchanged (the whole test set gave the
 same results before and after, and the panda images built from the new source are byte for byte the old ones).
 
+# The parallax branch (comma's Parallax; owner, Dec 20)
+
+Owner, Dec 20, after a clip of a drive on it: "I want this implantation in our branch", "build it on a new branch".
+`parallax` is `testing` plus comma's Parallax (fork history 69); `testing` itself has none of it. Comma's experiment lives
+on commaai/openpilot `parallax-v3` (Shane Smiskol, new weights several times a day). To take a newer version: copy
+`openpilot/selfdrive/modeld/parallax/` from that branch unchanged (leave out the tests that import comma's modeld, UI,
+schema or Tesla), update `starview/tests/parallax_package.json`, and if the Big graph or warps changed, `COMMIT` and
+`FILES` in `starview/parallax_mode.py` (their LFS oids and sizes from the pointer files) - the owner downloads them
+again. comma's own head tests (`selfdrive/modeld/parallax/tests`) must pass here. To bring `testing`'s changes in, merge
+`testing` into `parallax` (a normal merge, no rebase).
+
 # Syncing upstream
 
 "Sync" means: merge https://github.com/StarPilotHQ/StarPilot branch `testing` into this repo's `testing` with a merge commit
@@ -1545,6 +1556,40 @@ Paths are under `openpilot/` unless noted.
     the code parked or with the car standing still (`parked`: offroad, or carState.standstill), else the menu's notice
     "Stop the car to show the pairing code". Tests: `test_comma_pair.py` (9: the card's taps, swipes, other folders and
     the dots left to upstream, driving, a menu without a release, the hook).
+
+69. comma's Parallax, on the `parallax` branch only (Dec 20; see "The parallax branch"). Parallax (comma's `parallax-v3`):
+    a network on comma's Big model that reads Big's own vision (taps in a Big graph of its own), the recent past, the
+    blinker and blind-spot lights, two side strips of the wide camera and the microphone, and steers and sets gas / brake
+    itself; trained to copy one driver (a Model Y) - fleet first (68 drivers), then his drives and takeovers. comma's
+    package unchanged in `selfdrive/modeld/parallax/`; ours: `starview/parallax_mode.py` (the choice, comma's files,
+    state, status, Galaxy's rows, SSH commands) and `starview/parallax_model.py` (comma's ModelState and per-frame steps
+    from parallax-v3 f57e258, without comma's UI fields - parallaxPlan, modelRequests, parallaxScene, parallaxHead - and
+    without his other experiments there: the Model Y fits, plan long, the lane-center offset). comma's Big graph was
+    built with tinygrad 9ae5c0bd, which is our tinygrad_repo (only StarPilot's AMD-over-USB tracing differs); StarPilot's
+    models run on the pinned runtime (tinygrad_model_runtime, 9d0446a4), and a process has one tinygrad. So modeld
+    chooses at import, before tinygrad (`parallax_mode.ON = parallax_mode.choose()`, on a comma only): Galaxy's
+    "Parallax (comma experiment)" V3 / V4 (Driving controls > Steering & Torque, after Finish turns; parked, next
+    start; off by default), comma's three files in /data/starview/parallax checked against their SHA-256
+    (`python3 -m openpilot.starpilot.system.starview.parallax_mode download`: the 767 MB Big graph and comma's two
+    warps from media.githubusercontent.com at that commit, resumable), the eGPU on USB within 10 s. Then modeld skips the
+    pinned runtime, loads no small model (it can't run on that tinygrad), loads Parallax in load_big, gives Big
+    lane-change desires only (as comma: StarPilot's turn desires stay out, the head reads the blinkers) and, once the
+    head has warmed up (~1.5 s) and has a valid frame (both cameras matched, calibrated, carState / controlsState
+    fresh), puts its action (curvature, accel, shouldStop) into modelV2 in place of Big's; it holds its last one
+    through 2 skipped frames, else Big's own action. turn_curve, turn_hold, turn_finish step aside (`supported` false)
+    and Low Speed Smoothing while it steers (/dev/shm/starview_parallax.json fresh). A failed start or an eGPU failure
+    while driving -> modeld exits with STARTUP_FALLBACK_EXIT, the manager restarts it on the small model for the rest
+    of the drive (SMALL_ONLY: never Parallax); next drive Parallax again. A start that ended without a word (still
+    "starting" in /data/starview/parallax_state.json at the next start) turns it off until it is chosen again (Galaxy
+    or `parallax_mode v4`); the manager's SIGINT while it loads is not a failure. Microphone: its own row (on by
+    default; off = no sound, as comma's head without audio). Status: `parallax_mode status` (setting, files, last
+    fallback, live: driving, head, frame_ms). Not shown: Parallax's own path (the screens draw Big's). Hooks in
+    modeld.py (import + the runtime line, startup, load_big's branch, the small-model skip, lost, frame, drive) and
+    feature_settings_owner.py; upstream's modeld startup tests get `parallax_mode` (off) in their exec environments.
+    Tests: `starview/tests/test_parallax.py` (27: the choice, files, Galaxy, hooks, the turn fixes and LSS stepping
+    aside, comma's head driving through our glue on generated Big rows with the eGPU faked, the package unchanged).
+    Not yet run on the comma: whether comma's graph loads and keeps under 50 ms a frame inside StarPilot's modeld is
+    the first check (parked, car on).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

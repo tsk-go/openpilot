@@ -49,7 +49,7 @@ import threading
 import time
 
 from openpilot.cereal import log
-from openpilot.starpilot.system.starview import turn_curve
+from openpilot.starpilot.system.starview import parallax_mode, turn_curve
 
 KEY = "starview:turn_hold"
 LABEL = "Keep turning through a stop"
@@ -102,7 +102,7 @@ def memory_frames(state) -> int | None:
 
 class TurnHold:
   def __init__(self, cp, *, live: bool = True, path: str | None = None, log_event=None, route=None, clock=None):
-    self.supported = turn_curve.supported(cp)
+    self.supported = turn_curve.supported(cp) and not parallax_mode.ON   # Big gets no turn desires under Parallax
     self.path = path or OFF_FILE
     self.on = self.supported and switched_on(self.path)
     self.armed = log.Desire.none     # the turn openpilot started, while its blinker stays on

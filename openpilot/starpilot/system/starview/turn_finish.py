@@ -77,7 +77,7 @@ from bisect import bisect_right
 
 from openpilot.cereal import log
 from openpilot.starpilot.lateral.model_turn_assist import _plan_dual_probe, get_plan_reach
-from openpilot.starpilot.system.starview import turn_curve
+from openpilot.starpilot.system.starview import parallax_mode, turn_curve
 
 KEY = "starview:turn_finish"
 LABEL = "Finish turns"
@@ -210,7 +210,7 @@ def read_route_turn(now_ns: int, path: str | None = None):
 class TurnFinish:
   def __init__(self, cp, *, live: bool = True, on_path: str | None = None, route_path: str | None = None,
                log_event=None, clock=time.monotonic_ns):
-    self.supported = turn_curve.supported(cp)
+    self.supported = turn_curve.supported(cp) and not parallax_mode.ON   # Parallax finishes its turns itself
     self.on_path = on_path or ON_FILE
     self.route_path = route_path or ROUTE_FILE
     self.on = self.supported and switched_on(self.on_path)

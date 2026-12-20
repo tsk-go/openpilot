@@ -9,7 +9,9 @@ import os
 os.environ['GMMU'] = '0' # for chestnut fast loading, noop for qcom
 os.environ.setdefault('AM_POWER_LIMIT', '100')
 from openpilot.starpilot.models.runtime_bridge.runtime import prepare as prepare_model_runtime, selected_legacy
-prepare_model_runtime('driving')
+from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (the parallax branch)
+parallax_mode.ON = parallax_mode.choose()  # fork
+prepare_model_runtime('driving') if not parallax_mode.ON else None  # fork: Parallax runs on comma's own tinygrad
 from tinygrad.device import Buffer, Device
 from tinygrad.dtype import DType, dtypes
 if selected_legacy():
@@ -395,6 +397,8 @@ def main(demo=False):
     except (OSError, ValueError):
       cloudlog.exception("Model Laboratory request unavailable; using the normal model")
   CHESTNUT = laboratory_request is not None or selection.allow_big and selection.big_path is not None
+  laboratory_request, selection, CHESTNUT, requested_model_id = parallax_mode.startup(  # fork: comma's Parallax
+    laboratory_request, selection, CHESTNUT, requested_model_id)  # fork
   if CHESTNUT:
     from tinygrad.runtime.support.am import startup_trace
     startup_trace.ENABLED = True
@@ -490,7 +494,9 @@ def main(demo=False):
           wait_for_chestnut_power(CP, timeout=min(30., BIG_MODEL_TIMEOUT / 2))
         set_core_affinity([7])
         big_stage = "load"
-        if laboratory_request is not None:
+        if parallax_mode.ON:  # fork: comma's Parallax
+          m, prepared = parallax_mode.load(cam_w, cam_h, globals()), None  # fork
+        elif laboratory_request is not None:  # fork: was if
           config = {key: laboratory_request[key] for key in ('enabled', 'lateralModel', 'longitudinalModel')}
           m = load_laboratory_pair(cam_w, cam_h, config, root=MODEL_ROOT)
           prepared = None
@@ -528,7 +534,7 @@ def main(demo=False):
       # Avoid Python/native finalizers retaining this failed GPU context.
       os._exit(STARTUP_FALLBACK_EXIT)
 
-  if small_model is None:
+  if small_model is None and not parallax_mode.ON:  # fork: no small model beside Parallax (another tinygrad)
     small_model, small_prepared, selected_small_failed = load_small()
   initial_chestnut_fallback = CHESTNUT and model is None
   if model is None:
@@ -730,6 +736,7 @@ def main(demo=False):
 
     model.lat_delay = lat_delay
     model.frame_drop_ratio = frame_drop_ratio
+    parallax_mode.frame(model, sm, meta_main, meta_extra, use_extra_client, extrinsics_calibration_seen)  # fork
     inference_cpu_start = time.thread_time()
     mt1 = time.perf_counter()
     catalog_sample = None
@@ -746,6 +753,7 @@ def main(demo=False):
       laboratory_action = (model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
                            if isinstance(model, LaboratoryPair) else None)
     except Exception:
+      parallax_mode.lost(model)  # fork: no small model beside Parallax: modeld restarts on it
       if not model.chestnut:
         raise
       # fallback to small model
@@ -798,6 +806,7 @@ def main(demo=False):
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
                      frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, extrinsics_calibration_seen)
       modelv2_send.modelV2.big = model.chestnut
+      prev_action = parallax_mode.drive(model, modelv2_send, sm, prev_action)  # fork: Parallax's steering and gas / brake
 
       if MIN_LAT_CONTROL_SPEED < v_ego < 2.5:
         cs = sm['carState']
