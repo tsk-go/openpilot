@@ -1597,8 +1597,12 @@ Paths are under `openpilot/` unless noted.
     feature_settings_owner.py; upstream's modeld startup tests get `parallax_mode` (off) in their exec environments.
     Tests: `starview/tests/test_parallax.py` (27: the choice, files, Galaxy, hooks, the turn fixes and LSS stepping
     aside, comma's head driving through our glue on generated Big rows with the eGPU faked, the package unchanged).
-    Not yet run on the comma: whether comma's graph loads and keeps under 50 ms a frame inside StarPilot's modeld is
-    the first check (parked, car on).
+    Dec 20, first start on the van (parked): comma's graph loaded on our tinygrad, V4.1.1 with the side strips, frames
+    38 ms (p50 38.2, p95 38.8) - but it drove 0 of 495 frames: its validity used `sm.all_checks`, whose frequency check
+    in StarPilot's modeld expects carState / controlsState at 100 Hz (that SubMaster has no `frequency`; comma's
+    branch gives modeld `frequency=20`) while modeld reads at 20 Hz, so it never passed. Now alive + valid (the rest of
+    all_checks); test `test_no_frames_with_car_state_or_controls_dead_or_invalid`, and the tests' fake SubMaster fails
+    all_checks as the van's does.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

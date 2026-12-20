@@ -409,8 +409,16 @@ class SM(dict):
     self.updated = {"extrinsicsCalibration": calibrated}
     self.seen = {"narrowRoadCameraState": True, "deviceState": True}
 
+    self.ok = {"carState": True, "controlsState": True}
+
   def all_checks(self, services):
-    return True
+    return False      # as in StarPilot's modeld: its SubMaster expects these at 100 Hz, modeld reads at 20
+
+  def all_alive(self, services):
+    return all(self.ok[s] for s in services)
+
+  def all_valid(self, services):
+    return all(self.ok[s] for s in services)
 
 
 def fake_model(monkeypatch, head):
@@ -527,3 +535,15 @@ def test_an_egpu_error_raises_for_the_fallback(monkeypatch, files):
   m.row[0] = np.nan
   with pytest.raises(RuntimeError, match="not finite"):
     one_frame(m, SM(), 0, publish=False)
+
+
+def test_no_frames_with_car_state_or_controls_dead_or_invalid(monkeypatch, files):
+  """modeld's SubMaster frequency check never passes there (Dec 20: drove 0 of 495 frames), so the head goes by
+  alive and valid - and still drives nothing without them."""
+  for dead in ("carState", "controlsState"):
+    m = fake_model(monkeypatch, "v4")
+    sm = SM()
+    sm.ok[dead] = False
+    for i in range(40):
+      action, _, big = one_frame(m, sm, i)
+      assert action is big

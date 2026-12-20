@@ -319,8 +319,12 @@ class ParallaxModelState:
           dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
           self.side_strips = SideStrips(dc.wide_road.intrinsics)
       cameras_match = bool(use_extra_client and abs(meta_main.timestamp_sof - meta_extra.timestamp_sof) <= 10_000_000)
-      valid = bool(cameras_match and calibration_seen and self.rpy is not None and sm.all_checks(['carState', 'controlsState'])
-                   and math.isfinite(sm['controlsState'].curvature) and math.isfinite(sm['carState'].vEgo))
+      # comma's check is all_checks on a SubMaster told it is read at 20 Hz (model_submaster(frequency=20)); StarPilot's
+      # modeld SubMaster isn't, so its frequency check expects carState / controlsState at their own 100 Hz and always
+      # fails at modeld's 20 Hz (Dec 20 on the van: "drove": 0 of 495 frames) - alive and valid are the rest of it
+      services = ['carState', 'controlsState']
+      valid = bool(cameras_match and calibration_seen and self.rpy is not None and sm.all_alive(services) and
+                   sm.all_valid(services) and math.isfinite(sm['controlsState'].curvature) and math.isfinite(sm['carState'].vEgo))
       self.runner.context.rhd = sm["driverMonitoringState"].isRHD
       try:
         if self.runner.context.discontinuous(meta_main.frame_id, meta_main.timestamp_eof):
