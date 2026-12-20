@@ -1639,7 +1639,11 @@ Paths are under `openpilot/` unless noted.
     The early blinker (12:49 bookmark: the tablet's route blinker on at 20 mph ~360 ft before the corner, then at
     7 mph behind traffic Parallax steered toward the parked cars, 30 degrees of wheel): Parallax reads the lamp itself
     (10 s of history) and learned from a driver who signals at the turn; the tablet now signals ~100 ft before a route
-    turn (StarView, `TurnSignal.startDistance`).
+    turn (StarView 2.98.1, `TurnLead.kt`; starview-data branch `turn-blinker-100ft`, waits for the owner's OK).
+    Comma's V4.1.2 (Dec 20, parallax-v3 `11d631b`: more of his takeovers, the takeover rows' side strips at the car's
+    brightness range, the blinker held where his early cancel showed one the car didn't have): only the head's weights
+    and words changed (heads/parallax_v4.npz / .json, model_card.json, v4.py's name, README), copied unchanged; the Big
+    graph and warps are the same, so `COMMIT` stays f57e258 and nothing is downloaded again.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
