@@ -478,6 +478,46 @@ untouched); no new params. Tests here: the protected set passes; StarView + navi
 environment failures (the 11 + the two solver navigation tests); Low Speed Smoothing, modeld start-up, creep turn and
 uploader preferences pass; upstream's new blind-spot tests need visionipc / raylib_nb here.
 
+Dec 19: synced `testing` up to upstream `testing` `a23b954b2e` (255 commits, Dec 17 - 19). Four source conflicts, all at
+our hook lines, both sides kept: controlsd.py - upstream reads `model_action` once per tick, our Low Speed Smoothing line
+right after its desiredCurvature line; desire_helper.py - upstream's `width_dip` parameter (the automatic lane change
+countdown pauses through one dip in lane width) in `update`'s signature, our `starview.begin` line under it;
+longitudinal_planner.py - upstream's stopped-lead gap (EV6 compensation and its `stoppedLeadGap` log) before the MPC,
+our `Advice.mpc_follow` line right before `mpc.update`; modeld.py - upstream's pull-away creep correction
+(`5022c74b58`: `previous_curvature = prev_action.desiredCurvature` after filter_action, `creep_departure` cleared in
+both else branches), our turn_curve hook now right after `previous_curvature` (still right before `prev_action = action`;
+it only changes this frame's action, `previous_curvature` is last frame's) and our turn_finish hook after the whole
+creep block - the two hook tests now allow upstream's lines between. Panda: upstream's paired safety (`e8b4647f92`,
+`479d98472c`: `PAIRED_SAFETY` on every panda_h7 image and the new panda_paired_* F4 images - a second copy of the safety
+code, board/safety_engine.h, built from the same opendbc safety.h, checks each decision before a CAN frame goes out),
+so our door, lock-state, wiper and 2250 frames are in both copies. Images rebuilt from the merged source: the F4 ones
+upstream's + 300 bytes as before, the paired ones + 612 (H7) / + 580 (F4) - ours compiled twice; upstream's own source
+built gives its committed images (panda_h7 435560, panda 217160 bytes); the new panda_paired_* images committed rebuilt;
+the bootstubs follow upstream. Nothing of the Sienna's limit was touched (Toyota carcontroller: the Avalon pedal's max
+and overshoot only; Toyota safety, toyota_aol.h, aol.py, latcontrol.py untouched; safety.h's change is a VW MQB debug
+transform): the protected set passes. Brings Turn Assist on rolling turns without a near-stop (`0bf8cc7a80`,
+turn_unlock.py `rolling_turn`: steering active, 1.5 m/s up to its release speed, the measured curve already toward the
+signal), Turn Assist eased into signalled departures when the model and its path agree (`fd101b2574`, controlsd's
+`turn_unlock.departure_curvature`), steering built sooner pulling away from a crawl on a confirmed turn (modeld above) -
+all three beside our turn patches (fork history 61 - 64), to be watched on the next drive; the uploader scanning settled
+drives by directory entry metadata (fork fix 5 still needed: with offline mode on it still scans), each route segment
+recording the driving settings (loggerd), an optional brake-light mark on the wheel (`WheelBrakeLights`,
+`BrakeLightVehicles`), a minimum speed for camera speed limits (`SLCVisionMinimumMPH`), saved destinations on
+Bluetooth buttons and wheel navigation shortcuts, live driving status in the driving-mode widget, Galaxy's unified
+styles, faster settings navigation, TCP window scaling off while the carrier strips it and the Cloudflare relay's
+credentials fetched in the background, Jetlink's Jetson model list, Japanese strings, a long run of CPU savings in
+controls, modeld, the planner, radar, sign reading and both UIs, and Hyundai / Volt / Tesla / VW / Honda / Avalon fixes.
+Galaxy parity: the compact rows' "What this changes" got a shared class (`gx-disclosure`) - the FLM page's manual rows
+only, which StarView doesn't draw - so only the test's fingerprint changed; nothing for StarView to port (the new rows
+reach the tablet by themselves). No fork fix is fixed upstream (updated.py, power_monitoring.py, hardwared.py,
+custom.capnp, map_source.py untouched; modeld's changes are not the big model's load or warmup). Tests here: the
+protected set passes (117); StarView 697 pass with the same 11 environment failures; Low Speed Smoothing, turn_unlock,
+auto lane change, uploader preferences, modeld start-up and creep turn pass; navigation 2 need the solver as before. The
+x86 params library (/home/claude/x86py, no build script there) was rebuilt for the new keys from openpilot/:
+`g++ -std=c++20 -O2 -fPIC -shared -I. -I.. -Icereal/gen/cpp -I$J/include -I$C/include common/params_c.cc common/params.cc
+common/swaglog.cc common/util.cc $J/lib/libjson11.a` with J and C the pip packages' json11/install and capnproto/install
+(/usr/local/lib/python3.13/dist-packages/...).
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already

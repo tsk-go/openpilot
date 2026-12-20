@@ -40,7 +40,10 @@ ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collaps
               "resetAvailable", "status", "step", "unit", "url", "value"}
 # Dec 17 sync: Alpha Longitudinal's description keeps its paragraph breaks (`gx-row__desc--paragraphs`, white-space
 # pre-line). StarView already shows every description's line breaks as they are (a plain TextView), so no app change.
-PRESENTATION_SHA256 = "57f7f94e1da5c6b6ccb8d9737c487d71e958b19fd3c19eff56e08768462b72d8"
+# Dec 19 sync: upstream f438c3441 ("Unify Galaxy styles and shared components") gives the compact rows' "What this
+# changes" disclosure a shared class (`gx-disclosure`) - only the FLM page's manual rows are compact, which StarView
+# doesn't draw, so no app change.
+PRESENTATION_SHA256 = "ae631e1ff022674f8355ed9828799690854b8df660988c5e106a2618cf0b3e5f"
 # Dec 15 sync: marks settings.py page() lays over each row beside _projection (upstream e1b138d36 / d64c43fa6, Galaxy's
 # alpha-why.js: "alphaLong" / "cableRequired" - a lock and its explanation - and "alphaLongChoices", the choices Galaxy
 # greys under "Alpha Long Required"), mirrored in StarView 2.95.2 (GalaxyMirror.locks, starview-data galaxy-dec15);

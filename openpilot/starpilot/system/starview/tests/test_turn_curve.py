@@ -233,9 +233,11 @@ def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_curve import TurnCurve  # fork" in modeld
   assert "  turn_curve = TurnCurve(CP)  # fork\n" in modeld
-  assert ("      filter_action(action, prev_action, v_ego, steering_smoothing)\n" +
-          "      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns\n" +
-          "      prev_action = action\n") in modeld
+  # after filter_action and right before prev_action = action (Dec 19 sync: upstream's pull-away creep correction reads
+  # the last frame's curve in between, `previous_curvature`, which our line doesn't touch)
+  hook = "      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns\n"
+  assert (hook + "      prev_action = action\n") in modeld
+  assert modeld.index("      filter_action(action, prev_action, v_ego, steering_smoothing)\n") < modeld.index(hook)
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_curve.rows(self, configurable))  # fork\n" in owner
   assert "      return turn_curve.apply(self, request)  # fork\n" in owner
