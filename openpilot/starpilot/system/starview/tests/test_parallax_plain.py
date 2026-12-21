@@ -1,4 +1,4 @@
-"""tsk-go fork, parallax branch: plain Parallax in controlsd (parallax_plain) and aiming ahead (parallax_aim)."""
+"""tsk-go fork, parallax branch: Parallax's own path steered by StarPilot (parallax_plain) and aiming ahead (parallax_aim)."""
 import time
 from pathlib import Path
 
@@ -41,17 +41,6 @@ def sienna():
   from opendbc.car.car_helpers import interfaces
   from opendbc.car.toyota.values import CAR
   return interfaces[CAR.TOYOTA_SIENNA_4TH_GEN].get_non_essential_params(CAR.TOYOTA_SIENNA_4TH_GEN)
-
-
-def test_selection_is_commas_stock_controller_on_a_plain_drive():
-  from types import SimpleNamespace
-  from openpilot.starpilot.lateral.controller_selection import ControllerMode, default_selection
-  controls = SimpleNamespace(CP=sienna())
-  current = default_selection(controls.CP)
-  assert current.mode == ControllerMode.STARPILOT and current.policy == "generic"
-  assert parallax_plain.selection(controls, current, plain=False) is current and not controls.parallax_plain
-  plain = parallax_plain.selection(controls, current, plain=True)
-  assert controls.parallax_plain and (plain.mode, plain.policy, plain.source) == (ControllerMode.STANDARD, "generic", "parallax")
 
 
 # --- through the real controlsd on a 4th-gen Sienna ---
@@ -114,46 +103,67 @@ def steer(c, curvature, speed, frames=150):
   return c.desired_curvature
 
 
-def test_a_plain_drive_steers_like_commas(make_controls, monkeypatch):
+def test_parallaxs_path_is_steered_by_starpilot(make_controls, monkeypatch):
   from openpilot.starpilot.lateral import low_speed_smoothing
   from openpilot.starpilot.lateral.controller_selection import ControllerMode
-  # a StarPilot layer between the model's curve and the controller, made loud: it doubles the curve
+  # a StarPilot curve layer between the model's curve and Lane Centering, made loud: it doubles the curve
   monkeypatch.setattr(low_speed_smoothing, "controls_curvature", lambda self, curvature, *a, **k: 2 * curvature)
   usual = make_controls(False)
-  assert usual.LaC.controller_mode == ControllerMode.STARPILOT and usual.LaC.turn_assist is not None
+  assert not usual.parallax_plain and usual.highway_smoothing_supported
   assert steer(usual, .004, 6.) == pytest.approx(.008)
 
   plain = make_controls(True)
-  assert plain.LaC.controller_mode == ControllerMode.STANDARD and plain.LaC.starpilot_extension is None
-  assert plain.LaC.turn_assist is None and plain.lane_centering_host is None and plain.global_learning is None
+  assert plain.parallax_plain
+  # StarPilot's own steering, as on every drive (Dec 20 evening: comma's stock controller unwound turns pulling away)
+  assert plain.LaC.controller_mode == ControllerMode.STARPILOT == usual.LaC.controller_mode
+  assert plain.LaC.starpilot_extension is not None and plain.LaC.turn_assist is not None
+  assert plain.lane_centering_host is not None and (plain.global_learning is None) == (usual.global_learning is None)
   assert not plain.highway_smoothing_supported
-  assert steer(plain, .004, 6.) == pytest.approx(.004)                # the model's own curve, comma's limits after it
+  assert steer(plain, .004, 6.) == pytest.approx(.004)                # Parallax's own curve, comma's limits after it
   assert plain.LaC.steer_max == usual.LaC.steer_max == pytest.approx(1.5)   # the flashed EPS's 2250 is untouched
+
+
+def test_lane_centering_still_corrects_parallaxs_own_curve(make_controls, monkeypatch):
+  from openpilot.starpilot.lateral import low_speed_smoothing
+  from openpilot.starpilot.lateral.lane_centering import LaneCenteringRequest, LaneCenteringResult
+  monkeypatch.setattr(low_speed_smoothing, "controls_curvature", lambda self, curvature, *a, **k: 2 * curvature)
+  for plain, base in ((False, .008), (True, .004)):
+    c = make_controls(plain)
+    seen = []
+
+    def update(obs, seen=seen):
+      seen.append(obs.base_curvature)
+      return LaneCenteringResult(obs.base_curvature + .001, .001, 1, "test")
+    monkeypatch.setattr(c.lane_centering_host, "sample", lambda *a, **k: LaneCenteringRequest(None, None, 1.))
+    monkeypatch.setattr(c.lane_centering_host, "inputs_need_refresh", lambda *a, **k: False)
+    monkeypatch.setattr(c.lane_centering_controller, "update", update)
+    monkeypatch.setattr(c.lane_centering_controller, "guard_applied", lambda model, b, candidate, *a: candidate)
+    assert steer(c, .004, 6.) == pytest.approx(base + .001)
+    assert seen[-1] == pytest.approx(base)                            # Lane Centering starts from Parallax's own curve
 
 
 def test_controlsd_hooks_in_place():
   controls = (OPENPILOT / "selfdrive/controls/controlsd.py").read_text()
   for hook in (
-    "from openpilot.starpilot.system.starview import parallax_plain  # fork: plain Parallax (parallax branch)\n",
-    ("    self.lateral_controller_selection = read_selection(self.params, self.CP)\n" +
-     "    self.lateral_controller_selection = parallax_plain.selection(self, self.lateral_controller_selection)  # fork\n"),
+    "from openpilot.starpilot.system.starview import parallax_plain  # fork: Parallax's path, StarPilot's steering (parallax branch)\n",
     ("    self.turn_assist_enabled = lambda: assist_enabled\n" +
-     "    parallax_plain.startup(self)  # fork: plain Parallax\n"),
-    ("    new_desired_curvature = limit_rate(v_ego, previous_curvature, new_desired_curvature, factor)\n" +
-     "    new_desired_curvature = parallax_plain.curvature(self, new_desired_curvature, model_action, CC)  # fork: plain Parallax\n"),
+     "    parallax_plain.startup(self)  # fork: Parallax's drive?\n"),
+    ("    new_desired_curvature = parallax_plain.curvature(self, new_desired_curvature, model_action, CC)  # fork: Parallax's own path\n" +
+     "    lane_base_curvature = new_desired_curvature\n"),
   ):
     assert controls.count(hook) == 1, hook
-  # the selection comes before the controller is made, the start-up hook after everything it switches off
-  assert (controls.index("parallax_plain.selection(") < controls.index("self.LaC = create_lateral_controller(") <
-          controls.index("self.global_learning = (") < controls.index("parallax_plain.startup(self)"))
-  assert controls.index("self.lane_centering_host = LaneCenteringHost(") < controls.index("parallax_plain.startup(self)")
-  # after every StarPilot curve layer, before comma's clip_curvature
-  body = controls[controls.index("parallax_plain.curvature("):]
-  assert "clip_curvature(" in body
-  layers = controls[:controls.index("parallax_plain.curvature(")]
-  for layer in ("low_speed_smoothing.controls_curvature(", "turn_unlock.departure_curvature(", "highway_correction_gain.update(",
-                "lane_centering_controller.update(", "limit_rate("):
-    assert layer in layers
+  assert "parallax_plain.selection(" not in controls                  # StarPilot's controller choice stays
+  assert controls.index("self.global_learning = (") < controls.index("parallax_plain.startup(self)")
+  assert controls.index("self.highway_smoothing_supported = lateral_supported(") < controls.index("parallax_plain.startup(self)")
+  # after StarPilot's curve layers, before Lane Centering, the lane-change pacing and comma's clip_curvature
+  before = controls[:controls.index("parallax_plain.curvature(")]
+  for layer in ("low_speed_smoothing.controls_curvature(", "turn_unlock.departure_curvature(", "model_turn_assist.update(",
+                "highway_correction_gain.update("):
+    assert layer in before
+  hook = controls.index("parallax_plain.curvature(")
+  for step in ("result = self.lane_centering_controller.update(", "new_desired_curvature = limit_rate(v_ego, previous_curvature",
+               "self.desired_curvature, curvature_limited = clip_curvature("):
+    assert controls.count(step) == 1 and controls.index(step) > hook, step
 
 
 # --- aiming ahead ---

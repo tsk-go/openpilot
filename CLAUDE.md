@@ -1627,6 +1627,23 @@ Paths are under `openpilot/` unless noted.
     controller on Dec 20). Tests: `starview/tests/test_parallax_plain.py` (through the real controlsd on a 4th-gen
     Sienna: a StarPilot layer made to double the curve shows through normally and not on a plain drive, the Stock
     controller, the hooks' places).
+    StarPilot's steering again (Dec 20 night; the evening drive on plain, aim 0.2: "Almost drove me into a car ...
+    oversteering. Unwinding", the van ~1 ft left on a straight; owner: "Yes let's try it out because I think star
+    pilots steering was way better"). The logs: comma's stock torque controller's setpoint is the lateral accel asked
+    lateral-delay ago (the request buffer, desired curvature x the speed then), against the measured curvature x the
+    speed now - pulling away from a stop in the middle of a turn that setpoint is ~0 while the measurement grows, so it
+    unwound the wheel at full force while Parallax asked to keep turning (19:03: wheel 240 -> past straight in 1.5 s;
+    19:07: +2250 unwinding ~0.7 s, then -2250); in turns the torque sat at the limit 47 - 69 % of frames (26 % midday
+    on StarPilot's) and flipped sides up to 16 times. Not a scale problem: 1500 is only the unit everywhere, the flash
+    moved only the EPS's two cap words, and both controllers used the same borrowed RAV4 Prime strength (1.7 / 0.14;
+    torqued learns only above 15 m/s, 0 % on these drives). Now on a Parallax drive: StarPilot's controller (its torque
+    policy, Turn Assist's force, Auto Learn, FLM) as on every drive - no `selection` hook any more; Lane Centering on;
+    the curve reset to Parallax's own right before Lane Centering (`curvature`, its hook line moved there from after
+    limit_rate), so Low Speed Smoothing, Turn Assist's departure curve and turn shaping and the highway gain are
+    dropped, and Lane Centering, lane-change pacing (only in a lane change with Galaxy's lane-change time set) and
+    clip_curvature come after it; Highway Smoothing off (`startup` sets the drive's flag). Tests: test_parallax_plain.py
+    (StarPilot's controller and Turn Assist on a Parallax drive, a doubled layer dropped, Lane Centering's correction
+    on Parallax's own curve, the hooks' places).
     Aiming ahead (same day, Galaxy "Parallax aims ahead" Off / 0.1 / 0.2 / 0.3 s, default Off, `parallax_mode aim`):
     Parallax's curve is the driver's wheel 0.25 s later (comma's training on a Model Y); in the owner's Dec 20 drives the
     Sienna followed the asked curve 0.35 s (side off) and 0.5 s (side on) behind (best match of the asked against the

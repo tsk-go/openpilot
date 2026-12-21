@@ -43,7 +43,7 @@ from openpilot.starpilot.lateral.model_turn_assist import (
 )
 from openpilot.starpilot.lateral.turn_unlock import TurnUnlock
 from openpilot.starpilot.lateral import low_speed_smoothing  # fork patch 81: the Sienna's stop-and-go wobble
-from openpilot.starpilot.system.starview import parallax_plain  # fork: plain Parallax (parallax branch)
+from openpilot.starpilot.system.starview import parallax_plain  # fork: Parallax's path, StarPilot's steering (parallax branch)
 from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
 from openpilot.starpilot.aol.runtime import (
   current_axis,
@@ -158,7 +158,6 @@ class Controls:
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
     self.hyundai_lateral_fault = LateralFaultLatch(self.CP.carFingerprint)
     self.lateral_controller_selection = read_selection(self.params, self.CP)
-    self.lateral_controller_selection = parallax_plain.selection(self, self.lateral_controller_selection)  # fork
     self.vehicle_startup_preferences = VehicleStartupPreferences.read(self.params, enabled=self.params.get_bool("OpenpilotEnabledToggle"))
     manual_effects, manual_status = self._configure_manual_tune()
     self.aol_replay = feature_enabled(self.params, self.CP, 'aol', os.environ)
@@ -321,7 +320,7 @@ class Controls:
 
     assist_enabled = self.vehicle_startup_preferences.turn_assist and model_turn_assist_supported(self.CP)
     self.turn_assist_enabled = lambda: assist_enabled
-    parallax_plain.startup(self)  # fork: plain Parallax
+    parallax_plain.startup(self)  # fork: Parallax's drive?
 
   def _refresh_subaru_aol_setting(self, now_ns: int, *, force: bool = False) -> None:
     if not force and (now_ns - self._subaru_aol_last_read_ns) < 500_000_000:
@@ -787,6 +786,7 @@ class Controls:
         steering_limited=self.steer_limited_by_safety,
         actuator_delay_s=lat_delay,
       )
+    new_desired_curvature = parallax_plain.curvature(self, new_desired_curvature, model_action, CC)  # fork: Parallax's own path
     lane_base_curvature = new_desired_curvature
     self.lane_centering_applied = 0.0
     self.lane_centering_inactive_reason = 'inactive'
@@ -844,7 +844,6 @@ class Controls:
       turn_assist=assist, intersection_turn=intersection_turn,
     )
     new_desired_curvature = limit_rate(v_ego, previous_curvature, new_desired_curvature, factor)
-    new_desired_curvature = parallax_plain.curvature(self, new_desired_curvature, model_action, CC)  # fork: plain Parallax
     accel_limit = 4.0 if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_I30_2026 else None
     self.desired_curvature, curvature_limited = clip_curvature(v_ego, previous_curvature, new_desired_curvature, lp.roll,
                                                                absolute_lat_accel_limit=accel_limit)
