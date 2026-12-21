@@ -572,6 +572,10 @@ lock-state or wiper frames stop getting through.
   git checkout -- board/obj/bootstub.* board/obj/body_h7.bin.signed tests/libpanda/libpanda.so   # bootstubs stay
   ```
   Then commit `panda/board/obj/*.bin.signed`, `gitversion.h`, `version`. Don't change the bootstubs.
+  Add exactly those (`git add -f panda/board/obj/*.bin.signed panda/board/obj/gitversion.h panda/board/obj/version`),
+  never the folder: the folder is ignored, and `git add -f panda/board/obj/` also tracks every .elf / .o / main.bin
+  the build leaves there (Dec 15, 17 and 20 it did: 99 files, ~69 MB, untracked again Dec 20). Our tracked files in
+  panda/board/obj must be upstream's (`comm -3` of `git ls-files` and upstream's `ls-tree` prints nothing).
 - Before committing, check the safety change is still in the merged source (`TOYOTA_STARVIEW_DOOR_START` /
   `TOYOTA_STARVIEW_DOOR_RETURN` / `TOYOTA_STARVIEW_WIPER` used in `toyota_tx_hook`'s 0x750 block in
   `opendbc_repo/opendbc/safety/modes/toyota.h`;
