@@ -89,7 +89,7 @@ def test_row_marks_starview_reads():
   test_row_fields_starview_reads didn't see them."""
   src = (GALAXY / "settings.py").read_text()
   start = src.index("  def page(self, page: str")
-  body = src[start:src.index('"view": view_id', start)]
+  body = src[start:src.index("for row in state.rows]", start)]   # the rows list's end (Dec 20: "view" moved after it)
   rows = body[body.index('"rows": [') + len('"rows": ['):]
   marks = set(re.findall(r'"([A-Za-z]+)":', rows))
   assert marks == ROW_MARKS, f"Galaxy's per-row marks changed: new {sorted(marks - ROW_MARKS)}, gone {sorted(ROW_MARKS - marks)}"

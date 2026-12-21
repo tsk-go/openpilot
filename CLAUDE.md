@@ -529,6 +529,32 @@ x86 params library (/home/claude/x86py, no build script there) was rebuilt for t
 common/swaglog.cc common/util.cc $J/lib/libjson11.a` with J and C the pip packages' json11/install and capnproto/install
 (/usr/local/lib/python3.13/dist-packages/...).
 
+Dec 20: synced `testing` up to upstream `testing` `1e4c0da913` (42 commits, Dec 19 - 20; StarPilot 7.1.4 on testing, the
+same day firestar announced 7.1.3 on stable - which our Dec 15 / Dec 19 syncs had already brought). No source conflicts;
+only the panda images, rebuilt from the merged source (upstream separated the paired safety's IO, kept unused transforms
+out of release builds and compiled the F4 transforms only where supported, and changed GM / GM AOL, Hyundai CAN-FD /
+common and VW MQB safety and safety.h; the bootstubs follow upstream). Upstream's own source built gives its committed
+images byte for byte; ours are it + 612 (H7), + 300 (F4), + 732 (paired F4, ours compiled twice), and the only safety /
+panda source difference from upstream is toyota_starview.h and its toyota.h lines. mapd untouched. Nothing of the
+Sienna's limit was touched (no Toyota carcontroller / safety, latcontrol.py, toyota_aol.h or aol.py; only Toyota wheel
+button and radar-filter tests): the protected set passes. Brings Galaxy's update status and recovery fixes and clearer
+update progress (updated.py's metadata check keeps a receipt cache - fork fix 3 still needed), Galaxy's faster settings
+(pages built once at start, shared reads, a short reply for an unchanged page when the client sends `known` - StarView
+doesn't, so it gets the whole page as before - and gzip for large JSON only when asked: StarView's OkHttp asks and
+unpacks it by itself), explanations for disabled settings when tapped (both displays), Turn Assist resuming after a
+pause when the live path still agrees and following confirmed tightening arcs on a rolling entry (controlsd's
+`turn_unlock.resume_curvature`, only while the curve is still the model's own: beside our turn patches, to be watched),
+Enhanced Stop light targets no longer closing faster than the van moves, Extra Boost tapering on grades, Galaxy's lane
+change labels, StarPort video output, Ram 2500 / 3500 steering and EV6 / EV9 / Carnival / Palisade / VW MQB / GM / Ford
+fixes. Our hooks merged by themselves (card.py, controlsd.py, updated.py, device_layout.py). Galaxy parity: the row
+marks are unchanged (`revision`, `alphaLong`, `alphaLongChoices`, `cableRequired`), but page() now builds the view id
+after the rows list, so `test_row_marks_starview_reads` reads up to the rows list's end instead of `"view": view_id`;
+nothing for StarView to port (new rows reach the tablet by themselves). No new params. No fork fix is fixed upstream
+(custom.capnp, uploader.py, power_monitoring.py, hardwared.py, modeld.py, map_source.py untouched; controlsd's change
+is Turn Assist). Tests here: the protected set passes; StarView 698 pass with the same 11 environment failures;
+controls, lateral, navigation, modeld, updater, uploader preferences, Toyota and Galaxy 2974 pass with the same failures
+as pure upstream built here (65 failed, 91 errors), plus test_low_speed_smoothing_page, which needs raylib_nb here.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -557,6 +583,10 @@ lock-state or wiper frames stop getting through.
   git checkout -- board/obj/bootstub.* board/obj/body_h7.bin.signed tests/libpanda/libpanda.so   # bootstubs stay
   ```
   Then commit `panda/board/obj/*.bin.signed`, `gitversion.h`, `version`. Don't change the bootstubs.
+  Add exactly those (`git add -f panda/board/obj/*.bin.signed panda/board/obj/gitversion.h panda/board/obj/version`),
+  never the folder: the folder is ignored, and `git add -f panda/board/obj/` also tracks every .elf / .o / main.bin
+  the build leaves there (Dec 15, 17 and 20 it did: 99 files, ~69 MB, untracked again Dec 20). Our tracked files in
+  panda/board/obj must be upstream's (`comm -3` of `git ls-files` and upstream's `ls-tree` prints nothing).
 - Before committing, check the safety change is still in the merged source (`TOYOTA_STARVIEW_DOOR_START` /
   `TOYOTA_STARVIEW_DOOR_RETURN` / `TOYOTA_STARVIEW_WIPER` used in `toyota_tx_hook`'s 0x750 block in
   `opendbc_repo/opendbc/safety/modes/toyota.h`;
