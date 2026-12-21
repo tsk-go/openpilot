@@ -1691,6 +1691,16 @@ Paths are under `openpilot/` unless noted.
     brightness range, the blinker held where his early cancel showed one the car didn't have): only the head's weights
     and words changed (heads/parallax_v4.npz / .json, model_card.json, v4.py's name, README), copied unchanged; the Big
     graph and warps are the same, so `COMMIT` stays f57e258 and nothing is downloaded again.
+    Comma's V4.2.2 (Dec 21, parallax-v3 `0f3bdfbb14`, after V4.2.0 / V4.2.1 and a multi-hypothesis V4.3.0-alpha he took
+    back the same night): a content read of the image cells (four saliency heads over every early and side cell plus the
+    strongest cell of the newest two slots, added to the root before the first decode - "so one car or person is not
+    averaged away"), the side view trained in the fleet stage too, his takeovers of the Dec 20 drives up to the long
+    highway drive, gradient clipping, and faster numpy in head.py / context/v4.py. Copied unchanged: README, context/v4.py,
+    heads/head.py, heads/v4.py, model_card.json, parallax_v4.json / .npz (its card: watch for highway lane wander; still
+    does not stop for walkers). Inputs, outputs and settings are V4.1.2's; the Big graph and warps are the same, so
+    `COMMIT` stays f57e258. A head step on this box: 1.40 ms (V4.1.2 1.38). Not taken: his lane centering assist
+    (`modeld/lane_assist.py`, comma's modeld, from lane lines, 0.3 m/s2, a switch in his settings) - on our Parallax drives
+    StarPilot's Lane Centering does that; nor his voice clips, soundd or updated changes.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
