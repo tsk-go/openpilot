@@ -19,7 +19,7 @@ from openpilot.starpilot.system.starview import parallax_mode
 OPENPILOT = Path(__file__).resolve().parents[4]
 PACKAGE = OPENPILOT / "selfdrive/modeld/parallax"
 
-# comma's package as copied from parallax-v3 f57e258 (the head's V4.2.2 files from 0f3bdfbb14): parallax_package.json has the first 16 hex of each file's SHA-256;
+# comma's package as copied from parallax-v3 f57e258 (the head's V4.2.6 files from 4d765456de): parallax_package.json has the first 16 hex of each file's SHA-256;
 # only the tests that need comma's own modeld, UI, schema or Tesla were left out (test_can, test_modeld, test_name,
 # test_plan, test_requests, test_scene, test_side, camera_host, camera_replay)
 

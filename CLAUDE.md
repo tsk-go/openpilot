@@ -1701,6 +1701,16 @@ Paths are under `openpilot/` unless noted.
     `COMMIT` stays f57e258. A head step on this box: 1.40 ms (V4.1.2 1.38). Not taken: his lane centering assist
     (`modeld/lane_assist.py`, comma's modeld, from lane lines, 0.3 m/s2, a switch in his settings) - on our Parallax drives
     StarPilot's Lane Centering does that; nor his voice clips, soundd or updated changes.
+    Comma's V4.2.6 (Dec 22, parallax-v3 `4d765456de`: V4.2.5 = 82 more minutes of his trip driving, V4.2.6 = 116 more of
+    his takeovers, mostly highway; he tried V4.2.7 on rebuilt data and went back to V4.2.6 the same night). Copied
+    unchanged: .gitattributes, README, heads/v4.py, model_card.json, parallax_v4.json / .npz, runner.py (only new
+    own-vision methods), context/runtime.py (after two dropped frames in a row the source frame is the last real one, not
+    a dropped frame's ID - our glue bridges 2) and its tests (test_early, test_indexes). Left out: his "own vision" (N0)
+    experiment - context/n0.py, n0/, vision/n0*, the 16 MB encoder, tests/test_n0.py, n0_fake_encoder.py,
+    fixtures_n0crops.npz: a second driving model on his own encoder in a process of its own on the Chestnut, wired into
+    comma's modeld and its model selector, none of which our modeld has; nothing of the V4 path imports it. Not taken
+    either: his blinker alert from the head's plan and lane centering for every model (comma's modeld / UI). The Big
+    graph and warps are the same, so `COMMIT` stays f57e258. A head step on this box: 1.16 ms (V4.2.2 1.40).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
