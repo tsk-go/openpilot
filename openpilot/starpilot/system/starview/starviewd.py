@@ -1807,6 +1807,7 @@ class Hub:
     out["i"] = dict(self._info, engaged=self.engaged, onroad=self.started, encStall=round(self.enc_stall_s),
                     encFix=fix.report() if fix is not None else "",   # patch 85: what the encoder restart is doing
                     edgeW=border_cues.width_for(self),   # Galaxy's border width, for the tablet's frame (2.92.2)
+                    edgeM=border_cues.motion_for(self),  # Galaxy's border animations: "" / "reduce" / "off" (Dec 22)
                     epsMax=torque_scale.for_hub(self),   # this drive's steering limit, for the torque wheel (2.95.0)
                     **self.live_info(),   # the border's pulse and the model confidence (confidence.py), as at pushes
                     openpilot=not self.openpilot_down, sp7=True)   # sp7: StarPilot 7 meanings (the tablet adapts a few cards)

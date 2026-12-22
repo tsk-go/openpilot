@@ -72,33 +72,69 @@ WIDTH_EVERY_S = 5.0
 
 class BorderWidth:
   """Galaxy's onroad layout "Border width" (50 - 100 %, steps of 5) for the tablet's frame (StarView 2.92.2 scales the
-  comma four's border to the tablet with it, "edgeW" in the "i" block). Read at most every 5 s; unset or unreadable ->
-  the comma four's 80. Not through onroad_customization: that module pulls in raylib."""
+  comma four's border to the tablet with it, "edgeW" in the "i" block), and from the same layout its border animations
+  (Visuals, Dec 22 sync: "Reduce border animations" - one sweep per change, glows kept - and "Turn off border
+  animations" - the gradient alone; "edgeM" "reduce" / "off" / ""). Read at most every 5 s; unset or unreadable -> the
+  comma four's 80 and full animations. Not through onroad_customization: that module pulls in raylib."""
 
   def __init__(self) -> None:
-    self.value, self._t = COMPACT_WIDTH, -1e9
+    self.value, self.motion, self._t = COMPACT_WIDTH, "", -1e9
 
-  def get(self, params, now: float | None = None) -> int:
+  def _refresh(self, params, now: float | None) -> None:
     now = time.monotonic() if now is None else now
     if now - self._t >= WIDTH_EVERY_S:
       self._t = now
-      self.value = self.read(params)
+      layout = self._layout(params)
+      self.value, self.motion = self._width(layout), self._motion(layout)
+
+  def get(self, params, now: float | None = None) -> int:
+    self._refresh(params, now)
     return self.value
+
+  def motion_of(self, params, now: float | None = None) -> str:
+    self._refresh(params, now)
+    return self.motion
+
+  @staticmethod
+  def _layout(params) -> dict:
+    try:
+      raw, readable = read_saved(params, LAYOUT_KEY, LAYOUT_MAX_BYTES)
+      layout = json.loads(raw) if readable and raw else {}
+    except (AttributeError, OSError, TypeError, ValueError, UnicodeError, RecursionError):
+      return {}
+    return layout if isinstance(layout, dict) else {}
+
+  @staticmethod
+  def _width(layout: dict) -> int:
+    width = layout.get("borderWidth", COMPACT_WIDTH)
+    return width if type(width) is int and 50 <= width <= 100 and width % 5 == 0 else COMPACT_WIDTH
+
+  @staticmethod
+  def _motion(layout: dict) -> str:
+    # status_edge.draw: "disableBorderAnimations" wins over "reduceBorderAnimations" (onroad_customization keeps only True)
+    if layout.get("disableBorderAnimations") is True:
+      return "off"
+    return "reduce" if layout.get("reduceBorderAnimations") is True else ""
 
   @staticmethod
   def read(params) -> int:
-    try:
-      raw, readable = read_saved(params, LAYOUT_KEY, LAYOUT_MAX_BYTES)
-      width = json.loads(raw).get("borderWidth", COMPACT_WIDTH) if readable and raw else COMPACT_WIDTH
-    except (AttributeError, OSError, TypeError, ValueError, UnicodeError, RecursionError):
-      return COMPACT_WIDTH
-    return width if type(width) is int and 50 <= width <= 100 and width % 5 == 0 else COMPACT_WIDTH
+    return BorderWidth._width(BorderWidth._layout(params))
+
+  @staticmethod
+  def read_motion(params) -> str:
+    return BorderWidth._motion(BorderWidth._layout(params))
 
 
 def width_for(hub) -> int:
   """starviewd's "i" block: the hub's BorderWidth (a hub built without one, as some tests do, gets the default)."""
   keeper = getattr(hub, "edge_width", None)
   return keeper.get(getattr(hub, "params", None)) if keeper is not None else COMPACT_WIDTH
+
+
+def motion_for(hub) -> str:
+  """starviewd's "i" block: the comma's border animations ("" full, "reduce", "off") from the hub's BorderWidth."""
+  keeper = getattr(hub, "edge_width", None)
+  return keeper.motion_of(getattr(hub, "params", None)) if keeper is not None else ""
 
 
 class BoostDisplay:
