@@ -544,6 +544,38 @@ is Turn Assist). Tests here: the protected set passes; StarView 698 pass with th
 controls, lateral, navigation, modeld, updater, uploader preferences, Toyota and Galaxy 2974 pass with the same failures
 as pure upstream built here (65 failed, 91 errors), plus test_low_speed_smoothing_page, which needs raylib_nb here.
 
+Dec 22: synced `testing` up to upstream `testing` `4114bdc7bb` (81 commits, Dec 20 - 22; StarPilot 7.1.5 on testing). No
+source conflicts; only the panda images, rebuilt from the merged source (upstream changed GM camera ACC pedal, Hyundai
+CAN-FD / common and Tesla safety, and the panda / pandad for Tesla co-op takeover reporting; the bootstubs follow
+upstream; ours are upstream's committed images + 612 (H7 and paired) / + 300 (F4), and the only safety / panda source
+difference from upstream is still toyota_starview.h, its toyota.h lines and its test). mapd untouched. Nothing of the
+Sienna's limit was touched: the Toyota carcontroller's one change is the no-lead coast taper (`052f4a665d`: pcm_accel
+fades out as a small negative target nears zero, now for every Toyota / Lexus - it was the non-hybrid TSS2 Highlander's
+only), interface.py's RAV4 four-byte radar filter (0x2FF) no longer needs torque steering; no latcontrol.py, Toyota
+safety, toyota_aol.h or aol.py: the protected set passes. Brings Galaxy's redesign (`e67f103847`: settings pages in
+cards with icons, `setting-groups.js` - child rows nested under their switch and hidden while it is off, folded cards,
+long descriptions behind "More"; the setting row - a slider's value beside its label with a "Reset" text button, a
+filled track with its two ends, an "Adv" badge, a chevron for groups, "Reset" for "Default"), border animations reduced
+or off (`e84e86ee37`, Visuals: `ReduceBorderAnimations` - one sweep per change, glows kept - and
+`DisableBorderAnimations` - the gradient alone - in OnroadCustomizations), shared Turn Assist through measured rolling
+turns (`7af206cf8d`, turn_unlock's `measured_turn` in `resume_curvature`; beside our turn patches, to be watched), a
+gentle queue creep with Faster Lead Takeoff, Extra Boost gradual when catching a slower lead and ramping back after a
+coast, an optional speed-limit confirmation chime (`SLCConfirmationChime`, new param, Sounds & Alerts), the updater
+waiting up to 45 s for a valid clock before a check (good for offline mode's clock), Safe Mode back in Galaxy's
+Developer page, V-ASM settings, Big UI's Horizon widget bar and optional camera-bubble highlight, the comma four's side
+cameras filling its screen, FLM suggestions bound to the recorded settings, and Volt / Ioniq 6 / EV6 / EV9 / Carnival /
+Ram HD / Prius / Odyssey / Clarity / Polestar 2 / Integra / G90 / Lightning / MQB / Tesla fixes. Our hooks merged by
+themselves (card.py, controlsd.py, longitudinal_planner.py, intent.py, hardwared.py, updated.py, render.py,
+models/manager.py, the Toyota carcontroller). Galaxy parity: `test_galaxy_row_presentation_unchanged` (the new row) and
+`test_no_row_is_collapsed_yet` (device_settings.py's StarPort experimental-fix headings start folded) fail until the
+app mirrors them - the fingerprint is recorded only after StarView matches; the border options reach the tablet as
+Galaxy rows, its own border doesn't follow them yet. No fork fix is fixed upstream (updated.py's change is the clock
+wait, recover_fast_state untouched; custom.capnp's is `teslaCoopTakeover`; hardwared's the Carnival hold;
+power_monitoring.py, uploader.py, modeld.py, map_source.py untouched). Tests here: the protected set passes; StarView
+697 pass with the same 11 environment failures plus the two parity checks; controls, lateral, navigation, modeld,
+updater, uploader preferences, Toyota and Galaxy 3037 pass with the Dec 20 failures plus upstream's new
+test_low_speed_advisory Ram HD test (needs visionipc here); the x86 params library rebuilt for the new key.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
