@@ -1159,6 +1159,13 @@ Paths are under `openpilot/` unless noted.
     a replay gets it from the replayed messages. The tablet draws it in its own 6 dp frame with the comma's gradient,
     sweeps and pulses, and no border without a colour from the comma (StarView 2.98.0, Settings › Effects › "Status
     border", released Dec 18, starview-data `main` `2f430ff`). Tests: `test_border_cues.py` (21).
+    Dec 22 sync (owner: "Yes" to the tablet following it): upstream's Visuals rows "Reduce border animations" (one
+    sweep per change, the curve / Boost glows kept) and "Turn off border animations" (the gradient alone: no sweep, no
+    glow; it wins over Reduce), saved as `reduceBorderAnimations` / `disableBorderAnimations` in OnroadCustomizations
+    beside `borderWidth`. `border_cues.BorderWidth` now reads both from the same layout every 5 s (`motion_of`,
+    `motion_for`) and starviewd sends `edgeM` ("reduce" / "off" / "") in the "i" block beside `edgeW`; the tablet's
+    border does the same with them (StarView 2.99.0, starview-data `galaxy-dec22`, waits for the owner's OK). Test:
+    `test_border_cues.test_border_animations_for_the_tablet` (also checks upstream's row, field and draw names).
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
     and the manager starts webrtcd on the same param. Upstream's Dec 6 `12cd7385a9` (#39526, "webrtcd: tear down a

@@ -220,10 +220,43 @@ def test_border_width_for_the_tablets_frame(tmp_path):
   assert bc.width_for(object()) == 80
 
 
+def test_border_animations_for_the_tablet(tmp_path):
+  """Galaxy's Visuals "Reduce border animations" / "Turn off border animations" (Dec 22) go to the tablet ("edgeM"):
+  "reduce", "off" (off wins, as in status_edge.draw), "" for full animations or anything unreadable."""
+  path = tmp_path / "OnroadCustomizations"
+  params = FakeParams(path)
+  assert bc.BorderWidth.read_motion(params) == ""                # no layout saved
+  for raw, motion in (('{"borderWidth": 60}', ""), ('{"reduceBorderAnimations": true}', "reduce"),
+                      ('{"disableBorderAnimations": true}', "off"),
+                      ('{"reduceBorderAnimations": true, "disableBorderAnimations": true}', "off"),
+                      ('{"reduceBorderAnimations": "true"}', ""), ('{"disableBorderAnimations": 1}', ""),
+                      ('not json', ""), ('[1, 2]', "")):
+    path.write_text(raw)
+    assert bc.BorderWidth.read_motion(params) == motion, raw
+  keeper = bc.BorderWidth()
+  path.write_text('{"borderWidth": 70, "reduceBorderAnimations": true}')
+  assert keeper.motion_of(params, now=10.0) == "reduce"
+  assert keeper.get(params, now=10.5) == 70                      # one read gives both
+  path.write_text('{"disableBorderAnimations": true}')
+  assert keeper.motion_of(params, now=12.0) == "reduce"          # read at most every 5 s
+  assert keeper.motion_of(params, now=15.1) == "off"
+  assert keeper.get(params, now=15.2) == 80
+  assert bc.motion_for(object()) == ""
+  # upstream's names for them: the Visuals rows, the saved layout and the border's own reading
+  root = Path(__file__).parents[5] / "openpilot/starpilot/ui"
+  owner = (root / "appearance_owner.py").read_text()
+  assert '"ReduceBorderAnimations": ("reduceBorderAnimations"' in owner
+  assert '"DisableBorderAnimations": ("disableBorderAnimations"' in owner
+  edge = (root / "status_edge.py").read_text()
+  assert 'animate = not (customization and customization.get("disableBorderAnimations"))' in edge
+  assert 'elif customization and customization.get("reduceBorderAnimations"):' in edge
+
+
 def test_starviewd_sends_the_border_width():
   src = Path(starviewd.__file__).read_text()
   assert "self.edge_width = border_cues.BorderWidth()" in src
   assert "edgeW=border_cues.width_for(self)" in src
+  assert "edgeM=border_cues.motion_for(self)" in src
   # upstream's comma four border: its width setting and default (onroad_border.compact_border)
   upstream = Path(__file__).parents[5].joinpath("openpilot/starpilot/ui/onroad_border.py").read_text()
   assert 'round(7 * document.get("borderWidth", 80) / 100)' in upstream
