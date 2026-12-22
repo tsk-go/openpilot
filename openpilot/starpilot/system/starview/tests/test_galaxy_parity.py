@@ -43,7 +43,20 @@ ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collaps
 # Dec 19 sync: upstream f438c3441 ("Unify Galaxy styles and shared components") gives the compact rows' "What this
 # changes" disclosure a shared class (`gx-disclosure`) - only the FLM page's manual rows are compact, which StarView
 # doesn't draw, so no app change.
-PRESENTATION_SHA256 = "ae631e1ff022674f8355ed9828799690854b8df660988c5e106a2618cf0b3e5f"
+# Dec 22 sync: upstream e67f103847 ("Galaxy: Reorganize settings, navigation and Home shortcuts, and unify the design"):
+# the row's "brief" (the first sentence with "More" for setting-groups.js BRIEF rows), "Reset" with its arrow as a small
+# text button for "Default", a slider's value beside its label and its two ends under it ("%" without a space) instead
+# of "min to max · step", "Adv" for advanced rows, a chevron for groups - mirrored in StarView 2.99.0 (GalaxyCards.kt,
+# starview-data galaxy-dec22).
+PRESENTATION_SHA256 = "41b5d49ed7df80ac86bd631878360e23b80e67d7c91c4c08f9468ebb8c5a0a79"
+# Dec 22 sync: setting-groups.js arranges each page's rows - CARDS (titled cards, terse and folded ones), CHILDREN
+# (settings nested under their switch, hidden while it is off), BRIEF. StarView 2.99.0 copies the three tables
+# (GalaxyCards.kt CARDS / CHILDREN / BRIEF): when this file changes, copy them again.
+SETTING_GROUPS = GALAXY / "web" / "js" / "setting-groups.js"
+SETTING_GROUPS_SHA256 = "c07ba2cbd42ff67889a22dec57fc65abacdedf778313600a4fe5e17132ceb154"
+# rows Galaxy starts folded, which StarView folds the same way (GalaxyCards.foldHeadings, 2.99.0): the StarPort
+# experimental-fix headings
+FOLDED_ROW_FILES = {"galaxy/device_settings.py"}
 # Dec 15 sync: marks settings.py page() lays over each row beside _projection (upstream e1b138d36 / d64c43fa6, Galaxy's
 # alpha-why.js: "alphaLong" / "cableRequired" - a lock and its explanation - and "alphaLongChoices", the choices Galaxy
 # greys under "Alpha Long Required"), mirrored in StarView 2.95.2 (GalaxyMirror.locks, starview-data galaxy-dec15);
@@ -95,11 +108,19 @@ def test_row_marks_starview_reads():
   assert marks == ROW_MARKS, f"Galaxy's per-row marks changed: new {sorted(marks - ROW_MARKS)}, gone {sorted(ROW_MARKS - marks)}"
 
 
-def test_no_row_is_collapsed_yet():
+def test_folded_rows_starview_folds():
   """Galaxy's rows carry "collapsed" since Nov 8 (upstream d4b781ab): a heading whose rows stay folded until it's opened.
-  The only one, "Specific car experiments", went again the same day (cc51e9e4), so StarView folds nothing. Once a row
-  sets it, GalaxySettingsView.kt has to fold that card the same way (rowCards in galaxy/web/js/settings.js)."""
+  Dec 22: the StarPort experimental-fix headings (device_settings.py) set it; StarView 2.99.0 folds them the same way
+  (GalaxyCards.foldHeadings: the first one open, one at a time, as rowCards in galaxy/web/js/settings.js). A new place
+  that sets it has to be checked there."""
   kwarg = re.compile(r"[(,]\s*collapsed\s*=\s*(?!False\b)")
-  users = [str(f.relative_to(GALAXY.parent)) for f in GALAXY.parent.rglob("*.py")
-           if "tests" not in f.parts and kwarg.search(f.read_text(errors="ignore"))]
-  assert not users, f"Galaxy rows that start folded, which StarView doesn't fold yet: {users}"
+  users = {str(f.relative_to(GALAXY.parent)) for f in GALAXY.parent.rglob("*.py")
+           if "tests" not in f.parts and kwarg.search(f.read_text(errors="ignore"))}
+  assert users <= FOLDED_ROW_FILES, f"Galaxy rows that start folded, not yet checked in StarView: {sorted(users - FOLDED_ROW_FILES)}"
+
+
+def test_setting_groups_unchanged():
+  sha = hashlib.sha256(SETTING_GROUPS.read_bytes()).hexdigest()
+  assert sha == SETTING_GROUPS_SHA256, (
+    f"Galaxy's setting-groups.js changed (sha256 {sha}): copy its CARDS / CHILDREN / BRIEF into StarView's " +
+    "GalaxyCards.kt, then record the new sha256 in this test")

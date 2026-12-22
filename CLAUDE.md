@@ -566,13 +566,16 @@ Developer page, V-ASM settings, Big UI's Horizon widget bar and optional camera-
 cameras filling its screen, FLM suggestions bound to the recorded settings, and Volt / Ioniq 6 / EV6 / EV9 / Carnival /
 Ram HD / Prius / Odyssey / Clarity / Polestar 2 / Integra / G90 / Lightning / MQB / Tesla fixes. Our hooks merged by
 themselves (card.py, controlsd.py, longitudinal_planner.py, intent.py, hardwared.py, updated.py, render.py,
-models/manager.py, the Toyota carcontroller). Galaxy parity: `test_galaxy_row_presentation_unchanged` (the new row) and
-`test_no_row_is_collapsed_yet` (device_settings.py's StarPort experimental-fix headings start folded) fail until the
-app mirrors them - the fingerprint is recorded only after StarView matches; the border options reach the tablet as
-Galaxy rows, its own border doesn't follow them yet. No fork fix is fixed upstream (updated.py's change is the clock
+models/manager.py, the Toyota carcontroller). Galaxy parity: the new row and the
+folded StarPort experimental-fix headings (device_settings.py) are mirrored in StarView 2.99.0 (GalaxyCards.kt: Galaxy's
+cards, settings nested under their switch, folded cards and headings, Reset / slider ends / Adv / More; starview-data
+`galaxy-dec22` `cbb76ba`, waits for the owner's OK) and recorded in the test: the new presentation fingerprint,
+`test_setting_groups_unchanged` (setting-groups.js's CARDS / CHILDREN / BRIEF, which the app copies) and
+`test_folded_rows_starview_folds` (was test_no_row_is_collapsed_yet: device_settings.py allowed); the border options
+reach the tablet as Galaxy rows and its border follows them (fork history 51). No fork fix is fixed upstream (updated.py's change is the clock
 wait, recover_fast_state untouched; custom.capnp's is `teslaCoopTakeover`; hardwared's the Carnival hold;
 power_monitoring.py, uploader.py, modeld.py, map_source.py untouched). Tests here: the protected set passes; StarView
-697 pass with the same 11 environment failures plus the two parity checks; controls, lateral, navigation, modeld,
+697 pass with the same 11 environment failures (the parity checks pass once recorded); controls, lateral, navigation, modeld,
 updater, uploader preferences, Toyota and Galaxy 3037 pass with the Dec 20 failures plus upstream's new
 test_low_speed_advisory Ram HD test (needs visionipc here); the x86 params library rebuilt for the new key.
 
