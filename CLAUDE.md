@@ -569,7 +569,7 @@ themselves (card.py, controlsd.py, longitudinal_planner.py, intent.py, hardwared
 models/manager.py, the Toyota carcontroller). Galaxy parity: the new row and the
 folded StarPort experimental-fix headings (device_settings.py) are mirrored in StarView 2.99.0 (GalaxyCards.kt: Galaxy's
 cards, settings nested under their switch, folded cards and headings, Reset / slider ends / Adv / More; starview-data
-`galaxy-dec22` `cbb76ba`, waits for the owner's OK) and recorded in the test: the new presentation fingerprint,
+`main` `cbb76ba`, released Dec 22) and recorded in the test: the new presentation fingerprint,
 `test_setting_groups_unchanged` (setting-groups.js's CARDS / CHILDREN / BRIEF, which the app copies) and
 `test_folded_rows_starview_folds` (was test_no_row_is_collapsed_yet: device_settings.py allowed); the border options
 reach the tablet as Galaxy rows and its border follows them (fork history 51). No fork fix is fixed upstream (updated.py's change is the clock
@@ -1167,7 +1167,7 @@ Paths are under `openpilot/` unless noted.
     glow; it wins over Reduce), saved as `reduceBorderAnimations` / `disableBorderAnimations` in OnroadCustomizations
     beside `borderWidth`. `border_cues.BorderWidth` now reads both from the same layout every 5 s (`motion_of`,
     `motion_for`) and starviewd sends `edgeM` ("reduce" / "off" / "") in the "i" block beside `edgeW`; the tablet's
-    border does the same with them (StarView 2.99.0, starview-data `galaxy-dec22`, waits for the owner's OK). Test:
+    border does the same with them (StarView 2.99.0, released Dec 22, starview-data `main` `cbb76ba`). Test:
     `test_border_cues.test_border_animations_for_the_tablet` (also checks upstream's row, field and draw names).
 52. The tablet's live video kept on against webrtcd (patch 90, Dec 7 sync): StarView's camera view and the Scene view's
     car detector use the comma's live encoder through starviewd (IsLiveStreaming, livestream*EncodeData; no WebRTC),
