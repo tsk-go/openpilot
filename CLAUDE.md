@@ -1711,6 +1711,13 @@ Paths are under `openpilot/` unless noted.
     comma's modeld and its model selector, none of which our modeld has; nothing of the V4 path imports it. Not taken
     either: his blinker alert from the head's plan and lane centering for every model (comma's modeld / UI). The Big
     graph and warps are the same, so `COMMIT` stays f57e258. A head step on this box: 1.16 ms (V4.2.2 1.40).
+    Comma's V4.2.9 (Dec 22, parallax-v3 `2617789f65`): V4.2.8 (`cc1a083b4b`, V4.2.6 + 108 more of his highway takeovers)
+    and an hour later V4.2.9 - V4.2.7's rebuilt data (takeover set m9t, so not V4.2.8's new takeovers) with a fixed
+    one-third takeover share in every training batch. Only the head changed: README, heads/model_card.json,
+    parallax_v4.json / .npz (same arrays and shapes, new values; train_settings' grid_ages [1, 2, 4] is training only, the
+    car still reads SOURCE_LAG), heads/v4.py's name - copied unchanged. Inputs, outputs and settings are V4.2.6's; the Big
+    graph and warps are the same, so `COMMIT` stays f57e258. Its card: watch for highway lane wander, still does not stop
+    for walkers.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
