@@ -72,7 +72,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -1641,6 +1641,18 @@ Paths are under `openpilot/` unless noted.
     a refusal Galaxy hides (routes.html; starview-data `routes-fix`, waits for the owner's OK). Tests: `starview/tests/test_forced_offroad.py` (11: upstream's own evidence,
     the ignition on with and without Force Offroad, openpilot able to drive never enough, upstream's other checks, the
     drive-state record, the copy re-derived from upstream's source - if it fails after a sync, copy it again - the hook).
+    Patch 123 (Dec 23; owner: "The car wasn't on even when it's off I don't see the option for MP4"; his comma: 9.5 GB
+    free of 94.5 GB, an export's room 6 MB, one segment needs 29 MB; "Yes" to keeping 5 GB free for exports): upstream's
+    export budget (`replay/export.py` `disk_budget`) keeps max(5 GB, 10 %) free and gives an export half of what is
+    above, and the comma's deleter deletes old drives only below that same max(5 GB, 10 %) - so a comma that filled up
+    once sits on the line and Export segment was refused ("Not enough free recording storage", `storage_low`) every
+    time, hidden by Galaxy's page like the car-on refusal. `starview/export_room.py` `reserve`: the export keeps the
+    deleter's own floor, 5 GB (deleter MIN_BYTES), never more than upstream's reserve - on that comma ~2 GB of room;
+    while it writes below 10 % the deleter deletes the oldest drives back to it, about the video's size sooner (the
+    exported drive is leased; upstream's `disk_budget(...) <= 0` stop checks unchanged). Hook: export.py, the import and
+    `reserve = export_room.reserve(usage, reserve)` right after upstream's reserve in `disk_budget` (the owner and the
+    render worker both call it). Worth telling firestar: every full comma hits it. Tests:
+    `starview/tests/test_export_room.py` (the owner's numbers, a small disk unchanged, the floor is the deleter's, the hook).
 
 68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
     be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore", "Starlock also
