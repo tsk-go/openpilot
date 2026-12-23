@@ -1601,6 +1601,20 @@ Paths are under `openpilot/` unless noted.
     leaves alone, apply on fakes, the window mapping, a bookmark's part through upstream's own ExportVideo - stuck paused
     without the lead-in, filmed with it - starviewd's action, the hooks). Not yet run on the comma.
 
+    Patch 121 (Dec 22; owner, on StarView's Export video chip: "It's Not useful, I want it to be the same layout as in
+    Galaxy so I can preview and to be able to select what I want from the UI and It should be in a new tab"; "Yes" to
+    the mock-up): StarView 3.0.0's Routes tab is Galaxy's own Routes page on the tablet (Galaxy's record-history.js /
+    route-workspace.js / replay.js, loaded from the comma with Galaxy's origin), so its previews and exports go
+    through Galaxy with Galaxy's own client ids (replay_http.actor), which `claim` can't match. The tablet arms the
+    next one first: starviewd `ui_export` {op: arm, route, purpose: view | export, off} writes ARMED
+    (/dev/shm/starview_ui_arm.json, `Exports.arm` checks the drive name, purpose and pieces), and `claim` - after a
+    starviewd export's own request, which still wins - lays an arm over the next Galaxy-web session (target web) of
+    that drive and purpose within ARM_FRESH_S (30 s), once; another drive, a native replay or a stale arm is left as
+    Galaxy made it. A changed piece is a new arm and a new start (the tablet restarts Galaxy's preview where it was).
+    No hook changed (owner.py's claim line is the same). The app side: StarView 3.0.0 (starview-data `routes-tab`,
+    waits for the owner's OK). Tests: `test_ui_export.py` (10 more: a preview and an export armed, once; other drives,
+    purposes, native, stale; a starviewd export before an arm; starviewd's checks).
+
 68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
     be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore", "Starlock also
     used to have a barcode for pairing"). StarPilot 6's settings had a "starview" page with the code; StarPilot 7's

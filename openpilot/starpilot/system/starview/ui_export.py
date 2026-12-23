@@ -25,6 +25,14 @@ segment's range with the window; `lead_in` (one line in the loop) seeks to the w
 is out (the export starts paused at its segment's start and only plays once it rendered its first frame - a window
 starting later would never get one). Galaxy's own exports never match a request, so they are untouched.
 
+The tablet's Routes tab (StarView 3.0.0, Dec 22; owner: "the same layout as in Galaxy so I can preview and to be able to
+select what I want from the UI"): Galaxy's own Routes page, shown on the tablet, plays and exports through Galaxy as
+anywhere else, so its sessions carry Galaxy's client ids (replay_http.actor), which nothing here can know. The tablet
+says beforehand what the next one is for: starviewd action `ui_export` {op: arm, route, purpose: view | export, off}
+writes ARMED, and `claim` lays it over the next Galaxy-web session of that drive and purpose started within ARM_FRESH_S
+(once; a session it doesn't match - another drive, a native replay, a stale arm - is left as Galaxy made it). Changing a
+piece during a preview is a new arm and a new start (the tablet restarts the preview where it was).
+
 Times: the tablet counts a drive like its own replay does (segment n starts at n x 60 s); `window` maps that onto the
 owner's per-segment coverage (status segmentRanges: [segment, begin, end]). Standard library only (the render-side
 functions import upstream's UI modules lazily)."""
@@ -38,6 +46,9 @@ import uuid
 from pathlib import Path
 
 REQUEST = "/dev/shm/starview_ui_export.json"
+ARMED = "/dev/shm/starview_ui_arm.json"     # the tablet's Routes tab: the next Galaxy session's pieces
+ARM_FRESH_S = 30.0                        # an arm older than this is never claimed
+PURPOSES = ("view", "export")
 CHOICE = "starview_export.json"           # in the replay session's folder
 FRESH_S = 60.0                            # a request older than this is never claimed
 SEGMENT_S = 60.0
@@ -111,6 +122,34 @@ def _read_request(client, path: str = REQUEST) -> dict | None:
   return req
 
 
+def write_armed(route: str, purpose: str, prof: str, off, path: str = ARMED) -> None:
+  """The tablet's Routes tab: the pieces for the next Galaxy session of `route` (purpose view = its preview, export)."""
+  keys = _keys(prof)
+  off = sorted({str(k) for k in off or ()} & keys)
+  body = {"route": route, "purpose": purpose, "profile": prof, "off": off, "window": None, "at": time.monotonic()}
+  tmp = path + ".tmp"
+  with open(tmp, "w") as f:
+    json.dump(body, f)
+  os.chmod(tmp, 0o600)
+  os.replace(tmp, path)
+
+
+def _read_armed(status: dict, path: str = ARMED) -> dict | None:
+  """An arm for this session: a Galaxy web session (preview or export) of the same drive, armed within ARM_FRESH_S."""
+  if status.get("target") != "web" or status.get("purpose") not in PURPOSES or not status.get("routeId"):
+    return None
+  try:
+    with open(path) as f:
+      req = json.load(f)
+  except (OSError, ValueError):
+    return None
+  if (not isinstance(req, dict) or req.get("route") != status["routeId"] or req.get("purpose") != status["purpose"] or
+      not isinstance(req.get("off"), list) or not isinstance(req.get("at"), (int, float)) or
+      not 0 <= time.monotonic() - req["at"] <= ARM_FRESH_S):
+    return None
+  return req
+
+
 def overlay(snapshot: dict, prof: str, off: set[str]) -> dict:
   """display.json's values with the layout's widgets in `off` switched off (OnroadCustomizations, the comma's own
   document or Galaxy's default when it has none) and the cabin camera off when it is. Nothing else changes."""
@@ -133,15 +172,20 @@ def overlay(snapshot: dict, prof: str, off: set[str]) -> dict:
   return {**snapshot, "values": values}
 
 
-def claim(directory, status: dict, export_client, path: str = REQUEST) -> bool:
-  """owner._run, right after its display snapshot: a tablet export takes its request over. True when it did."""
-  if not isinstance(status, dict) or status.get("purpose") != "export" or not export_client:
+def claim(directory, status: dict, export_client, path: str = REQUEST, armed: str = ARMED) -> bool:
+  """owner._run, right after its display snapshot: a tablet export takes its request over, or the tablet's Routes tab
+  its arm (a Galaxy session of the drive it armed). True when it did."""
+  if not isinstance(status, dict):
     return False
-  req = _read_request(export_client, path)
+  req, used = None, None
+  if status.get("purpose") == "export" and export_client:
+    req, used = _read_request(export_client, path), path
+  if req is None:
+    req, used = _read_armed(status, armed), armed
   if req is None:
     return False
   try:
-    os.unlink(path)
+    os.unlink(used)
   except OSError:
     pass
   directory = Path(directory)
@@ -294,11 +338,12 @@ def _owner(payload: dict) -> dict:
 class Exports:
   """starviewd's side: one client id for its exports, the owner asked through its local socket."""
 
-  def __init__(self, owner=None, prof=None, request_path: str = REQUEST, root=None):
+  def __init__(self, owner=None, prof=None, request_path: str = REQUEST, root=None, armed_path: str = ARMED):
     self.client = uuid.uuid4().hex
     self.owner = owner or _owner
     self._profile = prof
     self.request_path = request_path
+    self.armed_path = armed_path
     self._root = root
 
   @property
@@ -360,6 +405,23 @@ class Exports:
       raise
     return self.status()
 
+  def arm(self, req: dict) -> dict:
+    """The tablet's Routes tab, right before Galaxy's page starts a preview or an export of `route`."""
+    route = str(req.get("route") or "")
+    if not route or "/" in route or ".." in route or len(route) > 64:
+      return {"ok": False, "error": "bad drive name"}
+    purpose = req.get("purpose")
+    if purpose not in PURPOSES:
+      return {"ok": False, "error": "bad purpose"}
+    off = req.get("off") or []
+    if not isinstance(off, list) or not all(isinstance(k, str) for k in off):
+      return {"ok": False, "error": "bad pieces"}
+    unknown = set(off) - _keys(self.prof)
+    if unknown:
+      return {"ok": False, "error": "unknown pieces: " + ", ".join(sorted(unknown))}
+    write_armed(route, purpose, self.prof, off, self.armed_path)
+    return {"ok": True}
+
   def cancel(self) -> dict:
     s = self._ask({"op": "status", "clientId": self.client})
     if s.get("owned") and s.get("purpose") == "export" and s.get("sessionId"):
@@ -377,6 +439,8 @@ class Exports:
         return current_pieces()
       if op == "start":
         return self.start(req)
+      if op == "arm":
+        return self.arm(req)
       if op == "status":
         return self.status()
       if op == "cancel":

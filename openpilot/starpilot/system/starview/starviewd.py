@@ -2455,7 +2455,7 @@ class Hub:
         if self.started:
           return {"ok": False, "carOn": True, "error": "The logs come once the car is off."}
         return bookmark_logs.find(req.get("times"))
-      if act == "ui_export":  # {"op": pieces | start | status | cancel | clear | allow_record}: videos with the comma's screen
+      if act == "ui_export":  # {"op": pieces | start | status | cancel | clear | allow_record | arm}: videos with the comma's screen
         return self._ui_export(req)
       if act == "pair_link":  # the pairing link, for the tablet's "show the code to pair a phone" (comma_pair.py)
         if not req.get("_keyed"):   # a tablet that proved the key: never handed out on the bare USB link
