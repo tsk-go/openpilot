@@ -72,7 +72,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -1625,6 +1625,22 @@ Paths are under `openpilot/` unless noted.
     No hook changed (owner.py's claim line is the same). The app side: StarView 3.0.0 (released Dec 23,
     starview-data `main` `8dbb78f`). Tests: `test_ui_export.py` (10 more: a preview and an export armed, once; other drives,
     purposes, native, stale; a starviewd export before an arm; starviewd's checks).
+    Patch 122 (Dec 23; owner, on the Routes tab: "After clicking export segment with UI ... I don't see ... MP4", "Why do
+    I totally need to shut off the car why it's going off-road not enough that's a mistake"): both were upstream's
+    replay owner, which runs a replay or an export only with the comma offroad AND the car's ignition off
+    (`LiveAuthority.allowed`, parked_evidence `fresh_parked`: "Turn off the vehicle before replaying a drive") - with
+    Force Offroad and the car on, Export segment was refused, and Galaxy's page clears its own error at once (its
+    export client's `finally` refresh), so nothing showed: no progress, no MP4 link. Galaxy's parked-only settings
+    already take Force Offroad with the ignition on (`fresh_offroad`). `starview/forced_offroad.py` `Authority` wraps
+    upstream's: its answer first, and when that is no and Galaxy's Force drive state is Offroad (the manager's record,
+    not a moment of Auto), upstream's same checks with `fresh_offroad` (`_allowed_offroad`, upstream's lines with that one
+    name changed; every panda noOutput with no controls, not engaged, no shutdown / reboot / uninstall, fresh
+    deviceState not started, IsOffroad). The owner asks it all through a replay or an export, so leaving Force Offroad
+    stops it as the car turning on did. Hook: `replay/owner.py` main, the import and `authority =
+    forced_offroad.Authority(authority, params)` right after `LiveAuthority(params)`. The app side: StarView 3.0.1 shows
+    a refusal Galaxy hides (routes.html; starview-data `routes-fix`, waits for the owner's OK). Tests: `starview/tests/test_forced_offroad.py` (11: upstream's own evidence,
+    the ignition on with and without Force Offroad, openpilot able to drive never enough, upstream's other checks, the
+    drive-state record, the copy re-derived from upstream's source - if it fails after a sync, copy it again - the hook).
 
 68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
     be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore", "Starlock also
