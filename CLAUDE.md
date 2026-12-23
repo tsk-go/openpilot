@@ -1611,8 +1611,8 @@ Paths are under `openpilot/` unless noted.
     starviewd export's own request, which still wins - lays an arm over the next Galaxy-web session (target web) of
     that drive and purpose within ARM_FRESH_S (30 s), once; another drive, a native replay or a stale arm is left as
     Galaxy made it. A changed piece is a new arm and a new start (the tablet restarts Galaxy's preview where it was).
-    No hook changed (owner.py's claim line is the same). The app side: StarView 3.0.0 (starview-data `routes-tab`,
-    waits for the owner's OK). Tests: `test_ui_export.py` (10 more: a preview and an export armed, once; other drives,
+    No hook changed (owner.py's claim line is the same). The app side: StarView 3.0.0 (released Dec 23,
+    starview-data `main` `8dbb78f`). Tests: `test_ui_export.py` (10 more: a preview and an export armed, once; other drives,
     purposes, native, stale; a starviewd export before an arm; starviewd's checks).
 
 68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
