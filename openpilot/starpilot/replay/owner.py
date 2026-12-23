@@ -29,6 +29,7 @@ from openpilot.starpilot.replay.client import MAX_REQUEST, MAX_RESPONSE, MAX_WOR
 from openpilot.starpilot.replay.export import BITRATE_KBPS, EXPORT_TTL, MAX_EXPORT_BYTES, disk_budget
 from openpilot.starpilot.replay.timeline import file_identity, read_page
 from openpilot.starpilot.system.starview import ui_export  # fork: the tablet's exports (ui_export.py)
+from openpilot.starpilot.system.starview import forced_offroad  # fork: replays with Force Offroad (forced_offroad.py)
 from openpilot.starpilot.ui.native.renderer import FORCE_ENV
 from openpilot.tools.replay.display_clock import RECORD
 
@@ -908,6 +909,7 @@ def main():
     raise RuntimeError('Replay owner must use the real device namespace')
   params = Params()
   authority = LiveAuthority(params)
+  authority = forced_offroad.Authority(authority, params)  # fork: Force Offroad is enough (forced_offroad.py)
   owner = ReplayOwner(RouteInventory(), authority=authority.allowed, params=params,
                       profile='compact' if HARDWARE.get_device_type() == 'mici' else 'large')
   stop = threading.Event()
