@@ -1638,7 +1638,7 @@ Paths are under `openpilot/` unless noted.
     deviceState not started, IsOffroad). The owner asks it all through a replay or an export, so leaving Force Offroad
     stops it as the car turning on did. Hook: `replay/owner.py` main, the import and `authority =
     forced_offroad.Authority(authority, params)` right after `LiveAuthority(params)`. The app side: StarView 3.0.1 shows
-    a refusal Galaxy hides (routes.html; starview-data `routes-fix`, waits for the owner's OK). Tests: `starview/tests/test_forced_offroad.py` (11: upstream's own evidence,
+    a refusal Galaxy hides (routes.html; released Dec 23, starview-data `main` `27bd8ec`). Tests: `starview/tests/test_forced_offroad.py` (11: upstream's own evidence,
     the ignition on with and without Force Offroad, openpilot able to drive never enough, upstream's other checks, the
     drive-state record, the copy re-derived from upstream's source - if it fails after a sync, copy it again - the hook).
     Patch 123 (Dec 23; owner: "The car wasn't on even when it's off I don't see the option for MP4"; his comma: 9.5 GB
