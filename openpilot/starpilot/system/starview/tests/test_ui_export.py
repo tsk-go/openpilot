@@ -115,6 +115,72 @@ def test_galaxys_exports_and_old_requests_are_left_alone(tmp_path, status, clien
   assert not (d / ui_export.CHOICE).exists()
 
 
+# ------------------------------------------------------------------------------------------ the Routes tab's arm
+ROUTE = "000001c6--8409464079"
+
+
+def arm_file(tmp_path, route=ROUTE, purpose="view", off=("clock", "path"), age=0.0):
+  armed = str(tmp_path / "arm.json")
+  ui_export.write_armed(route, purpose, "compact", list(off) + ["nonsense"], armed)
+  if age:
+    body = json.loads(Path(armed).read_text())
+    body["at"] = time.monotonic() - age
+    Path(armed).write_text(json.dumps(body))
+  return armed
+
+
+@pytest.mark.parametrize("purpose", ["view", "export"])
+def test_the_routes_tab_lays_its_pieces_over_galaxys_next_session_of_that_drive(tmp_path, purpose):
+  armed = arm_file(tmp_path, purpose=purpose)
+  d = session(tmp_path)
+  status = {"purpose": purpose, "target": "web", "routeId": ROUTE}
+  assert ui_export.claim(d, status, "g" * 32, str(tmp_path / "none.json"), armed)    # Galaxy's own client id
+  assert not os.path.exists(armed)                                                 # once
+  assert json.loads((d / ui_export.CHOICE).read_text()) == {"off": ["clock", "path"], "window": None}
+  values = json.loads((d / "display.json").read_text())["values"]
+  assert not decode_document(unb64(values["OnroadCustomizations"]))["layouts"]["compact"]["clock"]["enabled"]
+  d2 = tmp_path / "s2"
+  d2.mkdir()
+  (d2 / "display.json").write_text(json.dumps(snapshot()))
+  assert not ui_export.claim(d2, status, "g" * 32, str(tmp_path / "none.json"), armed)   # the next one is Galaxy's own
+
+
+@pytest.mark.parametrize("status,age", [({"purpose": "view", "target": "web", "routeId": "000001c7--1111111111"}, 0),
+                                        ({"purpose": "export", "target": "web", "routeId": ROUTE}, 0),
+                                        ({"purpose": "view", "target": "native", "routeId": ROUTE}, 0),
+                                        ({"purpose": "view", "target": "web", "routeId": ROUTE}, 60),
+                                        ({"purpose": "view", "target": "web"}, 0), ("nonsense", 0)])
+def test_an_arm_is_only_for_its_drive_and_purpose_and_only_while_fresh(tmp_path, status, age):
+  armed = arm_file(tmp_path, age=age)
+  d = session(tmp_path)
+  before = (d / "display.json").read_text()
+  assert not ui_export.claim(d, status, None, str(tmp_path / "none.json"), armed)
+  assert (d / "display.json").read_text() == before and not (d / ui_export.CHOICE).exists()
+
+
+def test_a_starviewd_export_still_takes_its_own_request_before_an_arm(tmp_path):
+  armed = arm_file(tmp_path, purpose="export", off=("path",))
+  req = str(tmp_path / "req.json")
+  ui_export.write_request(CLIENT, "compact", ["clock"], None, req)
+  d = session(tmp_path)
+  assert ui_export.claim(d, {"purpose": "export", "target": "web", "routeId": ROUTE}, CLIENT, req, armed)
+  assert json.loads((d / ui_export.CHOICE).read_text())["off"] == ["clock"]
+  assert not os.path.exists(req) and os.path.exists(armed)
+
+
+def test_starviewd_arms_only_good_requests(tmp_path):
+  ex = ui_export.Exports(owner=Owner(), prof="compact", request_path=str(tmp_path / "req.json"), root=tmp_path,
+                         armed_path=str(tmp_path / "arm.json"))
+  assert not ex.action({"op": "arm", "route": "../x", "purpose": "view"})["ok"]
+  assert not ex.action({"op": "arm", "route": ROUTE, "purpose": "drive"})["ok"]
+  assert "unknown pieces" in ex.action({"op": "arm", "route": ROUTE, "purpose": "view", "off": ["rocket"]})["error"]
+  assert not (tmp_path / "arm.json").exists()
+  assert ex.action({"op": "arm", "route": ROUTE, "purpose": "export", "off": ["alerts", "clock"]}) == {"ok": True}
+  body = json.loads((tmp_path / "arm.json").read_text())
+  assert body["route"] == ROUTE and body["purpose"] == "export" and body["off"] == ["alerts", "clock"]
+  assert oct((tmp_path / "arm.json").stat().st_mode & 0o777) == "0o600"
+
+
 # ------------------------------------------------------------------------------------------ the render side
 class Renderer:
   def _draw_path(self, sm):
