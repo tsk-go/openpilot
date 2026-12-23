@@ -147,6 +147,7 @@ class ExportVideo:
     os.fsync(self.file.fileno())
     self.file.close()
     usage = shutil.disk_usage(self.directory)
+    usage = export_room.finalizing(usage)  # fork: the same floor when the video is packed (export_room.py)
     if usage.free - self.written < max(5 * 1024 ** 3, math.ceil(usage.total * .1)):
       raise OSError('Not enough free storage to finalize replay')
     binary = _ffmpeg_binary()

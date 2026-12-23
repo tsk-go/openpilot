@@ -72,7 +72,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -1653,6 +1653,15 @@ Paths are under `openpilot/` unless noted.
     `reserve = export_room.reserve(usage, reserve)` right after upstream's reserve in `disk_budget` (the owner and the
     render worker both call it). Worth telling firestar: every full comma hits it. Tests:
     `starview/tests/test_export_room.py` (the owner's numbers, a small disk unchanged, the floor is the deleter's, the hook).
+    Patch 124 (Dec 23, the owner's first export on patch 123: "I do not see the download option after exporting it", the
+    page: "Replay export failed: Not enough free storage to finalize replay"): the segment rendered, then upstream's
+    `ExportVideo.finalize` checked the 10 % line again on its own (inline: free minus the video's bytes - the copy
+    ffmpeg makes packing the MP4 - under max(5 GB, 10 %)); with the video on the disk his comma was ~10 MB short.
+    `export_room.finalizing` lifts the free space finalize reads by the difference between that line and the 5 GB
+    floor, so upstream's own check and message stay as they are and compare against the floor. Hook: export.py
+    finalize, `usage = export_room.finalizing(usage)` right after its disk_usage. Upstream's two space rules are now
+    both ours: `disk_budget` (start, writing) and finalize. Tests: `test_export_room.py` (finalize on the owner's
+    numbers fails without it and packs with it, the floor still holds, a small disk unchanged, both hooks).
 
 68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
     be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore", "Starlock also
