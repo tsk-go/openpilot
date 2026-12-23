@@ -11,6 +11,7 @@ import subprocess
 import uuid
 
 from openpilot.starpilot.replay.media import MediaMux
+from openpilot.starpilot.system.starview import export_room  # fork: room on a full comma (export_room.py)
 
 BITRATE_KBPS = 4000
 MAX_EXPORT_BYTES = 32 * 1024 ** 3
@@ -21,6 +22,7 @@ MAX_FRAME_GAP = .5
 def disk_budget(directory: Path) -> int:
   usage = shutil.disk_usage(directory)
   reserve = max(5 * 1024 ** 3, math.ceil(usage.total * .1))
+  reserve = export_room.reserve(usage, reserve)  # fork: the deleter's floor, not its 10 % line (export_room.py)
   return max(0, min(MAX_EXPORT_BYTES, (usage.free - reserve) // 2))
 
 
