@@ -62,6 +62,8 @@ class TransportPauseFeedback(HondaTransportPause):
     self.sequence = 0
     self.subaru_paddle_denial = None
     self.subaru_paddle_eps_ns = 0
+    self.subaru_eps_withdrawal = None
+    self.subaru_paddle_off = None
     self.signature = None
     self.lateral_events_ns = 0
     self.lateral_events = ()
@@ -76,7 +78,7 @@ class TransportPauseFeedback(HondaTransportPause):
     self.cold_main_wait_ns = 0
     self.cold_main_source_ns = 0
     self.cold_main_sparse_waiting = False
-    self.ev9_stopped_native = None
+    self.combined_stopped_native = None
     self.pe_stopped_native = None
     self.pe_stopped_brake_ns = 0
     self.ccnc_main_off_source_ns = 0
@@ -93,7 +95,7 @@ class TransportPauseFeedback(HondaTransportPause):
     self.tesla_brake_native_ns = 0
     self.tesla_brake_pause_ns = 0
     self.tesla_brake_eps_ns = 0
-    self.fit_eps_intent = self.fit_eps_grant = None
+    self.honda_eps_intent = self.honda_eps_grant = None
     self.subaru_eps_brake_event_ns = 0
     self.hkg_eps_join_until_ns = 0
     self.lateral_source_ns = 0
@@ -1110,7 +1112,7 @@ class TransportPauseFeedback(HondaTransportPause):
       if not latched or not same_cp or self.session and str(axis.sessionId) != self.session:
         self.lateral_events_ns = 0
         self.lateral_events = ()
-        self.fit_eps_intent = self.fit_eps_grant = None
+        self.honda_eps_intent = self.honda_eps_grant = None
         self.ordinary_warning_retained = False
         self.ordinary_brake_proof = None
         self.volkswagen_brake_event = None
@@ -1120,7 +1122,7 @@ class TransportPauseFeedback(HondaTransportPause):
         self.mazda_restriction_ns = 0
         self.mazda_brake = (0, 0)
         self.hkg_eps_join_until_ns = 0
-        self.ev9_stopped_native = None
+        self.combined_stopped_native = None
         self.pe_stopped_native = None
         self.pe_stopped_brake_ns = 0
         self.ccnc_main_off_source_ns = 0
@@ -1129,6 +1131,8 @@ class TransportPauseFeedback(HondaTransportPause):
         self.subaru_braked_main = None
         self.subaru_paddle_denial = None
         self.subaru_paddle_eps_ns = 0
+        self.subaru_eps_withdrawal = None
+        self.subaru_paddle_off = None
         self.subaru_eps_brake_event_ns = 0
       stamp = int(sm.logMonoTime['aolAxisState'])
       reason = str(axis.faultReason)
@@ -1329,6 +1333,11 @@ class TransportPauseFeedback(HondaTransportPause):
         self.ordinary_warning_qualified = any(event.softDisable for event in sm['onroadEvents'])
         self.sequence, self.signature = int(axis.sequence), signature
         return False
+      # Observe fresh Honda grants even when brake recovery consumes this sample.
+      honda_eps_retained = False
+      if brand == 'honda' and current and continuity:
+        from openpilot.starpilot.aol.temporary_steering import retain_honda_eps_intent
+        honda_eps_retained = retain_honda_eps_intent(self, sm, cp, cs, axis, now_ns, latched=latched, producer=intent_producer_session)
       if current and continuity and self._temporary_host_intent_current(sm, cp, cs, axis, stamp, now_ns,
           latched=latched, producer=intent_producer_session):
         if brand == 'mazda' and not axis.lateralActive:
@@ -1355,10 +1364,6 @@ class TransportPauseFeedback(HondaTransportPause):
         if retain_paused_restriction(self, sm, cp, cs, axis, stamp, now_ns, latched=latched, producer=intent_producer_session):
           self.sequence, self.signature = int(axis.sequence), signature
           return False
-      fit_eps_retained = False
-      if cp.carFingerprint == 'HONDA_FIT' and current and continuity:
-        from openpilot.starpilot.aol.temporary_steering import retain_fit_eps_intent
-        fit_eps_retained = retain_fit_eps_intent(self, sm, cp, cs, axis, now_ns, latched=latched, producer=intent_producer_session)
       if current and continuity and self._temporary_steering_intent_current(sm, cp, cs, axis, stamp, now_ns,
           latched=latched, producer=intent_producer_session, signature=signature):
         self.sequence, self.signature = int(axis.sequence), signature
@@ -1373,7 +1378,7 @@ class TransportPauseFeedback(HondaTransportPause):
         if honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, latched=latched, producer=intent_producer_session):
           self.sequence, self.signature = int(axis.sequence), signature
           return False
-      if fit_eps_retained:
+      if honda_eps_retained:
         self.sequence, self.signature = int(axis.sequence), signature
         return False
       if brand == 'volkswagen' and current and continuity:
@@ -1689,6 +1694,14 @@ class TransportPauseFeedback(HondaTransportPause):
           self.longitudinal_cancel_ns = int(cancel_source_ns)
           self.last_cancel_source_ns = int(cancel_source_ns)
         self.source_retention_started_ns = 0
+        if brand == 'subaru' and latched and not cp.openpilotLongitudinalControl:
+          from openpilot.starpilot.car.subaru.aol import known_paddle_pause
+          from openpilot.starpilot.car.subaru.paused_intent import native_off
+          if (known_paddle_pause(cp, cs) and not any(signature[9:13]) and axis.nativeAcknowledged and
+              native_off(native) and cs.cruiseState.available and not cs.cruiseState.enabled):
+            self.subaru_paddle_off = now_ns, signature[14:16]
+          elif cs.gearShifter != structs.CarState.GearShifter.drive:
+            self.subaru_paddle_off = None
         self.healthy_feedback_ns = now_ns
         self.healthy_native_ns = int(native.observedMonoTime) if native is not None else 0
         self.healthy_inventory = ((native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory))
@@ -1716,6 +1729,8 @@ class TransportPauseFeedback(HondaTransportPause):
             self.subaru_lateral_grant_ns = max(self.subaru_lateral_grant_ns, int(native.observedMonoTime))
           self.subaru_braked_main = None
           self.subaru_paddle_eps_ns = 0
+          self.subaru_eps_withdrawal = None
+          self.subaru_paddle_off = None
           self.subaru_eps_brake_event_ns = 0
           self.lag_withdrawal_ns = 0
           self.cold_main_wait_ns = 0

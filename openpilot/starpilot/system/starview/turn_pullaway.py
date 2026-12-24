@@ -24,6 +24,12 @@ turns signalled without a route (no destination, no tablet - owner: "this should
 signal path has its own latch (`signal_stop_hold`, let go only after a completed stop), released the same way by
 `after_signal_latch` (one hook line in signal_desire, after upstream's latch).
 
+Dec 23 sync: upstream now releases the route turn's latch itself when pulling away (`stop_completed`: after a standstill
+the latch holds only until the stop request clears, until 3 m/s), which is what the first-second release above did, so
+that part was removed; the release a second after a stop clears while rolling (patch 111) stays - upstream still holds
+a latch set while rolling until a full stop. Upstream's signal path now gives the turn as one pulse per blinker (its
+`signal_hint`, re-armed at a standstill), so a release here re-arms it the same way, or the turn would never come back.
+
 Hook in `navigation/intent.py` TurnIntent.select, one line after upstream's latch:
 `turn_pullaway.after_latch(self, cs, now_ns, ...)`. Galaxy: Driving controls › Steering & Torque, "Start the turn when
 pulling away" (rows / apply hooks in feature_settings_owner, `torque` authority), default On; Off is the file
@@ -34,13 +40,12 @@ import weakref
 
 KEY = "starview:turn_pullaway"
 LABEL = "Start the turn when pulling away"
-REASON = ("openpilot holds the route's turn back while it sees a stop ahead (a red light, a stopped car), and kept " +
-          "holding it until a full stop - also just after pulling away, and in a line of cars that moved on. This " +
-          "lets the turn go right away when you pull away, and a second after the stop ahead clears while rolling. " +
-          "A real stop before the turn still holds it back. Takes effect within a second.")
+REASON = ("openpilot holds the turn back while it sees a stop ahead (a red light, a stopped car). After a full stop " +
+          "it lets it go by itself as you pull away, but rolling in a line of cars that moved on before you quite " +
+          "stopped, it held the turn until a full stop. This lets the turn go a second after the stop ahead clears " +
+          "while rolling. A real stop before the turn still holds it back. Takes effect within a second.")
 OFF_FILE = "/data/starview/turn_pullaway_off"
 
-WINDOW_NS = 1_000_000_000      # the first second after leaving a standstill
 CLEAR_NS = 1_000_000_000       # no stop from the model or the planner this long while moving: the latch goes (patch 111)
 GAP_NS = 200_000_000           # calls further apart than this restart the count
 CHECK_NS = 1_000_000_000       # the switch file, at most once a second
@@ -54,9 +59,6 @@ class _State:
   def __init__(self):
     self.on = True
     self.checked_ns = None
-    self.stood = False
-    self.since = None          # when the van left its last standstill (within the window)
-    self.early = False         # the latch came from the stop just left
     self.clear_since = None    # moving with neither stop flag since then (patch 111)
     self.seen_ns = None        # the route path's last call (a gap restarts the count)
     self.signal_clear_since = None
@@ -114,6 +116,7 @@ def after_signal_latch(intent, cs, now_ns: int, stopping: bool) -> None:
     if (intent.signal_stop_hold and st.signal_clear_since is not None and
         now_ns - st.signal_clear_since >= CLEAR_NS):
       intent.signal_stop_hold = False
+      intent.signal_hint = None     # re-armed as upstream does after a completed stop (one pulse per signal since Dec 23)
       st.released += 1
       _log(what="released", why="cleared", path="signal", after_ms=round((now_ns - st.signal_clear_since) / 1e6))
   except (AttributeError, TypeError, ValueError):
@@ -121,41 +124,21 @@ def after_signal_latch(intent, cs, now_ns: int, stopping: bool) -> None:
 
 
 def after_latch(intent, cs, now_ns: int, stopping: bool) -> None:
-  """intent.py's hook, right after upstream sets or clears `stop_hold`: lets go of a latch the stop just left set."""
+  """intent.py's hook, right after upstream sets or clears `stop_hold`: a latch set while rolling goes once the stop
+  ahead has been gone a second (patch 111). Pulling away from a standstill is upstream's own release since Dec 23."""
   try:
     st = state(intent)
     _check_switch(st, now_ns)
-    if not st.on:
-      st.stood, st.since, st.early, st.clear_since = False, None, False, None
+    if not st.on or cs.standstill:
+      st.clear_since = None
+      st.seen_ns = now_ns if st.on else None
       return
-    if cs.standstill:
-      st.stood, st.since, st.early, st.clear_since = True, None, False, None
-      st.seen_ns = now_ns
-      return
-    if st.stood:
-      st.stood, st.since, st.early = False, now_ns, False
     st.clear_since = _clear_since(st.clear_since, st.seen_ns, now_ns, stopping)
     st.seen_ns = now_ns
     if (not stopping and intent.stop_hold and st.clear_since is not None and now_ns - st.clear_since >= CLEAR_NS):
       intent.stop_hold = False                 # the stop ahead has been gone a second while rolling (patch 111)
       st.released += 1
       _log(what="released", why="cleared", after_ms=round((now_ns - st.clear_since) / 1e6))
-    if st.since is None:
-      return
-    within = 0 <= now_ns - st.since <= WINDOW_NS
-    if stopping:
-      if within:
-        st.early = True          # the planner's last samples of the stop just left
-      else:
-        st.since, st.early = None, False   # still stopping after a second: a real stop ahead, upstream's latch stands
-      return
-    if st.early and intent.stop_hold:
-      intent.stop_hold = False
-      st.released += 1
-      _log(what="released", why="pulling away", after_ms=round((now_ns - st.since) / 1e6))
-    st.early = False
-    if not within:
-      st.since = None
   except (AttributeError, TypeError, ValueError):
     pass
 

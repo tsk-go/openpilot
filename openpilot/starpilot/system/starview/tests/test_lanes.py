@@ -261,15 +261,16 @@ def test_tablet_turn_file(tmp_path):
 
 # ---- Turn Signal Guidance (fork patch 38: StarView's street map has a say)
 
-def _guided(on=True):
+def _guided(on=True, forecast=True):
   from openpilot.starpilot.navigation.intent import TurnIntent
   owner = TurnIntent()
   owner.guidance = NS(sample=lambda *a, **k: on)   # Automatic Turn Initiation (upstream's own switch since Nov 20)
   owner.steering_capable = True
+  owner.signal_model.current = lambda *a, **k: forecast   # the model's own turn forecast (upstream's check since Dec 23)
   sm = {'carState': NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=5., standstill=False,
                        leftBlinker=True, rightBlinker=False, leftBlindspot=False, rightBlindspot=False),
         'carControl': NS(latActive=True), 'deviceState': NS(started=True, startedMonoTime=1),
-        'longitudinalPlan': NS(shouldStop=False, modelMonoTime=NOW)}
+        'longitudinalPlan': NS(shouldStop=False, modelMonoTime=NOW, speeds=[5.] * 33)}
   class SM(dict):
     valid = dict.fromkeys(sm, True)
     alive = dict(valid)
@@ -283,6 +284,16 @@ def test_tablet_map_says_whether_the_blinker_is_a_turn(no_turn, expected):
   if no_turn is not None:
     owner.starview_no_turn = no_turn
   assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False) == expected
+
+
+@pytest.mark.parametrize('no_turn', [None, False, True])
+def test_without_the_models_forecast_no_turn_whatever_the_tablet_says(no_turn):
+  """Upstream (Dec 23, fce7a8f833): a signalled turn without a route needs the model's own turn forecast. The tablet's
+  map only ever takes a turn away, never adds one the model doesn't see."""
+  owner, sm = _guided(forecast=False)
+  if no_turn is not None:
+    owner.starview_no_turn = no_turn
+  assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False) == log.Desire.none
 
 
 def test_guidance_off_means_no_turn_whatever_the_tablet_says():

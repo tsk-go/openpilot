@@ -128,8 +128,12 @@ def test_upstream_rules_are_still_these():
   theirs = snapshot[start:snapshot.index("\n\n\n", start)]
   body = lambda s: s[s.index("  try:"):]  # noqa: E731
   assert body(theirs).rstrip() == body(ours).rstrip()
-  assert "model_confidence_engaged=bool(getattr(display_selfdrive, 'enabled', False))" in snapshot
-  assert "model_confidence_overriding=str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding')" in snapshot
+  # Dec 23: upstream's own branch for Rivian factory cruise (rivian_factory_cruise); every other car is as before
+  assert ("model_confidence_engaged=(display_lat_active if rivian_factory_cruise else " +
+          "bool(getattr(display_selfdrive, 'enabled', False)))") in snapshot
+  assert ("model_confidence_overriding=(not rivian_factory_cruise or display_lat_active) and\n" +
+          "                           str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding')") in snapshot
+  assert "rivian_factory_cruise = cp is not None and getattr(cp, 'brand', '') == 'rivian'" in snapshot
   widget = (ROOT / "starpilot/ui/onroad_compact_widgets.py").read_text()
   assert "engaged = state.model_confidence_engaged or state.lateral_active" in widget
   assert "target = value if value is not None and (engaged or overriding) else -0.5" in widget
