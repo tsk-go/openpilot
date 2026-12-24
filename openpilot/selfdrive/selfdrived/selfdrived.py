@@ -32,6 +32,10 @@ from openpilot.selfdrive.selfdrived.events import Events, ET, Alert, EngagementA
 from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
 from openpilot.starpilot.audio.availability_warning import AvailabilityWarningDelivery
 from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
+from openpilot.starpilot.drive_state.forward import FORWARD_GEARS
+from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
+from openpilot.starpilot.spot_monitor.warning_source import SpotWarningSource
+from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.audio.departure_alert import ALERT_TYPES as DEPARTURE_ALERTS, DepartureAlertDelivery, protect_safety_alerts
 from openpilot.starpilot.car.gm.radar_recovery import EVENT_TYPE as RADAR_RECOVERY_EVENT, RecoveryNotification
 from openpilot.starpilot.bookmark_state import BookmarkCheckpoint
@@ -49,7 +53,7 @@ from openpilot.starpilot.car.gm.steering_companion import SteeringCompanion
 from openpilot.starpilot.car.hyundai.aol import qualified_ioniq6
 from opendbc.car.gm.values import CAR as GM_CAR
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
-from opendbc.car.gm.values import (GMFlags, NO_ACC_BOLT_CAR, bolt_pedal_in_drive_requires_low, is_bolt_euv_longitudinal,
+from opendbc.car.gm.values import (ASCM_INTERCEPT_CAR, GMFlags, NO_ACC_BOLT_CAR, SDGM_CAR, bolt_pedal_in_drive_requires_low, is_bolt_euv_longitudinal,
                                   is_bolt_pedal_profile, is_ordinary_ascm_profile,
                                   is_ordinary_camera_profile, is_ordinary_sdgm_profile, is_volt_ascm_longitudinal, malibu_hybrid_profile)
 from openpilot.starpilot.aol.intent import read_settings
@@ -98,6 +102,52 @@ IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 HKG_ANGLE_LIMIT_WARNING_DEG = 176.0
 HKG_ANGLE_LIMIT_WARNING_NS = 200_000_000
 
+class GmSascmWarning:
+  """Check SASCM orientation during startup, independent of longitudinal mode."""
+  def __init__(self):
+    self.sock = messaging.sub_sock('can', conflate=True)
+    self.last_ns = 0
+    self.samples = 0
+    self.matches = 0
+    self.reversed = False
+
+  @staticmethod
+  def applies(cp):
+    return cp.brand == "gm" and (cp.carFingerprint in ASCM_INTERCEPT_CAR or cp.carFingerprint in SDGM_CAR)
+
+  def update(self, cs, frame):
+    if self.sock is None:
+      return self.reversed and cs.buttonEnable
+    if frame % 10 or not cs.canValid or cs.canTimeout:
+      return False
+    # These profiles also support stock installations with no SASCM heartbeat.
+    if self.samples >= 300:  # 30 seconds of valid 10 Hz observations
+      self.sock = None
+      return False
+    self.samples += 1
+    packet = messaging.recv_one_or_none(self.sock)
+    if packet is None or not packet.valid or packet.logMonoTime <= self.last_ns:
+      return False
+    # Ignore forwarded copies and Panda receipts. Mirrored startup traffic
+    # cannot establish which side of the harness originated the heartbeat.
+    sources = {(m.src, m.dat) for m in packet.can if m.address == 0x2FF and m.src in (0, 2)}
+    if not sources:
+      return False
+    if sources == {(0, b'\x01\x00\x00\x00')}:
+      self.sock = None
+      return False
+    if sources != {(2, bytes(4))}:
+      self.matches = 0
+      return False
+    self.matches = self.matches + 1 if packet.logMonoTime - self.last_ns <= 500_000_000 else 1
+    self.last_ns = packet.logMonoTime
+    if self.matches < 10:
+      return False
+    self.sock = None
+    self.reversed = True
+    return True
+
+
 class SelfdriveD:
   def __init__(self, CP=None):
     self.params = Params()
@@ -113,6 +163,7 @@ class SelfdriveD:
       self.CP = CP
     # The Params reader owns its immutable bytes. Injected CarParams can change.
     self._startup_cp = self.CP if CP is None else None
+    self.gm_sascm = GmSascmWarning() if not REPLAY and GmSascmWarning.applies(self.CP) else None
     self._startup_cp_identity = cp_identity(self.CP) if self._startup_cp is not None else None
 
     self.aol_replay = feature_enabled(self.params, self.CP, 'aol', os.environ)
@@ -232,6 +283,9 @@ class SelfdriveD:
                                     self.params.get_bool("LoudBlindspotAlertWhenDisengaged"),
                                     self.params.get_bool("LoudBlindspotAlertMuteAtStandstill"))
 
+    self.vasm_warning_source = SpotWarningSource()
+    self.vasm_saved = read_vasm_preferences(self.params)
+
     car_recognized = self.CP.brand != 'mock'
 
     # A stock-ACC startup can be temporary. Preserve saved driving choices;
@@ -277,6 +331,9 @@ class SelfdriveD:
     self.requested_experimental_mode = False
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
+    from openpilot.starpilot.car.tesla.follow_dial import capable as tesla_dial_capable
+    self.tesla_dial_capable = tesla_dial_capable(self.CP)
+    self.tesla_dial_position = 0
     self.toyota_dashboard_personality = None
     self.recalibrating_seen = False
     self.dm_lockout_set = False
@@ -848,12 +905,33 @@ class SelfdriveD:
     if getattr(self, 'toyota_dashboard_gap', False):
       self.update_toyota_dash_personality()
     elif self.CP.openpilotLongitudinalControl:
+      if getattr(self, 'tesla_dial_capable', False):
+        self.update_tesla_dial_personality()
       for sample, _ in samples:
         if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in sample.buttonEvents):
           self.personality = (self.personality - 1) % 3
           self.params.put('LongitudinalPersonality', self.personality)
           self.events.add(EventName.personalityChanged)
 
+  def update_tesla_dial_personality(self):
+    """Pre-AP stalk dial: a new position selects its personality. A setting changed elsewhere holds until the dial moves."""
+    from openpilot.starpilot.car.tesla.follow_dial import dial_personality
+    now_ns = self.aol_car_state_log_ns if REPLAY else time.monotonic_ns()
+    stamp = self.sm.logMonoTime['starpilotCarState']
+    if not (self.sm.valid['starpilotCarState'] and self.sm.alive['starpilotCarState'] and
+            0 < stamp <= now_ns and now_ns - stamp <= 500_000_000):
+      return
+    position = int(self.sm['starpilotCarState'].preapFollowDial)
+    personality = dial_personality(position)
+    if personality is None or position == self.tesla_dial_position:
+      return
+    first = self.tesla_dial_position == 0
+    self.tesla_dial_position = position
+    if personality != self.personality:
+      self.personality = self._personality_param = personality
+      self.params.put('LongitudinalPersonality', personality)
+      if not first:
+        self.events.add(EventName.personalityChanged)
 
   def update_toyota_dash_personality(self):
     now_ns = self.aol_car_state_log_ns if REPLAY else time.monotonic_ns()
@@ -1335,6 +1413,13 @@ class SelfdriveD:
         not (getattr(self, 'aol_traction_driver_override', False) and alert.alert_type == 'espActive/softDisable'))
     alerts.extend(alert for alert in getattr(self, 'tesla_stock_alerts', [])
                   if alert.event_type in self.state_machine.current_alert_types)
+    harness = getattr(self, 'gm_sascm', None)
+    if harness is not None and self.initialized and harness.update(CS, self.sm.frame):
+      alert = Alert("Check SASCM harness installation", "", log.SelfdriveState.AlertStatus.userPrompt,
+                    log.SelfdriveState.AlertSize.small, AlertPriority.MID, car.CarControl.HUDControl.VisualAlert.none,
+                    log.SelfdriveState.AudibleAlert.none, 6.)
+      alert.alert_type, alert.event_type = 'gmSascmHarness/permanent', ET.PERMANENT
+      alerts.append(alert)
     shift_alert_type = 'boltPedalShiftToLow/permanent'
     if bolt_pedal_in_drive_requires_low(self.CP, CS.gearShifter):
       samples = getattr(self, 'car_state_samples', ()) or ((CS, getattr(self, 'conditional_car_state_valid', False)),)
@@ -1350,6 +1435,16 @@ class SelfdriveD:
     now_ns = time.monotonic_ns()
     drive = int(self.sm['deviceState'].startedMonoTime) if self.sm['deviceState'].started else 0
     loud, without_lateral, mute_at_standstill = getattr(self, 'blindspot_alert_settings', (False, False, False))
+    visual_warning = (False, False)
+    vasm = getattr(self, 'vasm_saved', None)
+    if hasattr(self, 'vasm_warning_source'):
+      vasm_enabled = ((loud or without_lateral) and vasm is not None and vasm.readable and vasm.valid and
+                      vasm.preferences.enabled and self.sm['deviceState'].started and
+                      CS.canValid and not CS.canTimeout and CS.gearShifter in FORWARD_GEARS)
+      pair = clock_pair_ns() if vasm_enabled else None
+      visual_warning = self.vasm_warning_source.sample(
+        enabled=pair is not None, settings_fingerprint=vasm.fingerprint if pair is not None else "",
+        now_mono_ns=pair[0] if pair is not None else 0, now_boot_ns=pair[1] if pair is not None else 0)
     side_detector_only = False
     if loud and self.CP.carFingerprint == 'KIA_NIRO_EV_2ND_GEN':
       from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
@@ -1358,7 +1453,7 @@ class SelfdriveD:
                                 lane_change_blocked=EventName.laneChangeBlocked in self.events.names, now_ns=now_ns,
                                 car_ns=getattr(self, 'aol_car_state_log_ns', 0),
                                 car_valid=getattr(self, 'conditional_car_state_valid', False),
-                                mute_at_standstill=mute_at_standstill)
+                                mute_at_standstill=mute_at_standstill, visual_warning=visual_warning)
     if blindspot is not None:
       alerts = [alert for alert in alerts if alert.alert_type != 'laneChangeBlocked/warning']
       self.AM.alerts.pop('laneChangeBlocked/warning', None)
@@ -2724,6 +2819,7 @@ class SelfdriveD:
       self.blindspot_alert_settings = (self.params.get_bool("LoudBlindspotAlert"),
                                       self.params.get_bool("LoudBlindspotAlertWhenDisengaged"),
                                       self.params.get_bool("LoudBlindspotAlertMuteAtStandstill"))
+      self.vasm_saved = read_vasm_preferences(self.params)
       self.departure_alert_settings = (self.params.get_bool("GreenLightAlert"), self.params.get_bool("LeadDepartingAlert"))
       self.nostalgia_enabled = nostalgia_saved_enabled(self.params)
       self.refresh_saved_driving_mode(time.monotonic_ns())

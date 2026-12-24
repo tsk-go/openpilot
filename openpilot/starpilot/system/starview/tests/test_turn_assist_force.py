@@ -70,7 +70,7 @@ PARAMS = SimpleNamespace(roll=0., angleOffsetDeg=0.)
 def test_a_sharp_turn_keeps_its_2250_through_the_hook():
   """The hook in upstream's torque_turn_assist.py: a right turn onto another street at 6 mph, the wheel short of
   where it should be. The controller asks 1.3 (1950); upstream's assist made it 1.0 (1500)."""
-  assist = TorqueTurnAssist(SimpleNamespace(minSteerSpeed=0.))
+  assist = TorqueTurnAssist(SimpleNamespace(minSteerSpeed=0., brand='toyota'))
   curvature = -0.08                        # a 40 ft radius, to the right (openpilot's sign: right is negative)
   cs = _cs(6., 150.)                       # the wheel at 150 deg, the turn needs ~250 (the assist's own signs)
   stock = assist.apply(cs, _VM(), PARAMS, curvature, -1.3, 1.0)
@@ -81,13 +81,13 @@ def test_a_sharp_turn_keeps_its_2250_through_the_hook():
 
 
 def test_the_outer_limit_still_holds():
-  assist = TorqueTurnAssist(SimpleNamespace(minSteerSpeed=0.))
+  assist = TorqueTurnAssist(SimpleNamespace(minSteerSpeed=0., brand='toyota'))
   assert assist.apply(_cs(4., 100.), _VM(), PARAMS, -0.1, -1.49, 1.5) >= -1.5
   assert assist.apply(_cs(4., 100.), _VM(), PARAMS, -0.1, -1.49, 1.0) == -1.0
 
 
 def test_off_while_the_driver_steers_or_stopped():
-  assist = TorqueTurnAssist(SimpleNamespace(minSteerSpeed=0.))
+  assist = TorqueTurnAssist(SimpleNamespace(minSteerSpeed=0., brand='toyota'))
   cs = _cs(6., 150.)
   cs.steeringPressed = True
   assert assist.apply(cs, _VM(), PARAMS, -0.08, -1.3, 1.5) == -1.3

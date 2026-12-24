@@ -167,6 +167,7 @@ class CarController(CarControllerBase):
     self.ioniq6_longitudinal = (Ioniq6LongitudinalPolicy()
                                 if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl and
                                    int(CP.safetyConfigs[-1].safetyParam) in (0x8015, 0x8095, 0x8815, 0x8895) else None)
+    self.hide_aeb_off_icon = False
     self.pe_longitudinal = PELongitudinalPolicy() if pe_long_qualified(CP) else None
     self.angle_steering_reference = AngleSteeringReference() if self.angle_vm is not None else None
     self.pe_startup = None
@@ -666,6 +667,7 @@ class CarController(CarControllerBase):
     _projection = self.learning_projection_observer
     can_sends = []
     stock_popup_owned = False
+    icons_only = False
     sportage_legacy_display = False
     stock_ccnc_owned = False
     kona_handoff = (self.CP.carFingerprint == CAR.HYUNDAI_KONA_2ND_GEN and
@@ -818,6 +820,7 @@ class CarController(CarControllerBase):
       if kona_handoff:
         show_ccnc_lateral = bool(apply_steer_req and stock_source is not None and stock_source.steering_active_current(clock_boot_ns()))
       if stock_source is not None:
+        icons_only = stock_source.ev6_stock
         display_healthy = CS.out.canValid and not (CS.out.canTimeout or CS.out.steerFaultTemporary or
                                                    CS.out.steerFaultPermanent or CS.out.accFaulted)
         stock_owned_status = stock_source.owns_display_status(apply_steer_req, clock_boot_ns(), healthy=display_healthy)
@@ -881,7 +884,9 @@ class CarController(CarControllerBase):
       else:
         cluster_source = getattr(CS, "stock_cluster_status", None)
         stock_cluster = cluster_source.current(clock_boot_ns()) if cluster_source is not None else None
+        # Match sunnypilot's HDA1 EV6 cluster frame without copying camera popup bits.
         can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled, lfa_icon=canfd_lfa_icon,
+                                                         icons_only=icons_only,
                                                          stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned,
                                                          legacy_lane_display=sportage_legacy_display))
 
@@ -903,7 +908,8 @@ class CarController(CarControllerBase):
           CS.left_blindspot_from_radar, CS.right_blindspot_from_radar, drive_gear=drive, hba_icon=CS.hba_icon,
           left_escalated=left_escalated, right_escalated=right_escalated,
           left_warning_lamp=left_warning.mirror_lamp_active, right_warning_lamp=right_warning.mirror_lamp_active,
-          left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active))
+          left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active,
+          hide_aeb_off_icon=self.hide_aeb_off_icon))
         can_sends.append(long_sender.create_radar_heartbeat(self.frame, CS.out.brakePressed, CS.out.gasPressed))
       elif ev9_long and self.CP.carFingerprint == CAR.KIA_EV6_2025:
         if self.frame % 5 == 0:

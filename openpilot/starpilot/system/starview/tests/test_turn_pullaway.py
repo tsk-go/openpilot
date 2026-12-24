@@ -1,7 +1,6 @@
-"""Start the route's turn when pulling away (patch 106): the stop just left, still in the planner's last samples as the
-van moves off, no longer holds the route's turn back for the whole turn; and (patch 111) a stop ahead that has been gone
-a second while rolling - a line of cars moving on, a light turning green - lets it go too. Through upstream's real
-TurnIntent."""
+"""Start the turn when pulling away: (patch 111) a stop ahead that has been gone a second while rolling - a line of cars
+moving on, a light turning green - lets the turn go. Pulling away after a full stop (patch 106) is upstream's own release
+since Dec 23. Through upstream's real TurnIntent."""
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -32,7 +31,8 @@ class Drive:
     self.sm = SM(starpilotNavigation=NS(navigation=self.nav), deviceState=NS(started=True, startedMonoTime=10_000_000_000),
                  carState=NS(canValid=True, canTimeout=False, gearShifter='drive', vEgo=3., standstill=False, leftBlinker=True,
                              rightBlinker=False, leftBlindspot=False, rightBlindspot=False, gasPressed=False, brakePressed=False),
-                 carControl=NS(latActive=True, longActive=True), longitudinalPlan=NS(modelMonoTime=T0, shouldStop=False))
+                 carControl=NS(latActive=True, longActive=True),
+                 longitudinalPlan=NS(modelMonoTime=T0, shouldStop=False, speeds=[3.] * 33))
     params = Params(str(tmp_path))
     params.put_bool('AutomaticTurnInitiation', True, block=True)
     self.intent = TurnIntent(params)
@@ -70,42 +70,34 @@ def red_light(d):
   return d.frames(4, v=.4, plan_stop=True, model_stop=True)   # moving, the stop not cleared yet
 
 
-def test_pulling_away_from_a_stop_starts_the_turn(tmp_path, off_file):
+@pytest.mark.parametrize('ours', [True, False])
+def test_pulling_away_from_a_stop_is_upstreams_own_release_now(tmp_path, off_file, ours):
+  """The Dec 16 drive (patch 106's case): upstream's `stop_completed` (Dec 23) lets the turn go once the stop clears."""
+  if not ours:
+    off_file.write_text("off\n")
   d = Drive(tmp_path)
   assert red_light(d) == [NONE] * 4
-  out = d.frames(60, v=2.)                                   # the stop cleared: 3 s of the turn
-  assert out == [LEFT] * 60
-  assert tp.state(d.intent).released == 1
-
-
-def test_upstream_alone_holds_the_turn_back_for_the_whole_turn(tmp_path, off_file):
-  off_file.write_text("off\n")
-  d = Drive(tmp_path)
-  red_light(d)
-  assert d.frames(60, v=2.) == [NONE] * 60                   # the drive of Dec 16: no turn until the next stop
-  assert d.frame(v=0., standstill=True) == NONE
-  assert d.frame(v=1.) == LEFT                               # only after another standstill
+  assert d.frames(60, v=2.) == [LEFT] * 60                   # the stop cleared: 3 s of the turn
+  assert tp.state(d.intent).released == 0                    # nothing of ours needed
 
 
 def test_a_real_stop_ahead_after_pulling_away_holds_it_back_while_it_lasts(tmp_path, off_file):
   d = Drive(tmp_path)
   red_light(d)
-  assert d.frames(30, v=1., plan_stop=True) == [NONE] * 30   # the planner keeps saying stop past the first second
-  assert d.frames(20, v=1.) == [NONE] * 20                   # cleared, but not a second yet: still held
+  assert d.frames(30, v=1., plan_stop=True) == [NONE] * 30   # the planner keeps saying stop: held
+  assert d.frames(20, v=1.) == [LEFT] * 20                   # cleared: upstream lets it go (still its stop just left)
   assert tp.state(d.intent).released == 0
-  assert d.frame(v=1.) == LEFT                               # a full second clear while rolling: the turn (patch 111)
-  assert tp.state(d.intent).released == 1
 
 
 def test_a_stop_while_moving_later_is_upstreams_latch_until_it_has_cleared_a_second(tmp_path, off_file):
   d = Drive(tmp_path)
   red_light(d)
-  assert d.frames(40, v=2.) == [LEFT] * 40                   # released, turning
-  assert d.frames(3, v=2., plan_stop=True) == [NONE] * 3     # a new stop 2 s after pulling away: upstream's latch
-  assert d.frames(19, v=2.) == [NONE] * 19
+  assert d.frames(40, v=4.) == [LEFT] * 40                   # pulled away, turning, past 3 m/s: the stop is behind
+  assert d.frames(3, v=4., plan_stop=True) == [NONE] * 3     # a new stop while moving: upstream's latch
+  assert d.frames(19, v=4.) == [NONE] * 19                   # upstream alone: held until a full stop
+  assert tp.state(d.intent).released == 0
+  assert d.frames(2, v=4.) == [NONE, LEFT]                   # a second clear: let go (patch 111)
   assert tp.state(d.intent).released == 1
-  assert d.frames(2, v=2.) == [NONE, LEFT]                   # a second clear: let go (patch 111)
-  assert tp.state(d.intent).released == 2
 
 
 def test_a_line_of_cars_that_moves_on_before_a_full_stop(tmp_path, off_file):
@@ -127,10 +119,12 @@ def test_a_line_of_cars_that_moves_on_before_a_full_stop(tmp_path, off_file):
 
 
 class SignalDrive(Drive):
-  """No destination (no tablet): the left blinker alone - upstream's signal path (Turn Signal Guidance)."""
+  """No destination (no tablet): the left blinker alone - upstream's signal path (Turn Signal Guidance), with the
+  model's own turn forecast agreeing (upstream's check since Dec 23)."""
   def __init__(self, tmp_path):
     super().__init__(tmp_path)
     self.nav.enabled = False
+    self.intent.signal_model.current = lambda *a, **k: True
     self.sm['deviceState'].startedMonoTime = 10_000_000_000
     for name in ('deviceState',):
       self.sm.valid[name] = self.sm.alive[name] = True
@@ -138,7 +132,8 @@ class SignalDrive(Drive):
 
 def test_a_signalled_turn_in_a_line_of_cars_without_a_route(tmp_path, off_file):
   """The driver's own blinker, no route: rolling behind stopped cars holds the turn back (upstream's signal latch); the
-  line moves on before a full stop - a second later the turn goes. Upstream alone: held until a full stop."""
+  line moves on before a full stop - a second later the turn goes, re-armed like after a full stop (upstream gives one
+  pulse per signal since Dec 23). Upstream alone: held until a full stop."""
   d = SignalDrive(tmp_path)
   assert d.frame() == LEFT
   assert d.frames(60, v=1., plan_stop=True) == [NONE] * 60
@@ -167,19 +162,22 @@ def test_the_switch_is_read_at_most_once_a_second(tmp_path, off_file):
 
 
 def test_upstreams_premises():
-  """The latch this releases, and upstream's own release for signal-only turns it mirrors. If upstream changes them,
-  look at turn_pullaway again (and drop it if upstream releases the route turn's latch itself)."""
+  """The latches this releases and upstream's own releases (after a full stop). If upstream changes them, look at
+  turn_pullaway again (and drop it if upstream lets a latch set while rolling go by itself)."""
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
-  assert ("    if cs.standstill or cs.leftBlinker == cs.rightBlinker:\n      self.stop_hold = False\n" +
-          "    elif model_stop or (plan_valid and plan.shouldStop):\n      self.stop_hold = True\n") in intent
-  assert "# A completed stop may release after its final planner sample clears." in intent
   select = intent[intent.index("  def select("):intent.index("  def signal_desire(")]
-  assert select.count("self.stop_hold = False") == 1        # upstream still has no release while moving
+  assert ("    if cs.standstill:\n      self.stop_hold, self.stop_completed = False, True\n" +
+          "    elif cs.leftBlinker == cs.rightBlinker:\n      self.stop_hold = False\n" +
+          "    elif model_stop or (plan_valid and plan.shouldStop):\n      self.stop_hold = True\n" +
+          "    elif self.stop_completed:\n") in select
+  assert select.count("self.stop_completed = False, True") == 1   # only a standstill arms upstream's release
   assert "model_stop=bool(prev_action.shouldStop)" in (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   signal = intent[intent.index("  def signal_desire("):]
   assert ("      elif self.signal_stop_completed:\n        # A completed stop may release after its final planner sample " +
           "clears.\n        self.signal_stop_hold = self.signal_stop_completed = False\n" +
           "      turn_pullaway.after_signal_latch(self, cs, now_ns, bool(model_stop or plan.shouldStop))  # fork") in signal
+  assert "      if not signaling or cs.standstill:\n        self.signal_hint = None\n" in signal
+  assert "      if self.signal_hint == key and not continuing:\n        return current_desire\n" in signal
 
 
 def test_galaxy_row(tmp_path, monkeypatch):
@@ -219,8 +217,8 @@ def test_galaxy_row(tmp_path, monkeypatch):
 def test_the_hooks_are_in_place():
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
   assert "from openpilot.starpilot.system.starview import turn_pullaway  # fork" in intent
-  assert ("      self.stop_hold = True\n" +
-          "    turn_pullaway.after_latch(self, cs, now_ns, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 106\n" +
+  assert ("      self.stop_completed = False\n" +
+          "    turn_pullaway.after_latch(self, cs, now_ns, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 111\n" +
           "    if self.stop_hold or not plan_valid:\n") in intent
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_pullaway.rows(self, configurable))  # fork\n" in owner

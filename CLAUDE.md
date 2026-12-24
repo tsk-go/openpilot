@@ -590,6 +590,46 @@ power_monitoring.py, uploader.py, modeld.py, map_source.py untouched). Tests her
 updater, uploader preferences, Toyota and Galaxy 3037 pass with the Dec 20 failures plus upstream's new
 test_low_speed_advisory Ram HD test (needs visionipc here); the x86 params library rebuilt for the new key.
 
+Dec 23: synced `testing` up to upstream `testing` `802edc898c` (111 commits, Dec 22 - 23; Stable bumped to 7.1.4). Four
+source conflicts: custom.capnp and map_source.py - upstream's own `phone @4` in `MapdOut.GpsSource` and 'phone' in
+`GPS_MAX_AGE_NS` (`31e7cbc4ac` "External intents", for its Android / iPhone companion apps; 2.5 s, ours was mapd's
+10 s - the RTK handoff is fresh 5x a second), so fork fix 6 / patch 74 was dropped in the merge (upstream's lines taken;
+upstream has no test that the source is read, so `test_phone_gps_limits.py` stays, on upstream's lines); modeld.py -
+upstream's `LivePersonalityInputs` after our StarView / turn lines; intent.py - the owner was asked first: upstream now
+releases the route turn's latch itself when pulling away from a standstill (`stop_completed`, until 3 m/s), patch
+106's case, so turn_pullaway's first-second release was removed and its hook (now marked patch 111) sits after upstream's
+block; and `fce7a8f833` "Require a matching turn forecast before signaled low-speed model guidance": a turn signalled
+without a route (or not the route's) needs the model's own turn forecast at every speed, not only above 20 mph, a plan
+not slowing to a crawl, and goes out as one pulse per signal (`signal_hint`, re-armed at a standstill) - the tablet's
+"no street there" check stays before upstream's, and patch 111's signal release re-arms the pulse as a standstill does
+(else a released turn would never come back). Route turns (Galaxy's / the tablet's navigation) are unchanged. Panda
+images rebuilt from the merged source (upstream changed GM / GM camera ACC pedal / CC pedal, Chrysler CUSW (Cherokee),
+Hyundai CAN-FD, Rivian stock AOL and Tesla Pre-AP safety; the bootstubs follow upstream; ours are upstream's committed
+images + 612 (H7 and paired) / + 300 (F4)). mapd: upstream's new road tracking, navigation matching and offline maps,
+its provider as it is. Nothing of the Sienna's limit was touched (no Toyota carcontroller / safety, latcontrol.py,
+toyota_aol.h or aol.py). For every Toyota: latcontrol_torque's `driver_limit` (`a62257867e`, TorqueTurnAssist) eases
+openpilot's torque against the driver when he steers a slow turn himself with the blinker on (1.5 m/s up to Turn
+Assist's release speed, accelerating) - never torque toward the turn, so test_turn_assist_force's fakes only gained a
+`brand`. Brings the phone companion apps over Bluetooth (per-phone keys, iPhone notifications, phone turn-by-turn into
+the planner's turn slowdown), Wi-Fi in saved order and moving up to a better network while parked, Sentry quiet below
+9.8 V, Jetlink recording the model that drove, catalog models that follow the driving personality
+(`ModelPersonalityInputs`), "Early Radar Lead (Experimental)" (`ToyotaFarRadarLead`, off, parked, next drive: the
+4th-gen Sienna qualifies - slows for radar leads before the camera confirms them at highway speed), an optional
+minimum speed for Lane Centering (`LaneCenteringMinSpeedEnabled` / `Mps`; our Advice hook in lane_runtime merged by
+itself), a Bluetooth controller accepting speed limits, the Big UI expanding Horizon widget bar, the 2015 - 16 Jeep
+Cherokee (Chrysler CUSW),
+and Volt / Bolt / EV6 / Ioniq 5 / 6 / Carnival / Odyssey / Honda / Subaru / Golf / Santa Fe / Stinger / Rivian / Tesla
+Pre-AP fixes. Our hooks merged by themselves (card.py, controlsd.py, torque_turn_assist.py, owner.py, route_engine.py,
+runtime.py, lane_runtime.py, feature_settings_owner.py). Galaxy parity: the advanced rows' "Adv" text became an
+animated sliders icon (`3004787aa2`, galaxy.css `.gx-setting-level`); the parity fingerprint doesn't cover it, so it
+passed - mirrored in StarView (`GalaxyCards.kt`, starview-data `galaxy-dec23`, waits for the owner's OK); the new rows
+reach the tablet by themselves. No other fork fix is fixed upstream (updated.py, power_monitoring.py, hardwared.py,
+uploader.py, program_cache.py untouched). Tests here: the protected set passes (81); StarView 730 pass with the same
+11 environment failures; navigation, lateral, modeld, Toyota doors and uploader preferences: the same 70 failures and 5
+errors as pure upstream built here; controls, Galaxy, updater, Toyota, replay, speed limits and AOL: the same 232
+failures and 307 errors as pure upstream, plus test_low_speed_smoothing_page (needs raylib_nb here, as before); the x86
+params library rebuilt for the new keys.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -684,17 +724,6 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    ever settles and every step rescans every drive folder (~960 routes, `owns_recording` per file): 63 % of a core over
    a 15-min drive (Nov 3). Upstream fixed = the uploader stops rescanning settled-but-failing routes, or has its own
    "uploads off" switch we can set from offline mode.
-6. **Map speed limits never arrive with the phone GPS handoff** (patch 74): in `openpilot/cereal/custom.capnp`
-   `MapdOut.GpsSource` `phone @4`, in `openpilot/starpilot/speed_limits/map_source.py` the
-   `GPS_MAX_AGE_NS.setdefault('phone', ...)` line (10 s, mapd's own `phoneFixMaxAge`), and
-   `starview/tests/test_phone_gps_limits.py`. mapd (Go) writes its `GpsSourcePhone` (4) when it runs on the phone GPS
-   handoff (StarView's RTK receiver, fork history 16: Galaxy's GPS source "Prefer phone GPS", or "backup" without the
-   comma's own fix); the Python schema had no 4, so `str(road.gpsSource)` raised and `copy_frame` dropped every frame -
-   mapd matched the road and its limit, the speed-limit side stayed `unknown` (Nov 11). Upstream fixed = upstream's
-   schema has the phone source and map_source accepts it. (mapd_repo's own schema copy is left as it is: Go writes the
-   number either way.) Check at every sync: if upstream's `MapdOut.GpsSource` has its own entry for 4 and its
-   `GPS_MAX_AGE_NS` its own 'phone' entry, remove ours (keep upstream's lines, drop our tests if upstream tests it),
-   move fork history 43 to "No longer carried" and tell the owner patch 74 was dropped.
 8. **The Sienna's steering wheel wobbles in stop-and-go** (patch 81): `openpilot/starpilot/lateral/low_speed_smoothing.py`,
    in `openpilot/selfdrive/controls/controlsd.py` the import, `self.low_speed_smoothing` (made in `__init__`) and the
    `low_speed_smoothing.controls_curvature(...)` line right after the model's `desiredCurvature` is taken, in `openpilot/starpilot/ui/feature_settings_owner.py` the TORQUE page's
@@ -1500,6 +1529,14 @@ Paths are under `openpilot/` unless noted.
     `released` with why "pulling away" / "cleared" (path "signal"). Tests: 10 (through the real TurnIntent: a line of
     cars that moves on, a real stop ahead held while it lasts then let go a second after it clears, the signal path's
     line of cars, upstream alone for both).
+    Dec 23 sync: upstream's TurnIntent now lets the route turn's latch go itself when pulling away from a standstill
+    (`stop_completed`: held only until the stop request clears, until 3 m/s) - patch 106's case - so the first-second
+    release was removed from turn_pullaway (the switch's description now says what is left: a second after the stop ahead
+    clears while rolling); its hook line, now marked patch 111, follows upstream's block. Upstream's signal path now needs
+    the model's turn forecast and gives the turn as one pulse per signal (`signal_hint`, re-armed at a standstill), so
+    `after_signal_latch` re-arms it when it lets the latch go. Tests: 10 (upstream's own release after a stop, ours on and
+    off; a stop while moving above 3 m/s, held by upstream until a second clear; the signal path's line of cars with the
+    forecast agreeing; upstream's new premises).
 
 64. Finish route turns (patch 109, Dec 16 evening; part 2 of the 18:46 fix, owner: "build it but it should be default
     off"). In that left turn the model itself straightened 52 degrees into the 90-degree corner (its own curve, turn
@@ -1820,8 +1857,6 @@ Paths are under `openpilot/` unless noted.
 18. A full update shows "failed" after its own reboot (patch 29): `system/updated/updated.py` `recover_fast_state`.
 31. The comma four restarts all night after a parked shutdown (patch 50): a marker in /data/starview from the parked
     shutdown makes a CAN wake with no drive since shut down again after 2 minutes instead of an hour; a drive clears it.
-43. Map speed limits with the phone GPS handoff (patch 74): `MapdOut.GpsSource` `phone @4` and map_source's 'phone'
-    age limit, so mapd's matches made on the RTK fix reach the speed-limit side.
 48. Low Speed Smoothing (patch 81, Nov 19; fork fix 8): in stop-and-go the Sienna's wheel swung back and forth (owner:
     "zigzag, wobble, back and forth ... only in stop and go"). The model asks for the same small sideways push at every
     speed (about 0.01 m/s2 when calm) and the curvature for it grows as 1 / speed squared, so at a crawl it needs big
@@ -1836,6 +1871,12 @@ Paths are under `openpilot/` unless noted.
     data: starview-data `docs/tools/steer/sv_steer_export.py`. Not yet driven.
 
 **No longer carried**
+- Map speed limits with the phone GPS handoff (patch 74, fork fix 6, fork history 43; dropped Dec 23 at the sync):
+  `MapdOut.GpsSource` `phone @4` in custom.capnp and a 'phone' age in map_source's `GPS_MAX_AGE_NS` (10 s, mapd's
+  `phoneFixMaxAge`), so mapd's matches made on the RTK fix (it writes GpsSourcePhone, 4) reached the speed-limit side
+  instead of every frame being dropped (Nov 11). Upstream's `31e7cbc4ac` "External intents" added both itself for its
+  phone companion apps (the age 2.5 s; the RTK handoff is fresh 5x a second). `starview/tests/test_phone_gps_limits.py`
+  stays and checks the RTK handoff with upstream's lines.
 - The map speed limit beside service roads and at stops on the RTK fix (patch 79, fork fix 7, fork history 46; dropped
   Dec 9 at the sync, owner: "our speed limits is not good, I have a lot of times on the highway it shows me 20 speed
   limit when it's 50 so let's try upstream"): `clearlyNearestWay` in mapd_repo/way.go (on a fix within 10 m the
