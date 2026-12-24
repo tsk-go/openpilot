@@ -622,7 +622,8 @@ and Volt / Bolt / EV6 / Ioniq 5 / 6 / Carnival / Odyssey / Honda / Subaru / Golf
 Pre-AP fixes. Our hooks merged by themselves (card.py, controlsd.py, torque_turn_assist.py, owner.py, route_engine.py,
 runtime.py, lane_runtime.py, feature_settings_owner.py). Galaxy parity: the advanced rows' "Adv" text became an
 animated sliders icon (`3004787aa2`, galaxy.css `.gx-setting-level`); the parity fingerprint doesn't cover it, so it
-passed - mirrored in StarView (`GalaxyCards.kt`, starview-data `galaxy-dec23`, waits for the owner's OK); the new rows
+passed - mirrored in StarView 3.0.2 (`AdvIcon.kt`, `GalaxyCards.kt`, `GalaxyMirror.kt`; released Dec 23, starview-data
+`main` `71bc97d`); the new rows
 reach the tablet by themselves. No other fork fix is fixed upstream (updated.py, power_monitoring.py, hardwared.py,
 uploader.py, program_cache.py untouched). Tests here: the protected set passes (81); StarView 730 pass with the same
 11 environment failures; navigation, lateral, modeld, Toyota doors and uploader preferences: the same 70 failures and 5
