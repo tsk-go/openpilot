@@ -1904,8 +1904,8 @@ Paths are under `openpilot/` unless noted.
     Galaxy draws StarView's logo after the name, solid or hollow, a tap shows the note in the lock explanation's bubble:
     `galaxy/web/js/starview-ours.js`, hooked into galaxy-setting-row.js (the import, the component, one tag inside the
     label). The rows' order, texts and values are unchanged; the parity fingerprints too (`ours.mark` adds no field to
-    `_projection`'s own list). StarView 3.0.3 draws the same (`OursStar.kt`, starview-data `ours-star`, waits for the
-    owner's OK); older apps ignore the field. Not on the comma's own screen. Tests: `starview/tests/test_ours.py` (6: which
+    `_projection`'s own list). StarView 3.0.3 draws the same (`OursStar.kt`, released Dec 24, starview-data
+    `main` `46c5b1c`); older apps ignore the field. Not on the comma's own screen. Tests: `starview/tests/test_ours.py` (6: which
     rows, our prefix on every row we make, the StarPilot rows named still exist - if that fails after a sync, follow the
     rename - the hooks); Galaxy's own web tests pass.
 
