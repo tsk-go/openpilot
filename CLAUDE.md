@@ -78,7 +78,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
@@ -92,6 +92,9 @@ hooks - an import and one-line calls, each marked `# fork`:
   Smoothing's Galaxy row. (Tablet mode in ui.py became hook lines on Nov 29; mapd's Go fix, fork fix 7, was dropped
   Dec 9 for upstream's own matching - mapd_repo and the mapd provider are upstream's again.)
 - Every new patch follows the same rule: the logic in our file, a hook line in upstream's, a test for the hook.
+- A new switch of ours in Galaxy is keyed "starview:..." (its star comes by itself); a patch that changes what one of
+  StarPilot's own switches does adds that row to `starview/ours.py` CHANGED with a short note, and takes it out when the
+  patch is dropped (fork history 72).
 - Native code: the comma never compiles. `prebuilt` is tracked (launch_chffrplus.sh skips build.py when it exists)
   and updates only copy the tree, so the comma runs the aarch64 binaries committed upstream (firestar's "Build"
   commits). A change to C / C++ source (encoderd, camerad, pandad...) does nothing on the device unless that binary is
@@ -1891,6 +1894,20 @@ Paths are under `openpilot/` unless noted.
     Tests: `opendbc/car/toyota/tests/test_starview_ramp.py`, `test_toyota_starview.py` (upstream's torque set at 25 / 750
     standing, at 15 / 450 above 28 mph, another EPS factor always 15 / 450, openpilot's own ramp through the panda frame
     by frame at several accelerations), `test_turn_lead.py` (the row, AOL still qualifies). Not yet driven.
+
+72. Our star beside the switches that are ours (patch 127, Dec 24; owner: "I need something that should mark which is our
+    own switches and not upstream's", "the same way when advanced is turned on it shows a tiny logo on each one"; "Yes
+    please" to the mock-up). `starview/ours.py`: Galaxy's rows (`_projection`) carry `ours` {kind, note} - "added" for every
+    key starting "starview:", "changed" for StarPilot's own rows our code changes (CHANGED: Turn Assist, Automatic Turn
+    Initiation, Allow lane changes, Automatic Lane Changes, Lane Centering and its offset, each personality's two follow
+    distances, Turn Off Comma Screen, Parked Power and its voltage, Always Allow Uploads), with a note of a few words.
+    Galaxy draws StarView's logo after the name, solid or hollow, a tap shows the note in the lock explanation's bubble:
+    `galaxy/web/js/starview-ours.js`, hooked into galaxy-setting-row.js (the import, the component, one tag inside the
+    label). The rows' order, texts and values are unchanged; the parity fingerprints too (`ours.mark` adds no field to
+    `_projection`'s own list). StarView 3.0.3 draws the same (`OursStar.kt`, starview-data `ours-star`, waits for the
+    owner's OK); older apps ignore the field. Not on the comma's own screen. Tests: `starview/tests/test_ours.py` (6: which
+    rows, our prefix on every row we make, the StarPilot rows named still exist - if that fails after a sync, follow the
+    rename - the hooks); Galaxy's own web tests pass.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

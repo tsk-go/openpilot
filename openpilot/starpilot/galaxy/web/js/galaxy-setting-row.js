@@ -3,6 +3,7 @@ import { haptic } from "./haptics.js"
 import { beginSave, finishSave, showDraftChange } from "./save-feedback.js"
 import { showAlphaWhy } from "./alpha-why.js"
 import { sliderFill } from "./slider.js"
+import { OursStar } from "./starview-ours.js"  // fork
 
 export const FINE_SCRUB_HOLD_MS = 300
 export const FINE_SCRUB_FACTOR = 5
@@ -67,7 +68,7 @@ export function presentedSetting(row) {
 
 export const GalaxySettingRow = {
   name: "GalaxySettingRow",
-  components: { GalaxySelect },
+  components: { GalaxySelect, OursStar },  // fork: OursStar
   props: {
     row: { type: Object, required: true },
     compact: { type: Boolean, default: false },
@@ -254,7 +255,7 @@ export const GalaxySettingRow = {
     <div class="gx-row" :data-setting="row.id || row.key || undefined" :class="{ disabled: dimmed, 'gx-row--alpha': lockKind, 'gx-row--alpha-set': lockKind && !dimmed, 'gx-row--stack': control === 'slider', 'is-fine-scrubbing': isFineScrubbing, 'gx-row--heading': row.heading, 'gx-row--group-link': control === 'group' }" :role="row.heading ? 'heading' : undefined" :aria-level="row.heading ? 3 : undefined" :inert="busy || updating" :aria-busy="busy || updating || undefined">
       <button v-if="lockKind && dimmed" type="button" class="gx-alpha-cover" :aria-label="row.label + ': ' + lockText + '. Show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"></button>
       <div class="gx-row__info">
-        <span class="gx-row__label" :class="{ 'gx-row__label--alpha': lockKind }"><span>{{ row.label }}</span> <span v-if="row.level === 'advanced'" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span><button v-if="lockKind && !dimmed" type="button" class="gx-alpha-lock gx-alpha-lock--button" :aria-label="lockText + ': show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"><i class="bi bi-lock-fill" aria-hidden="true"></i></button><i v-else-if="lockKind" class="bi bi-lock-fill gx-alpha-lock" aria-hidden="true"></i>
+        <span class="gx-row__label" :class="{ 'gx-row__label--alpha': lockKind }"><span>{{ row.label }}<OursStar :ours="row.ours" :label="row.label" /></span> <span v-if="row.level === 'advanced'" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span><button v-if="lockKind && !dimmed" type="button" class="gx-alpha-lock gx-alpha-lock--button" :aria-label="lockText + ': show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"><i class="bi bi-lock-fill" aria-hidden="true"></i></button><i v-else-if="lockKind" class="bi bi-lock-fill gx-alpha-lock" aria-hidden="true"></i>
           <span v-if="control === 'slider'" class="gx-slider-value"><button v-if="showDefault" type="button"
             class="gx-btn gx-btn--text gx-btn--sm gx-setting-default" :disabled="dimmed || !row.resetAvailable"
             :aria-label="'Reset ' + row.label + ' to default'" :title="'Default: ' + presentedRow.defaultValue"

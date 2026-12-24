@@ -45,6 +45,7 @@ from openpilot.starpilot.ui.pip_owner import EDITOR as PIP_EDITOR, FORMAT_PREFIX
 from openpilot.starpilot.ui.pip_preferences import read_pip
 from openpilot.starpilot.ui.sentry_owner import RESET as SENTRY_RESET, SentryOwner
 from openpilot.starpilot.ui.vasm_owner import ANNOTATION as VASM_ANNOTATION, RESET as VASM_RESET, VASMOwner, validated_annotation
+from openpilot.starpilot.system.starview import ours  # fork: the star beside our switches
 
 
 PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehicle", "vehicle/pedal", "vehicle/radar",
@@ -536,7 +537,8 @@ def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMP
           "heading": is_heading(row.key), "collapsed": bool(row.collapsed),
           **({"status": True} if row.status else {}),
           **({"links": [{"label": label, "url": url} for label, url in row.links if url.startswith("https://")]} if row.links else {}),
-          **({"previewSound": row.key} if row.key in SOUND_SPECS else {})}
+          **({"previewSound": row.key} if row.key in SOUND_SPECS else {}),
+          **ours.mark(row.key)}  # fork: our switches and the ones we changed
 
 
 def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
