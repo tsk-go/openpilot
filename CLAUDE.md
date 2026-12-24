@@ -55,6 +55,12 @@ protection itself: the commit after it). Rules for every session:
 - `opendbc/car/toyota/tests/test_starview_eps.py::test_the_confirmed_setup_is_kept` pins all of it, and upstream's
   limits under it (Toyota STEER_MAX 1500, rates 15 / 25, the 350 allowance, the panda's rt delta 450). If it fails -
   above all after a sync - don't edit it to pass: keep ours, and stop and tell the owner what changed.
+- Dec 24, at the owner's word in that session ("I will do 1 and 2 but a bit higher 20 to 25 mph"), one addition: the
+  force may build 25 a frame instead of 15 at low speed (patch 126, fork history 71). It is part of the protected set
+  now: `starview_ramp.py` (FAST 25, 20 / 25 mph, default OFF, its fallback), its two hook lines in the carcontroller,
+  the panda's `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` (25 / 750 only at or under 12.5 m/s by the
+  panda's own wheel speeds, SecOC with EPS factor 73) and `test_starview_ramp.py`, run with the three below. The
+  2250, the 25 down and the 350 allowance didn't change.
 - Every sync and every panda rebuild: `test_starview_eps.py`, `starview/tests/test_eps_limit.py` (AOL's own checks at
   every limit) and `opendbc/safety/tests/test_toyota_starview.py` (the panda at 2250, and its door, lock-state and wiper
   frames) must pass before anything is
@@ -73,7 +79,8 @@ hooks - an import and one-line calls, each marked `# fork`:
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
   hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
-  `opendbc_repo/opendbc/car/toyota/starview_doors.py` and `starview_eps.py` (the flashed EPS's limit: toyota
+  `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_ramp.py` (the force builds faster at low speed: toyota
+  carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
 - Our tests in our own files: `starview/tests/`, `opendbc/car/toyota/tests/test_starview_doors.py`, `test_starview_eps.py`,
@@ -641,8 +648,8 @@ Never rebase or force-push for a sync: the local commits must be kept as they ar
 
 This fork ships its own panda firmware: its Toyota safety lets through the 4th-gen Sienna's UDS door lock / unlock
 frames (fork history 29), StarLock's lock-state reads (fork history 33) and one wipe of the front / rear wipers, moving or
-not (fork history 57), and allows a steering command up to 2250
-on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
+not (fork history 57), and allows a steering command up to 2250, building 25 a frame at or under 28 mph,
+on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55, 71). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
 that lands upstream's images there silently removes the door lock, StarLock's lock state and the wipers (owner, Dec 14:
 "whenever there is a panda update firmware it shouldn't be lost like the rest of the stuff locking"): our frames live
@@ -656,8 +663,9 @@ lock-state or wiper frames stop getting through.
   pip install --break-system-packages comma-deps-gcc-arm-none-eabi scons   # arm-none-eabi-gcc 13.2.1
   cd panda && PATH=$(python3 -c "import gcc_arm_none_eabi,os;print(os.path.dirname(gcc_arm_none_eabi.__file__))")/toolchain/bin:$PATH \
     PYTHONPATH=$PWD/../opendbc_repo:$PWD/.. scons -j8
-  git checkout -- board/obj/bootstub.* board/obj/body_h7.bin.signed tests/libpanda/libpanda.so   # bootstubs stay
+  git ls-files board/obj | grep bootstub | xargs git checkout -- board/obj/body_h7.bin.signed tests/libpanda/libpanda.so   # bootstubs stay
   ```
+  (a plain `bootstub.*` also names untracked files the build leaves there, and git then restores nothing.)
   Then commit `panda/board/obj/*.bin.signed`, `gitversion.h`, `version`. Don't change the bootstubs.
   Add exactly those (`git add -f panda/board/obj/*.bin.signed panda/board/obj/gitversion.h panda/board/obj/version`),
   never the folder: the folder is ignored, and `git add -f panda/board/obj/` also tracks every .elf / .o / main.bin
@@ -667,8 +675,11 @@ lock-state or wiper frames stop getting through.
   `TOYOTA_STARVIEW_DOOR_RETURN` / `TOYOTA_STARVIEW_WIPER` used in `toyota_tx_hook`'s 0x750 block in
   `opendbc_repo/opendbc/safety/modes/toyota.h`;
   the frame lists are in `toyota_starview.h`, macros so the image is the one built when they sat in toyota.h), and
-  `TOYOTA_STARVIEW_MAX_TORQUE(1500)` as `.max_torque` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
+  `TOYOTA_STARVIEW_MAX_TORQUE(1500)` / `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` as `.max_torque` /
+  `.max_rate_up` / `.max_rt_delta` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
+- Size, Dec 24: ours are upstream's images + 372 bytes (F4) / + 752 (H7 and paired; the safety is in them twice): the
+  300 / 612 of before and the low-speed ramp's 72 / 140.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
@@ -1746,7 +1757,7 @@ Paths are under `openpilot/` unless noted.
     lane-change desires only (as comma: StarPilot's turn desires stay out, the head reads the blinkers) and, once the
     head has warmed up (~1.5 s) and has a valid frame (both cameras matched, calibrated, carState / controlsState
     fresh), puts its action (curvature, accel, shouldStop) into modelV2 in place of Big's; it holds its last one
-    through 2 skipped frames, else Big's own action. turn_curve, turn_hold, turn_finish step aside (`supported` false)
+    through 2 skipped frames, else Big's own action. turn_curve, turn_hold, turn_finish and turn_lead step aside (`supported` false)
     and Low Speed Smoothing while it steers (/dev/shm/starview_parallax.json fresh). A failed start or an eGPU failure
     while driving -> modeld exits with STARTUP_FALLBACK_EXIT, the manager restarts it on the small model for the rest
     of the drive (SMALL_ONLY: never Parallax); next drive Parallax again. A start that ended without a word (still
@@ -1849,6 +1860,37 @@ Paths are under `openpilot/` unless noted.
     car still reads SOURCE_LAG), heads/v4.py's name - copied unchanged. Inputs, outputs and settings are V4.2.6's; the Big
     graph and warps are the same, so `COMMIT` stays f57e258. Its card: watch for highway lane wander, still does not stop
     for walkers.
+70. Start turns sooner (patch 125, Dec 24; owner: "As of now the eps doesn't allow more than 100 ... can we change it on
+    low speeds it should give more so we don't need to crank up the torque", then "I will do 1 and 2 but a bit higher
+    20 to 25 mph" - 1 this, 2 the next entry; the EPS's own fast-steering check stays as it is). In 81 logged slow turns
+    (Dec 16 - 20) the wheel ran a median 0.74 s behind the ask; the model is told to allow 0.44 s. `starview/turn_lead.py`,
+    4th-gen Sienna: while modeld gives the model a turn desire and the van's curve (controlsState.curvature) is behind
+    the ask, what the model's own plan (orientationRate / velocity) grows toward the turn from 0.4 s ahead to the chosen
+    0.2 / 0.35 / 0.5 s further on is added to the ask: smoothed 0.1 s, at most 0.03 / m, never less than the ask, never
+    against the turn, nothing while the ask falls (the model straightening out), with the driver's hand on the wheel (two
+    frames in a row), steering off, another gear, under 0.5 m/s; in full to 20 mph, gone by 25. Hook in modeld.py right
+    BEFORE turn_finish's line (its floor then meets the moved ask instead of adding to it), after prev_action and the
+    creep correction, so the model's own input stays its own. Galaxy: "Start turns sooner" under "Finish turns" (Off / A
+    little (0.2 s) / Medium (0.35 s) / More (0.5 s); `torque` authority, changeable while driving), default Off;
+    /data/starview/turn_lead holds the seconds. Logs `starview.turn_lead` once per turn (side, lead, peak, frames).
+    Replayed open loop on 39 turn-ins: the ask 0.11 / 0.20 / 0.31 s sooner, more than 0.02 / m above both the ask then
+    and the ask that much later in 0 / 0.3 / 0.9 % of the frames. Risk: a turn can be cut short on the inside (start with
+    A little). Tests: `starview/tests/test_turn_lead.py` (30, with the next entry's row). Not yet driven. (69 is comma's Parallax, on the `parallax` branch only.)
+71. The steering force builds faster at low speed (patch 126, Dec 24; the owner's go for a protected value, see
+    "Protected"). In those 81 turns openpilot was still building the force at its 15 a frame in 53 % of the time the wheel
+    was behind (37 % at 2250 already). `opendbc/car/toyota/starview_ramp.py` wraps starview_eps's limits (unchanged):
+    STEER_DELTA_UP 25 up to 20 mph, a straight line back to 15 at 25 mph (the faster of vEgo / vEgoRaw; no speed = 15),
+    so 0 - 2250 takes 0.9 s instead of 1.5; the EPS allows about twice that change per message. 25 down, the 350 allowance
+    and the cap stay. Fallback: a temporary steering fault within 0.2 s of a step above 15 with the wheel under 90 deg/s
+    ends it for the drive, switches it off and leaves a note for the row. Panda (toyota_starview.h): 25 a frame and 750 in
+    250 ms at or under 12.5 m/s (28 mph) by the highest of its own last six wheel speeds, SecOC with EPS factor 73 only -
+    also with the switch off, the panda can't know it (nothing goes into CarParams); above, upstream's 15 / 450. Images
+    rebuilt. Galaxy: "Build steering force faster at low speed" (`starview/fast_ramp.py`) under the steering force limit,
+    default Off, parked only, from the next start; On = /data/starview/fast_ramp_on, read when card starts. FLM's replay
+    of the torque ramp still assumes 15: such frames count as limited and are skipped, as those above 1500 already are.
+    Tests: `opendbc/car/toyota/tests/test_starview_ramp.py`, `test_toyota_starview.py` (upstream's torque set at 25 / 750
+    standing, at 15 / 450 above 28 mph, another EPS factor always 15 / 450, openpilot's own ramp through the panda frame
+    by frame at several accelerations), `test_turn_lead.py` (the row, AOL still qualifies). Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

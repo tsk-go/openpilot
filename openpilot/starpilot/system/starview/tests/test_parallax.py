@@ -361,7 +361,7 @@ def test_modeld_hooks_in_place():
 
 def test_galaxy_hooks_in_place():
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
-  assert ("      rows.extend(turn_finish.rows(self, configurable))  # fork\n" +
+  assert ("      rows.extend(turn_lead.rows(self, configurable))  # fork\n" +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (parallax branch)\n" +
           "      rows.extend(parallax_mode.rows(self, configurable))  # fork\n") in owner
   assert ('    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_aim"):  # fork\n' +
@@ -375,16 +375,17 @@ def test_our_turn_fixes_step_aside_under_parallax(monkeypatch, files):
   from openpilot.starpilot.system.starview.turn_curve import TurnCurve
   from openpilot.starpilot.system.starview.turn_finish import TurnFinish
   from openpilot.starpilot.system.starview.turn_hold import TurnHold
+  from openpilot.starpilot.system.starview.turn_lead import TurnLead
   cp = interfaces[CAR.TOYOTA_SIENNA_4TH_GEN].get_non_essential_params(CAR.TOYOTA_SIENNA_4TH_GEN)
   made = []
   for on in (False, True):
     monkeypatch.setattr(parallax_mode, "ON", on)
     fixes = (TurnCurve(cp, live=False, path=str(files / "tc")), TurnHold(cp, live=False, path=str(files / "th")),
-             TurnFinish(cp, live=False, on_path=str(files / "tf_on")))
+             TurnFinish(cp, live=False, on_path=str(files / "tf_on")), TurnLead(cp, live=False, setting_path=str(files / "tl")))
     made.append(tuple(fix.supported for fix in fixes))
     for fix in fixes:
       getattr(fix, "close", lambda: None)()
-  assert made == [(True, True, True), (False, False, False)]
+  assert made == [(True,) * 4, (False,) * 4]
 
 
 def test_low_speed_smoothing_steps_aside_while_parallax_steers(monkeypatch, files):

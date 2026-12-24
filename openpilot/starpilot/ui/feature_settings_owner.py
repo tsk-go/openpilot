@@ -1074,6 +1074,8 @@ class FeatureSettingsOwner:
       rows.extend(low_speed_smoothing.rows(self, configurable))
       from openpilot.starpilot.system.starview import eps_limit  # fork: the flashed Sienna EPS
       rows.extend(eps_limit.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import fast_ramp  # fork: the force builds faster at low speed
+      rows.extend(fast_ramp.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_curve  # fork: the whole curve in slow turns
       rows.extend(turn_curve.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_hold  # fork: keep turning through a stop
@@ -1082,6 +1084,8 @@ class FeatureSettingsOwner:
       rows.extend(turn_pullaway.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_finish  # fork: finish route turns
       rows.extend(turn_finish.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import turn_lead  # fork: start turns sooner
+      rows.extend(turn_lead.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (parallax branch)
       rows.extend(parallax_mode.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
@@ -1505,6 +1509,12 @@ class FeatureSettingsOwner:
     if key == "starview:turn_finish":  # fork: finish route turns
       from openpilot.starpilot.system.starview import turn_finish  # fork
       return turn_finish.apply(self, request)  # fork
+    if key == "starview:turn_lead":  # fork: start turns sooner
+      from openpilot.starpilot.system.starview import turn_lead  # fork
+      return turn_lead.apply(self, request)  # fork
+    if key == "starview:fast_ramp":  # fork: the force builds faster at low speed
+      from openpilot.starpilot.system.starview import fast_ramp  # fork
+      return fast_ramp.apply(self, request)  # fork
     if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_aim"):  # fork
       from openpilot.starpilot.system.starview import parallax_mode  # fork
       return parallax_mode.apply(self, request)  # fork
