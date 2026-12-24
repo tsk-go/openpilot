@@ -55,6 +55,7 @@ from openpilot.starpilot.system.starview.lanes import StarViewLanes  # fork: Sta
 from openpilot.starpilot.system.starview.turn_curve import TurnCurve  # fork: the whole curve in slow turns
 from openpilot.starpilot.system.starview.turn_hold import TurnHold  # fork: keep turning through a stop
 from openpilot.starpilot.system.starview.turn_finish import TurnFinish  # fork: finish route turns
+from openpilot.starpilot.system.starview.turn_lead import TurnLead  # fork: start turns sooner
 from openpilot.starpilot.lateral.lane_change_status_wire import (
   Direction as StatusDirection, LaneChangeStatus, Phase as StatusPhase, encode_optional as encode_lane_status,
 )
@@ -619,6 +620,7 @@ def main(demo=False):
   turn_curve = TurnCurve(CP)  # fork
   turn_hold = TurnHold(CP, log_event=cloudlog.event)  # fork
   turn_finish = TurnFinish(CP, log_event=cloudlog.event)  # fork
+  turn_lead = TurnLead(CP, log_event=cloudlog.event)  # fork
   live_personality_inputs = LivePersonalityInputs(params)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
@@ -829,6 +831,7 @@ def main(demo=False):
       else:
         creep_turn_state = 0.
         creep_departure = False
+      turn_lead.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: start turns sooner (after the creep correction)
       turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: finish turns (after the creep correction)
 
       desire_state = modelv2_send.modelV2.meta.desireState

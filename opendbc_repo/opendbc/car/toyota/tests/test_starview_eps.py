@@ -207,8 +207,21 @@ def test_the_confirmed_setup_is_kept(files):
   toyota_h = (safety / "toyota.h").read_text()
   limits = toyota_h[toyota_h.index("TOYOTA_TORQUE_STEERING_LIMITS = {"):]
   limits = limits[:limits.index("};")]
-  for line in (".max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),", ".max_rate_up = 15,", ".max_rate_down = 25,",
-               ".max_torque_error = 350,", ".max_rt_delta = 450,", ".type = TorqueMotorLimited,"):
+  # the rate up: 15 / 450 as upstream's; since Dec 24, at the owner's word ("I will do 1 and 2 but a bit higher 20 to 25
+  # mph", patch 126), 25 / 750 for the same cars at or under 12.5 m/s by the panda's own speed, and nothing else
+  for line in (".max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),", ".max_rate_up = TOYOTA_STARVIEW_RATE_UP(15),",
+               ".max_rate_down = 25,", ".max_torque_error = 350,", ".max_rt_delta = TOYOTA_STARVIEW_RT_DELTA(450),",
+               ".type = TorqueMotorLimited,"):
     assert line in limits, (line, PROTECTED)
+  header = (safety / "toyota_starview.h").read_text()
+  for line in ("#define TOYOTA_STARVIEW_SLOW() \\\n  (toyota_secoc && (toyota_dbc_eps_torque_factor == 73) && " +
+               "(vehicle_speed.max <= (int)(12.5 * VEHICLE_SPEED_FACTOR)))\n",
+               "#define TOYOTA_STARVIEW_RATE_UP(stock) (TOYOTA_STARVIEW_SLOW() ? 25 : (stock))\n",
+               "#define TOYOTA_STARVIEW_RT_DELTA(stock) (TOYOTA_STARVIEW_SLOW() ? 750 : (stock))\n"):
+    assert line in header, (line, PROTECTED)
+  from opendbc.car.toyota import starview_ramp
+  assert (starview_ramp.FAST, round(starview_ramp.FULL_SPEED, 2), round(starview_ramp.NORMAL_SPEED, 2)) == \
+    (25, 8.94, 11.18), PROTECTED
+  assert 'ON_FILE = "/data/starview/fast_ramp_on"' in (TOYOTA / "starview_ramp.py").read_text(), PROTECTED   # off by default
   # nothing of ours in CarParams: Toyota AOL refuses flag bits it doesn't know (Dec 13, patch 94)
   assert "starview_eps" not in (TOYOTA / "interface.py").read_text(), PROTECTED

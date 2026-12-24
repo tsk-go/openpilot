@@ -100,6 +100,8 @@ class CarController(CarControllerBase):
     self.params = CarControllerParams(self.CP)
     from opendbc.car.toyota import starview_eps  # fork
     self.eps_limits = starview_eps.Limits(self.CP, self.params)  # fork: the flashed Sienna EPS's cap (starview_eps.py)
+    from opendbc.car.toyota import starview_ramp  # fork
+    self.eps_limits = starview_ramp.Limits(self.CP, self.eps_limits)  # fork: the force builds faster at low speed (starview_ramp.py)
     self.last_torque = 0
     self.last_angle = 0
     self.alert_active = False

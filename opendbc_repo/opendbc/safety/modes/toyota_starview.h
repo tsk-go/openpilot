@@ -49,6 +49,16 @@
 // (toyota_aol.h wants exactly 32), so this ceiling is every SecOC Toyota's with the usual EPS factor 73 - in this
 // firmware, which only this fork builds. openpilot itself (opendbc/car/toyota/starview_eps.py) goes above 1500 only on
 // the 4th-gen Sienna, by the owner's setting; an EPS that takes less still faults just above its own cap, and
-// starview_eps then steps back (to 2000, or 1500). The rate limits and the 350 allowance over the EPS's own measured
-// torque are unchanged.
+// starview_eps then steps back (to 2000, or 1500). The rate down and the 350 allowance over the EPS's own measured
+// torque are unchanged; the rate up only at low speed (below).
 #define TOYOTA_STARVIEW_MAX_TORQUE(stock) ((toyota_secoc && (toyota_dbc_eps_torque_factor == 73)) ? 2250 : (stock))
+
+// The force may build faster at low speed (fork patch 126, Dec 24; the owner's choice, his switch in openpilot, off by
+// default): 25 a frame instead of 15 - what the rate down already is - and 750 instead of 450 in 250 ms (25 x 25 plus
+// the same 20 %), for the same SecOC Toyotas and only while the panda's own wheel speeds (the highest of the last six)
+// are at or under 12.5 m/s, 28 mph. openpilot (opendbc/car/toyota/starview_ramp.py) uses it on the 4th-gen Sienna only,
+// up to 20 mph, and is back at 15 by 25 mph, so it never meets this edge.
+#define TOYOTA_STARVIEW_SLOW() \
+  (toyota_secoc && (toyota_dbc_eps_torque_factor == 73) && (vehicle_speed.max <= (int)(12.5 * VEHICLE_SPEED_FACTOR)))
+#define TOYOTA_STARVIEW_RATE_UP(stock) (TOYOTA_STARVIEW_SLOW() ? 25 : (stock))
+#define TOYOTA_STARVIEW_RT_DELTA(stock) (TOYOTA_STARVIEW_SLOW() ? 750 : (stock))

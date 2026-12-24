@@ -6,12 +6,15 @@ variant test_toyota.py runs (as they did there), and only ours - upstream's own 
 
 Also the flashed Sienna EPS's torque ceiling (TOYOTA_STARVIEW_MAX_TORQUE): 2250 on a SecOC Toyota with EPS factor 73,
 with upstream's whole torque test set (rate up / down, real-time limit, the 350 allowance over the measured torque,
-the steer request cut) - and 1500 as before everywhere else (upstream's TestToyotaSafetyTorque checks that one)."""
+the steer request cut) - and 1500 as before everywhere else (upstream's TestToyotaSafetyTorque checks that one). And
+its faster ramp at low speed (patch 126): 25 a frame at or under 12.5 m/s by the panda's own wheel speeds, upstream's
+15 above, checked against openpilot's own ramp frame by frame."""
 import unittest
 
 import opendbc.safety.tests.common as common
 from opendbc.car.toyota.values import ToyotaSafetyFlags
 from opendbc.safety.tests import test_toyota
+from opendbc.safety.tests.common import MAX_SAMPLE_VALS, VEHICLE_SPEED_FACTOR
 
 
 class StarViewDoorFrames:
@@ -120,34 +123,108 @@ del _name, _cls, _hidden
 
 class TestToyotaSecOcFlashedEpsTorque(test_toyota.TestToyotaSecOcSafety, common.MotorTorqueSteeringSafetyTest,
                                       common.SteerRequestCutSafetyTest):
-  """The 4th-gen Sienna's SecOC profile: up to 2250, every other torque limit as upstream's TestToyotaSafetyTorque."""
-  MAX_RATE_UP = 15
+  """The 4th-gen Sienna's SecOC profile: up to 2250; at low speed (these tests stand still) the force may build 25 a
+  frame (patch 126); every other torque limit as upstream's TestToyotaSafetyTorque."""
+  MAX_RATE_UP = 25
   MAX_RATE_DOWN = 25
   MAX_TORQUE_LOOKUP = [0], [2250]
-  MAX_RT_DELTA = 450
+  MAX_RT_DELTA = 750
   MAX_TORQUE_ERROR = 350
   TORQUE_MEAS_TOLERANCE = 1
   MIN_VALID_STEERING_FRAMES = 17
   MAX_INVALID_STEERING_FRAMES = 1
 
 
+class TestToyotaSecOcFlashedEpsTorqueAtSpeed(TestToyotaSecOcFlashedEpsTorque):
+  """The same above 12.5 m/s (28 mph): upstream's own rate, 15 a frame and 450 in 250 ms."""
+  MAX_RATE_UP = 15
+  MAX_RT_DELTA = 450
+  SPEED = 12.7
+
+  def _tx(self, msg):
+    if self.safety.get_vehicle_speed_max() < 12.6 * VEHICLE_SPEED_FACTOR:     # init_tests clears it
+      for _ in range(MAX_SAMPLE_VALS):
+        self._rx(self._speed_msg(self.SPEED))
+    return super()._tx(msg)
+
+
 class TestToyotaSecOcOtherEpsFactorTorque(TestToyotaSecOcFlashedEpsTorque):
-  """A SecOC profile with another EPS factor keeps the stock 1500."""
+  """A SecOC profile with another EPS factor keeps the stock 1500 and, at any speed, the stock rate."""
   EPS_SCALE = 88
   MAX_TORQUE_LOOKUP = [0], [1500]
+  MAX_RATE_UP = 15
+  MAX_RT_DELTA = 450
 
   @property
   def SAFETY_PARAM(self):
     return self.EPS_SCALE | ToyotaSafetyFlags.SECOC
 
 
-# Only the torque tests in these two: upstream's SecOC set runs as it is in test_toyota.py.
+class TestToyotaSiennaRampThroughThePanda(TestToyotaSecOcFlashedEpsTorque):
+  """openpilot's own ramp (starview_ramp.py) against the panda's: no command it makes is ever refused, and the panda
+  goes by its own wheel speeds."""
+
+  def _speeds(self, speed, n=MAX_SAMPLE_VALS):
+    for _ in range(n):
+      self._rx(self._speed_msg(speed))
+
+  def test_the_speed_edge(self):
+    for speed, up in ((0., 25), (8.9, 25), (12.4, 25), (12.6, 15), (30., 15)):
+      self._speeds(speed)
+      self.safety.set_controls_allowed(True)
+      for step, ok in ((15, True), (up, True), (up + 1, False)):
+        self._set_prev_torque(0)
+        self.assertEqual(ok, self._tx(self._torque_cmd_msg(step)), (speed, step))
+
+  def test_one_fast_reading_is_enough_for_the_normal_rate(self):
+    self._speeds(5.)
+    self._speeds(13., 1)
+    self.safety.set_controls_allowed(True)
+    self._set_prev_torque(0)
+    self.assertFalse(self._tx(self._torque_cmd_msg(16)))
+
+  def test_openpilots_ramp_is_never_refused(self):
+    from opendbc.car.lateral import apply_meas_steer_torque_limits
+    from opendbc.car.toyota import starview_ramp
+    from opendbc.car.toyota.values import CarControllerParams
+
+    class Inner:                                # starview_eps.Limits' values on the flashed Sienna
+      STEER_MAX, STEER_DELTA_UP, STEER_DELTA_DOWN, STEER_ERROR_MAX = 2250, 15, 25, 350
+
+    self.assertEqual((CarControllerParams.STEER_MAX, starview_ramp.FAST), (1500, 25))
+    for accel in (0., 1., 2.5, 4., -4.):
+      for flip in (10_000, 170, 90, 40):       # frames between full left and full right
+        self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
+        self.safety.init_tests()
+        speed, last, fastest = (0. if accel >= 0 else 18.), 0, 0
+        self._speeds(speed)
+        self.safety.set_controls_allowed(True)
+        for frame in range(900):
+          speed = min(max(speed + accel * 0.01, 0.), 20.)
+          self._speeds(speed, 1)
+          self.safety.set_timer(int(frame * 10_000))
+          self.safety.set_controls_allowed(True)
+          self.safety.set_torque_meas(last, last)
+          limits = Inner()
+          limits.STEER_DELTA_UP = starview_ramp.step_up(max(speed - abs(accel) * 0.15, 0.), 15)   # openpilot's speed runs late
+          new = apply_meas_steer_torque_limits(2250 if (frame // flip) % 2 == 0 else -2250, last, last, limits)
+          self.assertTrue(self._tx(self._torque_cmd_msg(new)), (accel, flip, frame, speed, last, new))
+          fastest = max(fastest, abs(new) - abs(last))
+          last = new
+        if accel in (0., 1.):
+          self.assertEqual(fastest, 25)
+
+
+# Only the torque tests in these: upstream's SecOC set runs as it is in test_toyota.py.
 _TORQUE = {test for mixin in (common.MotorTorqueSteeringSafetyTest, common.SteerRequestCutSafetyTest)
            for test in dir(mixin) if test.startswith("test")}
-for _cls in (TestToyotaSecOcFlashedEpsTorque, TestToyotaSecOcOtherEpsFactorTorque):
+for _cls in (TestToyotaSecOcFlashedEpsTorque, TestToyotaSecOcFlashedEpsTorqueAtSpeed, TestToyotaSecOcOtherEpsFactorTorque,
+             TestToyotaSiennaRampThroughThePanda):
   for _test in dir(test_toyota.TestToyotaSecOcSafety):
     if _test.startswith("test") and _test not in _TORQUE:
       setattr(_cls, _test, None)
+for _test in _TORQUE:                                   # already run by its base class
+  setattr(TestToyotaSiennaRampThroughThePanda, _test, None)
 del _cls, _test
 
 

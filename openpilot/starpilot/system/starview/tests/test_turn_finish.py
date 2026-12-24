@@ -433,6 +433,7 @@ def test_the_hooks_are_in_place():
           "      prev_action = action\n") in modeld                      # the model's prev_action never gets the floor
   # after the whole creep-turn block (Dec 19 sync: upstream's else also clears its pull-away flag, `creep_departure`)
   assert ("      else:\n        creep_turn_state = 0.\n        creep_departure = False\n" +
+          "      turn_lead.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: start turns sooner (after the creep correction)\n" +
           "      turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: finish turns (after the creep correction)\n" +
           "\n      desire_state = modelv2_send.modelV2.meta.desireState\n") in modeld
   assert modeld.count("turn_finish.update(") == 1
