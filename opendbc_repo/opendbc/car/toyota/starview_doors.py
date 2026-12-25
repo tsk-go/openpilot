@@ -32,12 +32,14 @@ at that speed (one Hi wipe alone looks like a Lo one); let go, the motor finishe
 Automatic wipers (fork patch 99) ask through a file of their own (card's car_doors.py sets `manual_source` "auto"), so
 their requests never land on top of a door request, and their answers go back to them (`result_source`). A lock /
 unlock asked while a wipe runs doesn't wait for it or get "busy": the wipe hands back at once (the motor finishes its
-wipe by itself) and the door runs right after (`pending`).
+wipe by itself) and the door runs right after (`pending`). The driver moving the wiper stalk (starview_stalk.py, fork
+patch 128) ends an automatic wipe the same way, so the wipers never run on after he turned them off.
 """
 
 import math
 
 from opendbc.car.toyota.door_locks import DoorLocks, Gear
+from opendbc.car.toyota.starview_stalk import WiperStalk
 from opendbc.car.toyota.values import CAR
 
 # UDS active test, Main Body (0x750 sub-address 0x40); padded with 0x00 like opendbc's ISO-TP
@@ -169,6 +171,8 @@ class StarViewDoorLocks(DoorLocks):
     self._last_read = -READ_SETTLE
     self._asked = set()
     self._misses = dict.fromkeys(LOCK_DIDS, 0)
+    self.stalk = WiperStalk(CP)      # the wiper stalk's position (its frames go to another module, so on their own)
+    self._stalk_was = None
 
   @property
   def listening(self):
@@ -285,8 +289,18 @@ class StarViewDoorLocks(DoorLocks):
       return self._finish()
     return None
 
+  def _stalk_moved(self):
+    """The driver moved the wiper stalk: an automatic wipe under way hands back at once."""
+    now, was = self.stalk.position, self._stalk_was
+    if now is None or now == was:
+      return
+    self._stalk_was = now
+    if was is not None and self.sequence is not None and self.sequence.get("wipe") and self.sequence["source"] == "auto":
+      self.sequence["aborted"] = self.sequence["aborted"] or "the stalk was moved"
+
   def update(self, state):
     self._tick += 1
+    self._stalk_moved()
     manual, self.manual = self.manual, None
     source, self.manual_source = self.manual_source, "door"
     if manual is None and self.pending is not None and self.sequence is None:

@@ -75,11 +75,12 @@ Owner, Nov 24: keep this fork as close to upstream as possible, so syncs meet fe
 upstream fixes them (the owner may ask firestar). So our code lives in files of our own, and upstream's files carry only
 hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
-  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain), `advice.py` (planner,
+  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
   hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
-  `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_ramp.py` (the force builds faster at low speed: toyota
+  `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
+  carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
   carcontroller, selfdrive/controls/lib/latcontrol.py; its Galaxy row `starview/eps_limit.py` in
   feature_settings_owner); panda safety in `opendbc_repo/opendbc/safety/modes/toyota_starview.h`.
@@ -640,7 +641,8 @@ Never rebase or force-push for a sync: the local commits must be kept as they ar
 
 This fork ships its own panda firmware: its Toyota safety lets through the 4th-gen Sienna's UDS door lock / unlock
 frames (fork history 29), StarLock's lock-state reads (fork history 33) and one wipe of the front / rear wipers, moving or
-not (fork history 57), and allows a steering command up to 2250, building 25 a frame at or under 28 mph,
+not (fork history 57), the read of the wiper stalk's position (fork history 73), and allows a steering command up to
+2250, building 25 a frame at or under 28 mph,
 on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55, 71). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
 that lands upstream's images there silently removes the door lock, StarLock's lock state and the wipers (owner, Dec 14:
@@ -666,12 +668,13 @@ lock-state or wiper frames stop getting through.
 - Before committing, check the safety change is still in the merged source (`TOYOTA_STARVIEW_DOOR_START` /
   `TOYOTA_STARVIEW_DOOR_RETURN` / `TOYOTA_STARVIEW_WIPER` used in `toyota_tx_hook`'s 0x750 block in
   `opendbc_repo/opendbc/safety/modes/toyota.h`;
-  the frame lists are in `toyota_starview.h`, macros so the image is the one built when they sat in toyota.h), and
+  the frame lists are in `toyota_starview.h`, macros so the image is the one built when they sat in toyota.h),
+  `TOYOTA_STARVIEW_STALK_TX_MSGS` in `TOYOTA_COMMON_SECOC_TX_MSGS` and `TOYOTA_STARVIEW_STALK` in the 0x7B3 block, and
   `TOYOTA_STARVIEW_MAX_TORQUE(1500)` / `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` as `.max_torque` /
   `.max_rate_up` / `.max_rt_delta` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
-- Size, Dec 24: ours are upstream's images + 372 bytes (F4) / + 752 (H7 and paired; the safety is in them twice): the
-  300 / 612 of before and the low-speed ramp's 72 / 140.
+- Size, Dec 24: ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
+  300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
@@ -1775,6 +1778,29 @@ Paths are under `openpilot/` unless noted.
     `main` `46c5b1c`); older apps ignore the field. Not on the comma's own screen. Tests: `starview/tests/test_ours.py` (6: which
     rows, our prefix on every row we make, the StarPilot rows named still exist - if that fails after a sync, follow the
     rename - the hooks); Galaxy's own web tests pass.
+
+73. The wiper stalk turns Auto on (patch 128, Dec 24; owner: "when I actually toggle the wiper switch on the steering
+    wheel ... I put it on the lower and it will go on the auto like this I don't need to click on the device"). The
+    stalk isn't on a bus the comma hears (his parked test; no bit of 956 logs ticks with the wipers). The steering angle
+    sensor (0x7B3) reads it, as Toyota's data list says for other cars: UDS 22 1001 answers FE80 F800 FCpp FEll - pp 80
+    OFF / 40 first click / 20 second / 10 third, ll 10 / 08 / 04 / 02 the ring's four levels (his van, every position
+    twice, the same both times). By Toyota's order the clicks are INT, LO, HI. `opendbc/car/toyota/starview_stalk.py`
+    `WiperStalk` (4th-gen Sienna only; made by StarViewDoorLocks, one hook line in the Toyota carcontroller) asks twice a
+    second: `03 22 10 01`, then `30 00 00` after the answer's first frame (11 bytes, two frames), nothing else; the
+    first click counts from the second read in a row (the stalk passes it on the way to the others); no answer for 2 s =
+    unknown, then asked every 10 s. Off: /data/starview/no_wiper_stalk. card (`car_doors.py`) hands it the 0x7BB frames for
+    0.3 s after a read and writes /dev/shm/starview_wiper_stalk {pos, level, at} on a change. `auto_wipers.py`
+    `effective`: on the first click the mode is Auto whatever the tablet's is, unless the tablet picked a mode since
+    (starviewd notes it in /dev/shm/starview_wiper_pick): the last one touched wins; OFF or unknown = the tablet's mode,
+    which is never changed. On the first click the van also wipes on its own timer: those wipes count as clean glass (`van_wipe`),
+    not as the driver taking over (before, 30 s hands off after each), and Auto adds what the rain needs beyond them;
+    with no rain rate known it starts at a wipe every 20 s. LO / HI: hands off while there (30 s more when turned OFF
+    from there), nothing learned. Moving the stalk ends an automatic wipe under way at once (`_stalk_moved`). The van's own
+    timer can't be held back (untried: the wiper output's active test with "off"). Panda (toyota_starview.h): those two
+    exact frames to 0x7B3, moving or not, SecOC Toyotas' lists only; images rebuilt. No app change (the widget shows AUTO by
+    itself). Tests: `opendbc/car/toyota/tests/test_starview_stalk.py`, `starview/tests/test_wiper_stalk.py`,
+    `test_toyota_starview.py` (every one-bit change of the two frames refused, other buses, other modules, writes, other
+    Toyotas). Not yet run on the van.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

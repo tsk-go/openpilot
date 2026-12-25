@@ -10,6 +10,7 @@ Toyota controller's StarViewDoorLocks (opendbc/car/toyota/starview_doors.py) doe
   WIPER_REQUEST / WIPER_RESULT  the same for automatic wipers (auto_wipers.py, fork patch 99): a file of their own, so
                 their requests never land on top of a door request and their answers never reach the tablet's
   LOCKS         the doors' real lock state (4th-gen Sienna), written only on a change
+  WIPER_STALK   the wiper stalk's position (4th-gen Sienna, fork patch 128), written only on a change, for auto_wipers.py
   DRIVER_DOOR   the driver's door, any door and Park (starview/autolock.py), written only on a change
 """
 import json
@@ -24,7 +25,9 @@ WIPER_REQUEST = "/dev/shm/starview_wiper_request"
 WIPER_RESULT = "/dev/shm/starview_wiper_result"
 DRIVER_DOOR = "/dev/shm/starview_driver_door"
 LOCKS = "/dev/shm/starview_locks"
+WIPER_STALK = "/dev/shm/starview_wiper_stalk"
 REPLY_ADDRESS = 0x758   # the Main Body module's replies
+STALK_REPLY = 0x7BB     # the steering angle sensor's (starview_stalk.py)
 
 
 def update(car, CS, can_list) -> None:
@@ -48,6 +51,9 @@ class CarDoors:
   def __init__(self):
     self.polls = 0
     self.locks_written = -1
+    self.stalk_written = -1
+    self.stalk_was = None         # its last known position, and when it got there (monotonic)
+    self.stalk_at = 0.0
     self.driver_door_prev = None
     self.driver_door_n = 0
     self.driver_door_closes = 0
@@ -57,6 +63,7 @@ class CarDoors:
     if door_locks is not None:
       self.replies(door_locks, can_list)
       self.poll_request(door_locks)
+      self.wiper_stalk(getattr(door_locks, 'stalk', None), can_list)
     self.publish_driver_door(CI, CS)
 
   @staticmethod
@@ -69,6 +76,22 @@ class CarDoors:
       for address, dat, src in frames:
         if address == REPLY_ADDRESS and src == 0:
           door_locks.response(dat)
+
+  def wiper_stalk(self, stalk, can_list) -> None:
+    """The wiper stalk (fork patch 128): the sensor's answer handed over for 0.3 s after each read, the position written
+    on a change - and once at start, unknown, so the last drive's is never taken for this one's."""
+    if stalk is None or not stalk.enabled:
+      return
+    if stalk.listening:
+      for _, frames in can_list:
+        for address, dat, src in frames:
+          if address == STALK_REPLY and src == 0:
+            stalk.response(dat)
+    if stalk.version != self.stalk_written:
+      self.stalk_written = stalk.version
+      if stalk.position not in (None, self.stalk_was):     # the stalk itself moved: not its ring, not a missed answer
+        self.stalk_was, self.stalk_at = stalk.position, time.monotonic()
+      _write(WIPER_STALK, {'pos': stalk.position, 'level': stalk.level, 'at': self.stalk_at})
 
   def poll_request(self, door_locks) -> None:
     """A lock / unlock from the tablet or phone (starviewd writes DOOR_REQUEST). Checked 4x a second - one stat() when

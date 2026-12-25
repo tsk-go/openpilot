@@ -1,4 +1,4 @@
-"""Automatic wipers (fork patches 98 - 100 and 104, CLAUDE.md "Fork history" 58).
+"""Automatic wipers (fork patches 98 - 100, 104 and 128, CLAUDE.md "Fork history" 58 and 73).
 
 The comma's road camera sits inside the wipers' sweep (owner's van, Dec 14). Two things it can see:
 - the blade crossing: a part of the picture dims for a few frames as the blade passes (10 - 50 % in daylight, 3 - 10 %
@@ -15,6 +15,11 @@ speed-sign reader). Modes (the tablet's wipers widget, /data/starview/auto_wiper
   faster the van goes): single wipes up to 45 s apart, Lo, Hi. The driver's stalk wins and teaches it the pace.
 - "watch": the same, without sending anything: logs what it would do. Never wipes.
 - "off": not running. The old /data/starview/auto_wipers file saying "off" still stops it.
+The wiper stalk switches it too (patch 128, 4th-gen Sienna: opendbc/car/toyota/starview_stalk.py reads its position,
+card writes STALK_PATH): on its first click (INT) Auto is on, whatever the tablet says - unless the tablet's mode was
+picked after the stalk went there: the last one touched wins. There the van also wipes on its own timer; Auto counts
+those wipes and adds what the rain needs beyond them. On LO / HI the van wipes and Auto keeps out until the stalk
+leaves. OFF, or no stalk position known: the tablet's mode, as before.
 The widget reads /dev/shm/starview_wipers.json (status, once a second and on every change) through starviewd. Logs:
 /data/starview/wipers/ (one line a second, no GPS, no pictures).
 
@@ -35,6 +40,9 @@ SETTINGS_PATH = "/data/starview/auto_wipers.json"
 STATUS_PATH = "/dev/shm/starview_wipers.json"
 WIPER_REQUEST = "/dev/shm/starview_wiper_request"   # card's car_doors.py reads these two
 WIPER_RESULT = "/dev/shm/starview_wiper_result"
+STALK_PATH = "/dev/shm/starview_wiper_stalk"        # card's car_doors.py: the stalk's position (patch 128)
+PICK_PATH = "/dev/shm/starview_wiper_pick"          # when the tablet last picked a mode (starviewd)
+STALK_AUTO, STALK_RUNS = "int", ("lo", "hi")       # the first click = Auto; the van wipes nonstop
 MODES = ("off", "watch", "auto")
 LOG_DIR = "/data/starview/wipers"
 LOG_CAP_BYTES = 30 * 1024 * 1024
@@ -94,14 +102,49 @@ def save_settings(new: dict, path: str | None = None) -> dict:
   return out
 
 
-def mode(path: str | None = None, settings_path: str | None = None) -> str:
+def mode_picked(path: str | None = None) -> None:
+  """The tablet picked a mode: it counts against the stalk until the stalk moves. RAM only, on the monotonic clock like
+  the stalk's own time, so a clock set mid-drive changes nothing and a reboot forgets it."""
+  _write_status({"t": time.monotonic()}, path or PICK_PATH)
+
+
+def _picked_at(path: str | None = None) -> float:
+  try:
+    with open(path or PICK_PATH) as f:
+      return float(json.load(f)["t"])
+  except (OSError, ValueError, KeyError, TypeError):
+    return -math.inf
+
+
+def read_stalk(path: str | None = None) -> tuple[str | None, float]:
+  """(the wiper stalk's position, when it got there on the monotonic clock), (None, 0) when it isn't known."""
+  try:
+    with open(path or STALK_PATH) as f:
+      s = json.load(f)
+    pos, when = s["pos"], float(s["at"])
+  except (OSError, ValueError, KeyError, TypeError):
+    return None, 0.0
+  return (pos, when) if pos in ("off", STALK_AUTO, *STALK_RUNS) else (None, 0.0)
+
+
+def effective(settings: dict, stalk: tuple[str | None, float], picked: float = -math.inf) -> dict:
+  """The settings as they apply with the stalk where it is: Auto on its first click, unless the tablet's mode was
+  picked since; `stalk` in it says where the stalk is."""
+  pos, when = stalk
+  out = dict(settings, stalk=pos)
+  if pos == STALK_AUTO and picked <= when:
+    out["mode"] = "auto"
+  return out
+
+
+def mode(path: str | None = None, settings_path: str | None = None, stalk_path: str | None = None) -> str:
   try:
     with open(path or MODE_PATH) as f:
       if f.read().strip() == "off":
         return "off"
   except OSError:
     pass
-  return load_settings(settings_path)["mode"]
+  return effective(load_settings(settings_path), read_stalk(stalk_path), _picked_at())["mode"]
 
 
 def read_status(path: str | None = None, max_age: float = 3.0) -> dict | None:
@@ -443,6 +486,9 @@ class Controller:
   - the stalk (a wipe the comma didn't ask for, both its passes seen): hands off until BACKOFF_S after the driver's
     last wipe, then at least the driver's pace - their gap between wipes, or with a single wipe the time since ours.
     A short run (a washer's three wipes and the drip wipe) teaches nothing.
+  - the stalk's position, when the car tells it (patch 128, settings["stalk"]): on LO / HI hands off for as long as it
+    is there, and BACKOFF_S more when he turns it OFF from there; turned to its first click, Auto goes on at once - with no rate known yet as after one wipe by the driver
+    (every ~20 s) - and the van's own timer wipes there are nobody's: they clear the glass like ours do (van_wipe).
   - the car refusing: hands off REFUSED_S; card busy (a door): asked again after RETRY_S. A rear wipe every `rear`
     front wipes."""
   NAMES = ("idle", "single", "single", "single", "single", "lo", "hi")
@@ -468,6 +514,7 @@ class Controller:
   WASHER_S = 7.0           # the driver's wipes spanning less than this: maybe the washer, nothing learned
   STILL_MPS = 0.3
   WIPES_PER_BLOCK = {5: 7, 6: 10}
+  NEW_GAP_S = 20.0         # rain he knows of and the glass hasn't shown yet: a wipe this far apart
 
   def __init__(self, send, rate: float | None = None):
     self.send = send
@@ -489,6 +536,26 @@ class Controller:
     self.level = 0
     self.interval = None
     self.still_since = None
+    self.stalk = None          # where the wiper stalk is, if the car tells
+
+  # --- the stalk's position (patch 128) --------------------------------------------------------------------------
+  def stalk_at(self, pos: str | None, t: float, v_ego: float | None, settings: dict) -> None:
+    was, self.stalk = self.stalk, pos
+    if pos in STALK_RUNS:
+      self.driver = []         # the van runs them: nothing to time
+      self._back_off(t, self.RETRY_S, "stalk")
+    elif pos == "off" and was in STALK_RUNS:
+      self._back_off(t, self.BACKOFF_S, "stalk")            # he turned them off: not right back on
+    elif pos == STALK_AUTO and was != STALK_AUTO:
+      if self.backoff_why == "stalk":
+        self.backoff_until = min(self.backoff_until, t)     # he put it on Auto: no waiting
+      self.driver = []
+      if self.rate is None:
+        self._learn(self.target(settings, False) / (self.NEW_GAP_S * self.speed_factor(v_ego, settings)), t, up_only=True)
+
+  def van_wipe(self, t: float) -> None:
+    """A wipe the van makes with the stalk on: the glass is clear, count from here."""
+    self.last_wipe = t if self.last_wipe is None else max(self.last_wipe, t)
 
   # --- what the camera saw ---------------------------------------------------------------------------------------
   def seen_wipe(self, t: float) -> bool:
@@ -548,7 +615,7 @@ class Controller:
     if len(times) > 1:
       gap = float(np.median(np.diff(times)))
     else:
-      gap = min(20.0, max(3.0, times[0] - self.last_wipe)) if self.last_wipe is not None and self.rate else 20.0
+      gap = min(20.0, max(3.0, times[0] - self.last_wipe)) if self.last_wipe is not None and self.rate else self.NEW_GAP_S
     self._learn(self.target(settings, False) / (gap * self.speed_factor(v_ego, settings)), t, up_only=True)
 
   # --- settings --------------------------------------------------------------------------------------------------
@@ -796,6 +863,7 @@ class Watcher:
     wall = wall if wall is not None else t
     cfg = self.settings()
     self.auto = cfg.get("mode") == "auto"
+    self.control.stalk_at(cfg.get("stalk"), t, v_ego, cfg)
     event = self.blade.feed(t, region_means(y_blade))
     self.drops.blade(event)
     if event == "wipe":
@@ -806,7 +874,9 @@ class Watcher:
       self._event({"ev": "wipe", "t": _r(wall - ago, 2), "v": _r(v_ego, 2)})
     if self.candidate is not None:
       if self.blade.paired(self.candidate):
-        if self.control.seen_wipe(self.candidate):
+        if cfg.get("stalk") in (STALK_AUTO, *STALK_RUNS):
+          self.control.van_wipe(self.candidate)
+        elif self.control.seen_wipe(self.candidate):
           self._event({"ev": "stalk", "t": _r(wall - (t - self.candidate), 2), "v": _r(v_ego, 2)})
         self.candidate = None
       elif t - self.candidate > BladeWatch.PAIR_S[1] + 0.5:
@@ -831,7 +901,7 @@ class Watcher:
                    "steady": _r(self.drops.steady, 2), "corr": _r(self.drops.corr, 3), "mv": self.drops.moves,
                    "rate": _r(self.control.rate, 4), "iv": _r(self.control.interval, 1),
                    "wp": self.wipes_this_second, "wpm": _r(self.blade.per_minute(t), 1), "m": st["m"], "st": st["st"],
-                   "lv": st["lv"]})
+                   "lv": st["lv"], "sp": cfg.get("stalk")})
       self.wipes_this_second = 0
       changed = True
       self._save_rate(t, wall)
@@ -867,25 +937,31 @@ class Watcher:
 
 
 class _Settings:
-  """The widget's settings for the process, re-read at most once a second (one stat())."""
+  """The widget's settings for the process with the stalk's position laid over them, re-read at most twice a second (three
+  stat()s)."""
 
-  def __init__(self, path: str | None = None):
+  def __init__(self, path: str | None = None, stalk_path: str | None = None):
     self.path = path or SETTINGS_PATH
-    self.value = load_settings(self.path)
+    self.stalk_path = stalk_path or STALK_PATH
+    self.value = effective(load_settings(self.path), read_stalk(self.stalk_path), _picked_at())
     self.mtime = None
     self.checked = 0.0
 
+  @staticmethod
+  def _mtime(path: str):
+    try:
+      return os.stat(path).st_mtime_ns
+    except OSError:
+      return None
+
   def __call__(self) -> dict:
     now = time.monotonic()
-    if now - self.checked >= 1.0:
+    if now - self.checked >= 0.5:
       self.checked = now
-      try:
-        m = os.stat(self.path).st_mtime
-      except OSError:
-        m = None
+      m = self._mtime(self.path), self._mtime(self.stalk_path), self._mtime(PICK_PATH)
       if m != self.mtime:
         self.mtime = m
-        self.value = load_settings(self.path)
+        self.value = effective(load_settings(self.path), read_stalk(self.stalk_path), _picked_at())
     return self.value
 
 

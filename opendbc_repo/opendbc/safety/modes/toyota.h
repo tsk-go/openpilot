@@ -17,6 +17,7 @@
 
 #define TOYOTA_COMMON_SECOC_TX_MSGS \
   TOYOTA_BASE_TX_MSGS \
+  TOYOTA_STARVIEW_STALK_TX_MSGS  /* fork: the wiper stalk's read (toyota_starview.h) */ \
   {0x2E4, 0, 8, .check_relay = true}, {0x131, 0, 8, .check_relay = true}, \
   {0x343, 0, 8, .check_relay = false},  /* ACC cancel cmd */ \
 
@@ -600,6 +601,10 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
         toyota_hold_host_ts = microsecond_timer_get();
       }
     }
+  }
+
+  if (msg->addr == 0x7B3U) {  // fork: the wiper stalk's read only (toyota_starview.h)
+    tx &= TOYOTA_STARVIEW_STALK(GET_BYTES_64_LE(msg, 0, 8)) && !relay_malfunction;
   }
 
   if (msg->addr == 0x750U) {
