@@ -13,6 +13,9 @@
     keeps its public half in `allowed_signers` so the commits it signed still check. If the workspace loses the key
     again, make a new one there, the owner adds it on GitHub as a Signing Key, and it replaces this one here and in
     both repos' hooks.
+  - branch `ford-interceptor` only (owner, Dec 25): a third key, "Ford Interceptor chat", `~/.ssh/ford_chat_signing` in
+    the workspace of the owner's Ford chat, fingerprint `SHA256:RcEdSRmyd+HRQA3iPBdue+XDr2qJe1+l67wUHiCsmKM`. It never
+    signs on `testing` or any other branch.
   Set it up once per session (in the chat: skip the `printf` line and use `chat_signing` instead of `claude_signing`):
   ```
   mkdir -p ~/.ssh && chmod 700 ~/.ssh
