@@ -10,6 +10,7 @@ from opendbc.car.ford.stock_cruise import FordStockCruiseButton
 from opendbc.car.ford.values import CAR, DBC, CarControllerParams, FordFlags
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, ford_sign, parser_expiry
+from opendbc.car.ford import starview_interceptor  # fork
 
 ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
@@ -222,6 +223,7 @@ class CarState(CarStateBase):
     if CP.flags & FordFlags.LKA_STEERING:
       pt_messages.append(("Lane_Assist_Data3_FD1", 30))
       cam_messages.append(("LateralMotionControl", 20))
+    cam_messages += starview_interceptor.cam_messages(CP)  # fork
     gps = get_car_gps_config(CP)
     if gps is not None:
       pt_messages += [(name, float("nan")) for name in gps.messages]

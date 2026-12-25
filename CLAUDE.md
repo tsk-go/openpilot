@@ -1805,6 +1805,23 @@ Paths are under `openpilot/` unless noted.
     `test_toyota_starview.py` (every one-bit change of the two frames refused, other buses, other modules, writes, other
     Toyotas). Not yet run on the van.
 
+**The Ford (branch `ford-interceptor` only; started Dec 25 from `testing` `9760c1e5`)**
+F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 25). The owner's 2020 3.3L hybrid has the
+    Explorer's own power steering and ABS software (`L1MC-14D003-AL`, `L1MC-2D053-BJ`, both in upstream's Explorer list);
+    he turned lane centering on in the PSCM (as-built 730-02-02 `0000 FFFF 0039`). The comma is wired to HS-CAN2 at the
+    gateway (comma's developer connector, CAN0 only, nothing on CAN2). `opendbc/car/ford/starview_interceptor.py`: with
+    the Explorer picked, its power steering heard on CAN and neither a message nor a firmware answer from a camera
+    (0x706) or a radar (0x764) -> `radarUnavailable`, the camera's four messages read as never sent (all zeros: off / OK /
+    normal cruise) instead of CAN invalid, and openpilot's gas and brake off whatever Alpha Longitudinal says (this ABS
+    isn't set up for ACC). No flag of ours in CarParams. A real Explorer, any other Ford: unchanged. Hooks: interface.py
+    (an import, `apply` last in `_get_params`), carstate.py (an import, `cam_messages` in `get_can_parsers`). No panda
+    change. The car must be picked by hand (no camera / radar firmware to recognise it by); regular cruise needs Always On
+    Lateral on. Open until a drive is logged: the gear (a car without the shift module or 0x5A is taken for a manual, 20
+    mph minimum), whether the PSCM's U023A (it sets while nothing sends lane messages) lets lane centering back in once
+    openpilot sends, and the empty camera bus (the panda forwards there with nobody to answer). Tests:
+    `opendbc/car/ford/tests/test_starview_interceptor.py` (38; also what openpilot sends through the panda's own Ford
+    safety). Not yet driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

@@ -1,0 +1,242 @@
+"""The Police Interceptor Utility (no windshield camera, no radar) on the Explorer port: starview_interceptor.py."""
+import inspect
+import math
+
+import pytest
+
+from opendbc.can import CANPacker, CANParser
+from opendbc.car import gen_empty_fingerprint, structs
+from opendbc.car.can_definitions import CanData
+from opendbc.car.ford import carstate, interface, starview_interceptor as interceptor
+from opendbc.car.ford.aol import AOL_EXPERIENCE, qualified
+from opendbc.car.ford.interface import CarInterface
+from opendbc.car.ford.values import CAR, FORD_CLASSIC_CARS, FordFlags, FordSafetyFlags
+from opendbc.safety.tests.libsafety import libsafety_py
+
+Ecu = structs.CarParams.Ecu
+CarControl = structs.CarControl
+GearShifter = structs.CarState.GearShifter
+DBC_PT = "ford_lincoln_base_pt"
+LMC, LKA, ACCDATA, ACCDATA_3, IPMA_DATA = 0x3D3, 0x3CA, 0x186, 0x18A, 0x3D8
+
+# what the Ford CarState reads from the car, with rates (Hz) and driving values: 20 m/s, regular cruise on and set, in drive
+PT = {
+  "BrakeSysFeatures": (50, {"Veh_V_ActlBrk": 72., "VehVActlBrk_D_Qf": 3}),
+  "EngVehicleSpThrottle2": (50, {"Veh_V_ActlEng": 72., "VehVActlEng_D_Qf": 3}),
+  "Yaw_Data_FD1": (100, {"VehYaw_W_Actl": 0., "VehYawWActl_D_Qf": 3, "VehRolWActl_D_Qf": 3}),
+  "DesiredTorqBrk": (50, {"VehStop_D_Stat": 0}),
+  "EngVehicleSpThrottle": (100, {"ApedPos_Pc_ActlArb": 0.}),
+  "EngBrakeData": (10, {"BpedDrvAppl_D_Actl": 0, "Veh_V_DsplyCcSet": 45, "CcStat_D_Actl": 5}),
+  "EPAS_INFO": (50, {"EPAS_Failure": 0}),
+  "SteeringPinion_Data": (100, {"StePinComp_An_Est": 0., "StePinCompAnEst_D_Qf": 3}),
+  "Cluster_Info1_FD1": (10, {"AccEnbl_B_RqDrv": 0}),  # regular cruise
+  "INSTRUMENT_PANEL": (1, {"METRIC_UNITS": 0}),
+  "PowertrainData_10": (10, {"TrnRng_D_Rq": 3}),
+  "Steering_Data_FD1": (10, {}),
+  "BodyInfo_3_FD1": (2, {}),
+  "RCMStatusMessage2_FD1": (10, {"FirstRowBuckleDriver": 1}),
+}
+
+
+def fw(ecu, address, version=b'', request=b''):
+  return structs.CarParams.CarFw(ecu=ecu, address=address, fwVersion=version, request=[request], brand='ford')
+
+
+# the owner's van-side answers: power steering and ABS only, lane centering on in 730-02-02
+PSCM_BLOCK_2 = bytes.fromhex("ffffff00ff0000ffff00" + "00" * 14)
+INTERCEPTOR_FW = [
+  fw(Ecu.eps, 0x730, b'L1MC-14D003-AL' + b'\x00' * 10), fw(Ecu.abs, 0x760, b'L1MC-2D053-BJ' + b'\x00' * 11),
+  fw(Ecu.eps, 0x730, PSCM_BLOCK_2, b'\x22\xDE\x01'),
+]
+EXPLORER_FW = INTERCEPTOR_FW + [fw(Ecu.fwdCamera, 0x706), fw(Ecu.fwdRadar, 0x764)]
+
+
+def finger(*extra, gear=True):
+  ret = gen_empty_fingerprint()
+  packer = CANPacker(DBC_PT)
+  car = {packer.make_can_msg(name, 0, {})[0]: 8 for name in PT}
+  if gear:
+    car[0x5A] = 8  # Gear_Shift_by_Wire_FD1
+  ret[0].update(car)
+  # with the relay closed the camera side hears the same bus
+  ret[2].update(car)
+  for addr in extra:
+    ret[0][addr] = ret[2][addr] = 8
+  return ret
+
+
+def params(candidate=CAR.FORD_EXPLORER_MK6, fingerprint=None, car_fw=INTERCEPTOR_FW, alpha_long=False):
+  return CarInterface.get_params(candidate, finger() if fingerprint is None else fingerprint, car_fw, alpha_long, False, False)
+
+
+class Car:
+  """100 Hz of the car's own bus, nothing on the camera side."""
+
+  def __init__(self, cp, drop=()):
+    self.CI, self.packer, self.frame, self.drop = CarInterface(cp), CANPacker(DBC_PT), 0, drop
+    self.values = {name: dict(values) for name, (_, values) in PT.items()}
+
+  def tick(self):
+    now = self.frame * 10_000_000 + 1
+    msgs = [self.packer.make_can_msg(name, 0, self.values[name]) for name, (hz, _) in PT.items()
+            if name not in self.drop and self.frame % (100 // hz) == 0]
+    self.frame += 1
+    self.msgs = [CanData(*msg) for msg in msgs]
+    return now, self.CI.update([(now, self.msgs)])
+
+  def run(self, seconds):
+    for _ in range(int(seconds * 100)):
+      now, cs = self.tick()
+    return now, cs
+
+
+def test_the_interceptor_is_steering_only_without_radar():
+  cp = params()
+  assert cp.radarUnavailable and not cp.dashcamOnly
+  assert not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable
+  assert cp.pcmCruise and cp.safetyConfigs[-1].safetyParam == 0
+  assert interceptor.selected(cp)
+
+
+def test_alpha_longitudinal_never_turns_its_gas_and_brake_on():
+  assert params(car_fw=EXPLORER_FW, fingerprint=finger(ACCDATA), alpha_long=True).openpilotLongitudinalControl
+  cp = params(alpha_long=True)
+  assert not cp.openpilotLongitudinalControl
+  assert not cp.safetyConfigs[-1].safetyParam & FordSafetyFlags.LONG_CONTROL
+
+
+def test_lane_centering_off_in_the_power_steering_still_locks_it_out():
+  off = INTERCEPTOR_FW[:2] + [fw(Ecu.eps, 0x730, bytes.fromhex("ffffff00ff") + bytes(19), b'\x22\xDE\x01')]
+  assert params(car_fw=off).dashcamOnly
+
+
+@pytest.mark.parametrize('name, kwargs', [
+  ('camera messages', {'fingerprint': finger(*interceptor.CAMERA_ADDRS)}),
+  *((f'only {addr:#x}', {'fingerprint': finger(addr)}) for addr in sorted(interceptor.CAMERA_ADDRS)),
+  ('camera and radar answer', {'car_fw': EXPLORER_FW}),
+  ('camera answers', {'car_fw': INTERCEPTOR_FW + [fw(Ecu.fwdCamera, 0x706)]}),
+  ('radar answers', {'car_fw': INTERCEPTOR_FW + [fw(Ecu.fwdRadar, 0x764)]}),
+  ('no CAN heard yet', {'fingerprint': gen_empty_fingerprint()}),
+])
+@pytest.mark.parametrize('alpha_long', (False, True))
+def test_a_real_explorer_is_left_as_it_was(name, kwargs, alpha_long, monkeypatch):
+  cp = params(alpha_long=alpha_long, **kwargs)
+  monkeypatch.setattr(interceptor, 'apply', lambda *_: None)
+  assert cp.to_dict() == params(alpha_long=alpha_long, **kwargs).to_dict(), name
+  assert not cp.radarUnavailable and interceptor.cam_messages(cp) == []
+
+
+def test_other_fords_are_left_alone(monkeypatch):
+  before = {car: params(car) for car in CAR}
+  monkeypatch.setattr(interceptor, 'apply', lambda *_: None)
+  for car in CAR:
+    if car != CAR.FORD_EXPLORER_MK6:
+      assert before[car].to_dict() == params(car).to_dict(), car
+      assert interceptor.cam_messages(before[car]) == []
+
+
+def test_can_is_valid_with_nothing_on_the_camera_side():
+  cp = params()
+  _, cs = Car(cp).run(3)
+  assert cs.canValid and not cs.canTimeout
+  assert not (cs.accFaulted or cs.stockFcw or cs.stockAeb or cs.steerFaultTemporary or cs.steerFaultPermanent)
+  assert cs.cruiseState.available and cs.cruiseState.enabled and cs.cruiseState.nonAdaptive
+  assert cs.vEgo == pytest.approx(20., abs=.1) and cs.gearShifter == GearShifter.drive
+
+
+def test_without_ours_it_would_never_be_valid():
+  # what it is for: the same car as a plain Explorer
+  cp = params(fingerprint=gen_empty_fingerprint())
+  cp.transmissionType = structs.CarParams.TransmissionType.automatic
+  assert not cp.radarUnavailable
+  assert not Car(cp).run(3)[1].canValid
+
+
+@pytest.mark.parametrize('lost', ('BrakeSysFeatures', 'EPAS_INFO', 'SteeringPinion_Data', 'Yaw_Data_FD1'))
+def test_the_cars_own_messages_are_still_required(lost):
+  assert not Car(params(), drop=(lost,)).run(3)[1].canValid
+
+
+def test_the_radar_reader_is_quiet_and_without_errors():
+  RI = CarInterface.RadarInterface(params())
+  updates = [ret for _ in range(20) if (ret := RI.update([(0, [])])) is not None]
+  assert updates and all(not ret.points and not ret.errors.canError for ret in updates)
+
+
+def test_always_on_lateral_and_regular_cruise():
+  cp = params()
+  assert cp.carFingerprint in FORD_CLASSIC_CARS and not int(cp.flags) & ~int(FordFlags.HAS_BSM)
+  assert qualified(cp)
+  cp.alternativeExperience = AOL_EXPERIENCE
+  assert qualified(cp, marked_only=True)
+
+
+def drive(cp, lat_active, seconds=2., curvature=0.):
+  """What openpilot sends, each frame through the panda's own Ford safety with only the car's bus heard."""
+  car, sent, refused = Car(cp), [], []
+  safety = libsafety_py.libsafety
+  safety.set_safety_hooks(structs.CarParams.SafetyModel.ford, cp.safetyConfigs[-1].safetyParam)
+  safety.init_tests()
+  for i in range(int(seconds * 100)):
+    safety.set_timer(i * 10_000)
+    now, _ = car.tick()
+    for msg in car.msgs:
+      safety.safety_rx_hook(libsafety_py.make_CANPacket(msg.address, msg.src, msg.dat))
+    CC = CarControl()
+    CC.enabled = CC.latActive = lat_active and i > 100
+    CC.actuators.curvature = curvature if CC.latActive else 0.
+    safety.set_controls_allowed(CC.latActive)
+    for addr, dat, bus in car.CI.apply(CC.as_reader(), now)[1]:
+      sent.append((i, addr, dat, bus))
+      if not safety.safety_tx_hook(libsafety_py.make_CANPacket(addr, bus, dat)):
+        refused.append((i, hex(addr), dat.hex()))
+  assert safety.safety_config_valid()
+  return sent, refused
+
+
+def decode(name, frames):
+  parser = CANParser(DBC_PT, [(name, math.nan)], 0)
+  out = []
+  for i, addr, dat, _ in frames:
+    parser.update([(i * 10_000_000 + 1, [CanData(addr, dat, 0)])])
+    out.append(dict(parser.vl[name]))
+  return out
+
+
+def test_idle_lane_messages_go_out_all_the_time():
+  # the power steering logs "lost communication with image processing module" without them
+  sent, refused = drive(params(), lat_active=False)
+  assert not refused
+  by_addr = {addr: [f for f in sent if f[1] == addr] for addr in {f[1] for f in sent}}
+  assert len(by_addr[LMC]) == pytest.approx(40, abs=1) and len(by_addr[LKA]) == pytest.approx(67, abs=1)
+  assert {bus for _, _, _, bus in sent} == {0}
+  assert all(values["LatCtl_D_Rq"] == 0 for values in decode("LateralMotionControl", by_addr[LMC]))
+  assert ACCDATA not in by_addr
+
+
+def test_steering_goes_out_and_the_panda_takes_it():
+  sent, refused = drive(params(), lat_active=True, curvature=.0005)
+  assert not refused
+  lateral = decode("LateralMotionControl", [f for f in sent if f[1] == LMC and f[0] > 110])
+  assert lateral and all(values["LatCtl_D_Rq"] == 1 for values in lateral)
+  assert ACCDATA not in {f[1] for f in sent}
+
+
+def test_the_cluster_is_told_nothing_is_wrong():
+  sent, _ = drive(params(), lat_active=False)
+  acc = decode("ACCDATA_3", [f for f in sent if f[1] == ACCDATA_3])[-1]
+  ipma = decode("IPMA_Data", [f for f in sent if f[1] == IPMA_DATA])[-1]
+  assert acc["AccMemEnbl_B_RqDrv"] == 0  # Normal_Cruise
+  assert not any(acc[s] for s in ("FcwVisblWarn_B_Rq", "FcwAudioWarn_B_Rq", "AccWarn_D_Dsply", "TjaWarn_D_Rq", "CadsRadrBlck_B_Actl"))
+  assert not any(ipma[s] for s in ("LaDenyStats_B_Dsply", "CamraStats_D_Dsply", "DasWarn_D_Dsply", "AhbHiBeam_D_Rq"))
+
+
+def test_the_hooks_are_in_place():
+  # after a sync: upstream's lines as they are, ours back beside them
+  source = inspect.getsource(interface.CarInterface._get_params).rstrip().splitlines()
+  assert source[-2:] == ["    starview_interceptor.apply(ret, fingerprint, car_fw)  # fork", "    return ret"]
+  parsers = inspect.getsource(carstate.CarState.get_can_parsers)
+  assert parsers.count("cam_messages += starview_interceptor.cam_messages(CP)  # fork") == 1
+  assert parsers.index("starview_interceptor") < parsers.index("CANParser(dbc_name, cam_messages")
+  reads = {line.split('cp_cam.vl["')[1].split('"')[0] for line in inspect.getsource(carstate.CarState.update).splitlines() if 'cp_cam.vl["' in line}
+  assert reads - {"LateralMotionControl", "Traffic_RecognitnData"} == set(interceptor.CAMERA_MESSAGES)
