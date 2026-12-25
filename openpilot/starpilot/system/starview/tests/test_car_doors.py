@@ -32,7 +32,7 @@ class FakeLocks:
 
 @pytest.fixture
 def files(tmp_path, monkeypatch):
-  for name in ("DOOR_REQUEST", "DOOR_RESULT", "WIPER_REQUEST", "WIPER_RESULT", "DRIVER_DOOR", "LOCKS"):
+  for name in ("DOOR_REQUEST", "DOOR_RESULT", "WIPER_REQUEST", "WIPER_RESULT", "DRIVER_DOOR", "LOCKS", "WIPER_STALK"):
     monkeypatch.setattr(car_doors, name, str(tmp_path / name.lower()))
   return tmp_path
 

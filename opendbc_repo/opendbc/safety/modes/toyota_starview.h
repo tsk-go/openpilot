@@ -43,6 +43,15 @@
    ((payload) == 0x0000001B10220340ULL) || ((payload) == 0x0000001C10220340ULL) || \
    ((payload) == 0x0000001E10220340ULL))
 
+// The wiper stalk's position (fork patch 128): the 4th-gen Sienna's steering angle sensor (0x7B3) answers UDS 22 1001 with
+// it, in two frames. Exactly the read and the "go on" after its first frame (flow control), both only ever read: allowed
+// whenever the relay is fine, moving or not, like the lock-state reads. Only the SecOC Toyotas' lists carry the address.
+#define TOYOTA_STARVIEW_STALK_TX_MSGS \
+  {0x7B3, 0, 8, .check_relay = false},
+#define TOYOTA_STARVIEW_STALK(payload) \
+  (((payload) == 0x0000000001102203ULL) ||  /* 03 22 10 01: read 1001 */ \
+   ((payload) == 0x0000000000000030ULL))    /* 30 00 00: send the rest */
+
 // The 4th-gen Sienna's EPS (8965B4509100) was flashed with both LKA caps raised from 1500, to 2000 and then to 2250
 // (Dec 13, 2026); its over-limit fault still fires, at 2250. The panda can't tell the Sienna from the other SecOC
 // Toyotas (RAV4 Prime, Yaris) by the safety param, and a new alternative-experience bit would end Always On Lateral

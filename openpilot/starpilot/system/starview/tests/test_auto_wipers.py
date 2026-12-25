@@ -52,7 +52,8 @@ def feed_blade(means):
 
 @pytest.fixture(autouse=True)
 def paths(tmp_path, monkeypatch):
-  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH", "WIPER_REQUEST", "WIPER_RESULT", "STATE_PATH"):
+  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH", "WIPER_REQUEST", "WIPER_RESULT", "STATE_PATH",
+               "STALK_PATH", "PICK_PATH"):
     monkeypatch.setattr(aw, name, str(tmp_path / name.lower()))
   monkeypatch.setattr(aw, "LOG_DIR", str(tmp_path / "wipers"))
   return tmp_path

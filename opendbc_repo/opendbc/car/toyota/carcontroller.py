@@ -598,6 +598,7 @@ class CarController(CarControllerBase):
     if door_command is not None:
       from opendbc.car import CanData
       can_sends.append(CanData(0x750, door_command, 0))
+    can_sends.extend(self.door_locks.stalk.update(CS.out))  # fork: the wiper stalk's position (starview_stalk.py)
 
     new_actuators = actuators.as_builder()
     new_actuators.torque = apply_torque / self.params.STEER_MAX

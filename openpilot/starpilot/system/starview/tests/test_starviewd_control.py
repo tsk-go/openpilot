@@ -501,7 +501,7 @@ def test_auto_wipers_widget_settings_and_status(tmp_path, monkeypatch):
   import json
   import time as tm
   from openpilot.starpilot.system.starview import auto_wipers
-  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH"):
+  for name in ("MODE_PATH", "SETTINGS_PATH", "STATUS_PATH", "STALK_PATH", "PICK_PATH"):
     monkeypatch.setattr(auto_wipers, name, str(tmp_path / name.lower()))
   from types import SimpleNamespace
   hub = make_hub(onroad=True, started=True)

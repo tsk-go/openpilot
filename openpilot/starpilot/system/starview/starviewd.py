@@ -1702,6 +1702,8 @@ class Hub:
     if op == "set":
       try:
         settings = auto_wipers.save_settings({k: v for k, v in req.items() if k not in ("action", "op")})
+        if req.get("mode") in auto_wipers.MODES:
+          auto_wipers.mode_picked()      # the last one touched wins, the tablet or the wiper stalk (patch 128)
       except (ValueError, OSError) as e:
         return {"ok": False, "error": str(e)}
     elif op == "status":

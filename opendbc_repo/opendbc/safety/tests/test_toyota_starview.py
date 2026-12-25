@@ -1,6 +1,7 @@
 """StarView's door frames in the Toyota safety (modes/toyota_starview.h, fork patches 46-49 and 53): the start frames
 behind upstream's stationary gate, the hand-back and lock-state read frames always (relay fine), nothing else. The
-wipers' frames (patch 97) - the extended session and front Lo / Hi / rear on - moving or not (relay fine). Moved
+wipers' frames (patch 97) - the extended session and front Lo / Hi / rear on - moving or not (relay fine). The wiper
+stalk's read (patch 128) - two exact frames to 0x7B3, SecOC Toyotas only - the same. Moved
 here from test_toyota.py's TestToyotaSafetyBase so upstream's file stays as it is; they run on every Toyota safety
 variant test_toyota.py runs (as they did there), and only ours - upstream's own run in test_toyota.py.
 
@@ -102,6 +103,43 @@ class StarViewDoorFrames:
       self.assertFalse(self._tx(self._body_command(data)))
     self.safety.set_relay_malfunction(True)
     self.assertFalse(self._tx(self._body_command(self.UDS_DOOR_RETURN[0])))
+    self.safety.set_relay_malfunction(False)
+
+
+  # the wiper stalk (patch 128): read 1001, and "go on" after the answer's first frame
+  STALK_FRAMES = (b"\x03\x22\x10\x01\x00\x00\x00\x00", b"\x30\x00\x00\x00\x00\x00\x00\x00")
+
+  def test_wiper_stalk_read_moving_or_not_and_nothing_else(self):
+    secoc = bool(self.SAFETY_PARAM & ToyotaSafetyFlags.SECOC)
+
+    def tx(data, bus=0, addr=0x7B3):
+      return self._tx(common.make_msg(bus, addr, dat=data))
+
+    self.safety.set_timer(1_000_000)
+    for moving in (False, True):
+      if moving:
+        self._body_required_rx()
+        self.assertTrue(self._rx(self._speed_msg(25)))
+        self.assertTrue(self._rx(self._user_gas_msg(1)))
+      for data in self.STALK_FRAMES:
+        self.assertEqual(tx(data), secoc)
+        for bus in (1, 2):
+          self.assertFalse(tx(data, bus))
+        for bit in range(64):                        # one bit off is another request: never
+          changed = bytearray(data)
+          changed[bit // 8] ^= 1 << (bit % 8)
+          self.assertFalse(tx(bytes(changed)))
+        self.assertFalse(tx(data[:7]))
+    # writes, sessions, resets, clearing codes, calibration, other reads, tester present
+    for data in ("0210030000000000", "0211010000000000", "0414ffffff000000", "042e100100000000", "0631010000000000",
+                 "062f100103018000", "0322100200000000", "0322f19000000000", "023e000000000000", "0000000000000000"):
+      self.assertFalse(tx(bytes.fromhex(data)))
+    for addr in (0x7B0, 0x7B2, 0x7B4, 0x7BB, 0x7A1):  # brakes, neighbours, the reply, the EPS
+      for data in self.STALK_FRAMES:
+        self.assertFalse(tx(data, addr=addr))
+    self.safety.set_relay_malfunction(True)
+    for data in self.STALK_FRAMES:
+      self.assertFalse(tx(data))
     self.safety.set_relay_malfunction(False)
 
 
