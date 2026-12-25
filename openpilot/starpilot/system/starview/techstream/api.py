@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.system.starview.techstream import active_tests, catalog, coding, customization, dtc, live_data
+from openpilot.starpilot.system.starview.techstream import active_tests, car_gate, catalog, coding, customization, dtc, live_data
 from openpilot.starpilot.system.starview.techstream.backups import BackupStore
 from openpilot.starpilot.system.starview.techstream.link import EcuRejectedError, MalformedResponseError, NoResponseError
 from openpilot.starpilot.system.starview.techstream.session import DiagSession, SessionError
@@ -44,8 +44,9 @@ def open_panda_link():
     raise
 
 
-def create(is_offroad: Callable[[], bool], is_parked: Callable[[], bool]) -> "TechStreamApi":
-  session = DiagSession(open_link=open_panda_link, pandad_running=pandad_running, is_offroad=is_offroad, is_parked=is_parked)
+def create(is_offroad: Callable[[], bool], is_parked: Callable[[], bool], car_params: Callable[[], object]) -> "TechStreamApi":
+  session = DiagSession(open_link=open_panda_link, pandad_running=pandad_running, is_offroad=is_offroad, is_parked=is_parked,
+                        car_refusal=lambda: car_gate.refusal(car_params()))
   session.reset_on_startup()
   return TechStreamApi(session, BACKUP_DIR)
 

@@ -40,7 +40,8 @@ class DiagSession:
                is_offroad: Callable[[], bool], is_parked: Callable[[], bool],
                clock: Callable[[], float] = time.time,  # noqa: TID251  lastActivity is unix seconds
                sleep: Callable[[float], None] = time.sleep, idle_timeout_s: float = 900,
-               pandad_stop_timeout_s: float = 15, flag_path: str = DIAG_FLAG):
+               pandad_stop_timeout_s: float = 15, flag_path: str = DIAG_FLAG,
+               car_refusal: Callable[[], str] = lambda: ""):
     self._open_link = open_link
     self._pandad_running = pandad_running
     self._is_offroad = is_offroad
@@ -50,6 +51,7 @@ class DiagSession:
     self.idle_timeout_s = idle_timeout_s
     self.pandad_stop_timeout_s = pandad_stop_timeout_s
     self.flag_path = flag_path
+    self._car_refusal = car_refusal    # why this car may not be opened, "" = it may (car_gate.py)
     self._lock = threading.RLock()
     self._state = "idle"
     self._error = ""
@@ -90,6 +92,9 @@ class DiagSession:
     with self._lock:
       if self._state == "active":
         return
+      refused = self._car_refusal()
+      if refused:                      # not a Toyota: pandad isn't stopped and the panda isn't opened
+        raise self._fail(409, refused)
       if not self._is_offroad() and not self._is_parked():
         raise self._fail(409, "The car is driving: turn it off, or put it in Park and stop, then enter diagnostic mode")
       self._state, self._error = "entering", ""

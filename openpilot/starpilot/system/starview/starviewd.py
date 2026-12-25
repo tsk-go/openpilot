@@ -3614,7 +3614,8 @@ def techstream_api(app):
   if ts is None:
     from openpilot.starpilot.system.starview.techstream import api as ts_api
     hub = app["hub"]
-    ts = ts_api.create(is_offroad=lambda: Params().get_bool("IsOffroad"), is_parked=lambda: techstream_parked(hub))
+    ts = ts_api.create(is_offroad=lambda: Params().get_bool("IsOffroad"), is_parked=lambda: techstream_parked(hub),
+                       car_params=hub.car_params)    # a Toyota only (techstream/car_gate.py)
     stop = threading.Event()
     threading.Thread(target=ts.watchdog, args=(stop,), name="techstream-watchdog", daemon=True).start()
     import atexit

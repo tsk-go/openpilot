@@ -1821,6 +1821,17 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     openpilot sends, and the empty camera bus (the panda forwards there with nobody to answer). Tests:
     `opendbc/car/ford/tests/test_starview_interceptor.py` (38; also what openpilot sends through the panda's own Ford
     safety). Not yet driven.
+F2. TechStream only in a Toyota (Dec 25; owner: "Check on my comments if it doesn't interfere with the ford", then "Yes" to
+    this). Checked against upstream `802edc898c`: nothing else of the fork reaches the Ford by itself - the steering
+    limit, the low-speed ramp, Low Speed Smoothing and turn_curve / hold / finish / lead are the 4th-gen Sienna's only,
+    the doors, wipers and lock reads live in the Toyota controller, and the lane change logic without a tablet is
+    upstream's; only turn_pullaway (patch 111) acts on every car, with Automatic Turn Initiation on. But TechStream could
+    be opened in the Ford, and the Sienna catalog's 0x730 (power steering) is the Ford's PSCM: a clear or a write would
+    land there. `techstream/car_gate.py` `refusal`: DiagSession.enter asks it first, so pandad isn't stopped and the panda
+    isn't opened unless this start's CarParams (cleared at every start, never CarParamsPersistent) names a Toyota - no
+    CarParams yet: "Turn the car on once" -, and not with a Toyota picked by hand while a firmware answer has Ford's part
+    number form. So after a restart with the car off TechStream waits for the car to have been on once, in the Sienna too.
+    No app change (the page shows the reason). Tests: `techstream/tests/test_car_gate.py` (11).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

@@ -119,7 +119,8 @@ class TestCreate:
     monkeypatch.setattr(api, "DiagSession", functools.partial(DiagSession, flag_path=str(flag)))
     monkeypatch.setattr(api, "BACKUP_DIR", str(tmp_path / "backups"))
     is_offroad, is_parked = (lambda: False), (lambda: False)
-    created = api.create(is_offroad, is_parked)
+    sienna = types.SimpleNamespace(brand="toyota", carFingerprint="TOYOTA_SIENNA_4TH_GEN", carFw=[])
+    created = api.create(is_offroad, is_parked, lambda: sienna)
     assert isinstance(created, api.TechStreamApi)
     assert not flag.exists()                 # reset_on_startup
     assert created.session._is_offroad is is_offroad and created.session._is_parked is is_parked
