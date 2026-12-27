@@ -9,6 +9,7 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from .context.runtime import SOURCE_LAG, Context
 from .heads.head import Head
 from .plan_view import PlanView, head_views
+from .vision.sidenet import SideNet, side_weights
 from .vision.taps import WIDTH, unpack
 
 MIN_ACCEL = -3.5
@@ -98,7 +99,7 @@ def decode_plan(row):
 
 
 class ParallaxRunner:
-  """A single replay stream. Use measured speed, right-positive curvature and current switch states."""
+  """A single replay stream. Use measured speed (negative in reverse), right-positive curvature and current switch states."""
 
   def __init__(self, context=None, heads=None):
     self.context = Context() if context is None else context
@@ -110,9 +111,16 @@ class ParallaxRunner:
     self.last_reverse = None  # the last forecast's Forecast.reverse, held with the controls
     self.last_scene = None  # the last forecast's Forecast.scene, held with the controls
     self.held = 0
+    # the newest slot's own side net, for weights with one: in this thread here, in a process of its own in modeld (sidenet.SideProcess)
+    self.side_net = SideNet(side_weights(self.heads.params)) if getattr(self.heads, 'has_side_net', False) else None
+    self.cabin_net = None  # the net on the driver camera's windows, a process of its own: modeld sets it (sidenet.CabinProcess)
+    self.kept_row = None  # the Big row of the last frame, not in the context yet (finish_later)
+    self.kept_error = None  # what went wrong with it in finish_ahead, for begin()
+    self.nav = None  # the map input of the next forecast (navinput.encode), None = no map; modeld sets it on every frame
 
   def reset(self):
     self.context.reset()
+    self.kept_row = self.kept_error = None
     self.last_action = None
     self.last_plan = None
     self.last_distance_plan = None
@@ -145,12 +153,32 @@ class ParallaxRunner:
     """The forecast of this frame before its Big outputs exist (a context with EARLY: V4), for modeld to run during the Big
     wait; finish() or finish_missing() must follow after Big. Equal to step() on the same frames."""
     try:
+      self._finish_kept()
       self._check(speed, curvature, left, right, False)
       inputs = self.context.begin(frame_id, timestamp_ns, speed, curvature, left, right)
       return None if inputs is None else self._forecast(inputs, speed, audio)
     except Exception:
       self.reset()
       raise
+
+  def finish_later(self, output):
+    """finish() for modeld: keep the row, the next begin() (or finish_ahead) adds it first. No forecast reads the row before that, so every number is the
+    same, and the work is done while the GPU runs Big and not after it (a frame over 50 ms makes modeld late)."""
+    self.kept_row = output
+
+  def finish_ahead(self):
+    """The first part of the next begin(), for modeld's second thread: add the kept row. An error is raised in begin()."""
+    try:
+      self._finish_kept()
+    except Exception as e:
+      self.kept_error = e
+
+  def _finish_kept(self):
+    if self.kept_error is not None:
+      raise self.kept_error
+    if self.kept_row is not None:
+      row, self.kept_row = self.kept_row, None
+      self.finish(row)
 
   def finish(self, output):
     """Add this frame's augmented Big row to the context begin() advanced."""
@@ -165,18 +193,6 @@ class ParallaxRunner:
       self.reset()
       raise
 
-  def finish_features(self, grid, early):
-    """Add this frame's own-encoder outputs (N0: grid [32, 256], early [128, 256]; no Big row) to the context begin() advanced."""
-    try:
-      self.context.finish(None, None, grid, early, None)
-    except Exception:
-      self.reset()
-      raise
-
-  def step_features(self, frame_id, timestamp_ns, speed, curvature, left, right, grid, early, *, audio=None):
-    """step() on one frame's own-encoder outputs (N0: no Big row, no lanes or path)"""
-    return self.step(frame_id, timestamp_ns, speed, curvature, left, right, None, None, grid, early, None, audio=audio)
-
   def finish_missing(self):
     """This frame has no Big row: the context holds the last one, as for a skipped frame."""
     try:
@@ -186,16 +202,19 @@ class ParallaxRunner:
       raise
 
   def _check(self, speed, curvature, left, right, prefix):
-    if not np.isfinite([speed, curvature]).all() or speed < 0:
+    if not np.isfinite([speed, curvature]).all():
       raise ValueError('Invalid measured speed or curvature')
     if left not in (0, 1) or right not in (0, 1) or not isinstance(prefix, (bool, np.bool_)):
       raise ValueError('Invalid blinker or history prefix')
 
   def _forecast(self, inputs, speed, audio):
+    speed = max(0., speed)
     # extra inputs go only to a head that reads them; V4 and heads without audio / side weights run as before
     kw = {}
     if audio is not None and getattr(self.heads, 'has_audio', False):
       kw['audio'] = audio
+    if self.nav is not None and getattr(self.heads, 'has_nav', False):
+      kw['nav'] = self.nav
     if getattr(self.heads, 'past', 0) and getattr(self.context, 'past_inputs', None) is not None:
       kw['past'] = self.context.past_inputs   # rich memory: the past grids and their validity
     if getattr(self.heads, 'lamp_hist', 0) and getattr(self.context, 'lamp_inputs', None) is not None:
@@ -203,6 +222,10 @@ class ParallaxRunner:
     if getattr(self.heads, 'side', None) is not None:
       # side view: the tokens prepare_side made for each slot frame (black strips where a slot frame has none)
       kw['side_tokens'], kw['delta'] = self.context.side_inputs
+      if self.side_net is not None:
+        kw['side_answer'] = self.context.side_answer
+      if getattr(self.heads, 'has_cabin', False):
+        kw['cabin'] = self.context.cabin_inputs
       if getattr(self.heads, 'dcam', None) is not None:
         kw['dcam_tokens'] = self.context.dcam_inputs
     prediction = self.heads.predict(*inputs, **kw)
@@ -225,18 +248,46 @@ class ParallaxRunner:
     return Forecast(prediction, acceleration, desired_curvature, should_stop(speed, acceleration),
                     self.context.source_frame, self.context.source_timestamp_ns, plan, blinker, distance_plan, reverse, scene)
 
-  def prepare_side(self, frame_id, strips, encode=True):
+  @property
+  def side_wide(self):
+    """the side net reads a wide picture: prepare_side takes it too (vision/side.py)"""
+    return getattr(self.heads, 'wide', False)
+
+  def prepare_side(self, frame_id, strips, encode=True, wide=None):
     """Store this frame's side strips and encode the pair of the source frame the next step will use (frame_id - SOURCE_LAG),
-    so the encoder runs while the GPU runs Big. Each source frame is encoded once; its tokens stay for as long
-    as it can be a history slot. With encode off or after an error, that frame has no tokens (its slot reads black strips).
+    so the encoder runs while the GPU runs Big. Each source frame is encoded once; its tokens stay for as long as it can be a history slot.
+    With encode off or after an error, that frame has no tokens (its slot reads black strips).
     Heads without a side view ignore this."""
     if getattr(self.heads, 'side', None) is None:
       return
-    self.context.add_strips(frame_id, strips)
+    self.context.add_strips(frame_id, strips, wide)
+    if self.side_net is not None:
+      self.prepare_side_view(frame_id, self.context.wide_pictures(frame_id) if self.side_wide else self.context.side_pictures(frame_id))
     source = int(frame_id) - SOURCE_LAG
     pair = self.context.side_pair(source)
     if encode and pair is not None:
       self.context.add_side_tokens(source, self.heads.side.tokens(pair))
+
+  def prepare_side_view(self, frame_id, job):
+    """Take the side net's answer for the frame before (the source frame of this frame's forecast), with the tokens where its process makes them,
+    and send it this frame: a sidenet.side_job to the process, which cuts the pictures itself, else the pictures."""
+    answer = self.side_net.collect()
+    if answer is not None:
+      source, look, tokens = answer
+      self.context.add_side_answer(source, look)
+      if tokens is not None:
+        self.context.add_side_tokens(source, tokens)
+    if self.side_net.free():
+      self.side_net.enqueue(job, frame_id)
+
+  def prepare_cabin(self, frame_id, job):
+    """Take the answer for the driver camera's windows of the frame before (the source frame of this frame's forecast) and send the job of this frame
+    (sidenet.cabin_job). Without a picture or an answer in time the head goes on without that frame's windows."""
+    answer = self.cabin_net.collect()
+    if answer is not None:
+      self.context.add_cabin_answer(*answer)
+    if self.cabin_net.free():
+      self.cabin_net.enqueue(job, frame_id)
 
   def prepare_driver(self, frame_id, frame, encode=True):
     """Store a resized driver-camera frame [96, 160] and encode the pair of the source frame the next step will use (frame_id - SOURCE_LAG),

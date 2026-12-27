@@ -4,8 +4,10 @@ parts faked, comma's head and context real. comma's own head tests stay in selfd
 import hashlib
 import io
 import json
+import os
 import signal
 import sys
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,9 +21,10 @@ from openpilot.starpilot.system.starview import parallax_mode
 OPENPILOT = Path(__file__).resolve().parents[4]
 PACKAGE = OPENPILOT / "selfdrive/modeld/parallax"
 
-# comma's package as copied from parallax-v3 f57e258 (the head's V4.2.9 files from 2617789f65): parallax_package.json has the first 16 hex of each file's SHA-256;
-# only the tests that need comma's own modeld, UI, schema or Tesla were left out (test_can, test_modeld, test_name,
-# test_plan, test_requests, test_scene, test_side, camera_host, camera_replay)
+# comma's package as copied from its parallax branch at 621b2eada2 (V4.3.1): parallax_package.json has the first 16 hex of
+# each file's SHA-256. Left out: reality/ (the Reality View, a picture for comma's own screen) and the tests that need
+# comma's own modeld, UI, schema or Tesla (test_can, test_early, test_modeld, test_name, test_nav, test_plan, test_requests,
+# test_reverse, test_scene, test_side, camera_host, camera_replay)
 
 
 @pytest.fixture(autouse=True)
@@ -209,10 +212,10 @@ def test_startup_and_load(files, monkeypatch):
   made = []
 
   class Model:
-    def __init__(self, cam_w, cam_h, head, mic, host, root, side=True, aim=0.):
+    def __init__(self, cam_w, cam_h, head, mic, host, root, side=True, aim=0., cabin=True):
       if head == "v3":
         raise RuntimeError("chestnut failed with 3")
-      made.append((cam_w, cam_h, head, mic, root, side, aim))
+      made.append((cam_w, cam_h, head, mic, root, side, aim, cabin))
 
     def warmup(self):
       made.append("warm")
@@ -223,9 +226,9 @@ def test_startup_and_load(files, monkeypatch):
   with pytest.raises(RuntimeError):
     parallax_mode.load(1928, 1208, {})
   assert parallax_mode.state()["load_error"] == "RuntimeError: chestnut failed with 3"
-  parallax_mode.save_settings(head="v4", mic=False, side=False, aim=.2)
+  parallax_mode.save_settings(head="v4", mic=False, side=False, aim=.2, cabin=False)
   assert isinstance(parallax_mode.load(1928, 1208, {}), Model)
-  assert made == [(1928, 1208, "v4", False, parallax_mode.DIR, False, .2), "warm"]
+  assert made == [(1928, 1208, "v4", False, parallax_mode.DIR, False, .2, False), "warm"]
   current = parallax_mode.state()
   assert "starting" not in current and "load_error" not in current and "loaded" in current
 
@@ -291,7 +294,8 @@ def request(owner, row, value, **changes):
 
 def test_galaxy_rows(files, monkeypatch):
   owner = Owner()
-  head, mic, side, aim = parallax_mode.rows(owner, True)
+  head, mic, side, cabin, aim = parallax_mode.rows(owner, True)
+  assert (cabin.key, cabin.value, cabin.choices, cabin.default_value) == (parallax_mode.CABIN_KEY, "On", ("Off", "On"), "On")
   assert (aim.key, aim.value, aim.choices, aim.default_value) == (parallax_mode.AIM_KEY, "Off", ("Off", "0.1 s", "0.2 s", "0.3 s"), "Off")
   assert (side.key, side.value, side.choices, side.default_value) == (parallax_mode.SIDE_KEY, "On", ("Off", "On"), "On")
   assert (head.key, head.label, head.value, head.choices, head.default_value) == (
@@ -304,19 +308,22 @@ def test_galaxy_rows(files, monkeypatch):
   assert parallax_mode.apply(owner, request(owner, head, "V4"))
   assert parallax_mode.apply(owner, request(owner, mic, "Off"))
   assert parallax_mode.apply(owner, request(owner, side, "Off"))
+  assert parallax_mode.settings()["cabin"]
+  assert parallax_mode.apply(owner, request(owner, cabin, "Off"))
   assert not parallax_mode.apply(owner, request(owner, aim, "0.5 s"))
   assert parallax_mode.apply(owner, request(owner, aim, "0.2 s"))
-  assert parallax_mode.settings() == {"head": "v4", "mic": False, "side": False, "aim": .2}
-  head, mic, side, aim = parallax_mode.rows(owner, True)
-  assert head.value == "V4" and mic.value == "Off" and side.value == "Off" and aim.value == "0.2 s"
+  assert parallax_mode.settings() == {"head": "v4", "mic": False, "side": False, "cabin": False, "aim": .2}
+  head, mic, side, cabin, aim = parallax_mode.rows(owner, True)
+  assert head.value == "V4" and mic.value == side.value == cabin.value == "Off" and aim.value == "0.2 s"
   ready(monkeypatch, files)
   assert "Model files ready." in parallax_mode.rows(owner, True)[0].reason
 
 
 def test_galaxy_rows_parked_only(files):
   owner = Owner(parked=False)
-  head, mic, side, aim = parallax_mode.rows(owner, True)
-  assert not head.available and not mic.available and not side.available and not aim.available
+  rows = parallax_mode.rows(owner, True)
+  assert len(rows) == 5 and not any(row.available for row in rows)
+  head = rows[0]
   assert not parallax_mode.apply(owner, request(owner, head, "V4"))
   assert parallax_mode.settings()["head"] == "off"
 
@@ -325,11 +332,12 @@ def test_ssh_commands(files, capsys):
   assert parallax_mode.main(["v4"]) == 0 and parallax_mode.settings()["head"] == "v4"
   assert parallax_mode.main(["mic", "off"]) == 0 and not parallax_mode.settings()["mic"]
   assert parallax_mode.main(["side", "off"]) == 0 and not parallax_mode.settings()["side"]
+  assert parallax_mode.main(["cabin", "off"]) == 0 and not parallax_mode.settings()["cabin"]
   assert parallax_mode.main(["aim", "0.2"]) == 0 and parallax_mode.settings()["aim"] == .2
   assert parallax_mode.main(["aim", "0.7"]) == 2 and parallax_mode.settings()["aim"] == .2
   assert parallax_mode.main(["status"]) == 0
   out = capsys.readouterr().out
-  assert "Parallax: v4, microphone off, side view off, aims ahead 0.2 s" in out and "not downloaded" in out
+  assert "Parallax: v4, microphone off, side view off, side windows off, aims ahead 0.2 s" in out and "not downloaded" in out
   assert parallax_mode.main(["what"]) == 2
 
 
@@ -364,7 +372,8 @@ def test_galaxy_hooks_in_place():
   assert ("      rows.extend(turn_lead.rows(self, configurable))  # fork\n" +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork: comma's Parallax (parallax branch)\n" +
           "      rows.extend(parallax_mode.rows(self, configurable))  # fork\n") in owner
-  assert ('    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_aim"):  # fork\n' +
+  assert ('    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_cabin",  # fork\n' +
+          '               "starview:parallax_aim"):  # fork\n' +
           "      from openpilot.starpilot.system.starview import parallax_mode  # fork\n" +
           "      return parallax_mode.apply(self, request)  # fork\n") in owner
 
@@ -409,8 +418,9 @@ def test_low_speed_smoothing_steps_aside_while_parallax_steers(monkeypatch, file
 # --- the head driving through our glue (comma's head and context real, the eGPU faked) ---
 
 class SM(dict):
-  def __init__(self, v=5., curvature=.002, calibrated=True):
-    car_state = SimpleNamespace(vEgo=v, leftBlinker=False, rightBlinker=False, leftBlindspot=False, rightBlindspot=False)
+  def __init__(self, v=5., curvature=.002, calibrated=True, gear="drive"):
+    car_state = SimpleNamespace(vEgo=v, leftBlinker=False, rightBlinker=False, leftBlindspot=False, rightBlindspot=False,
+                                gearShifter=gear)
     super().__init__(carState=car_state, controlsState=SimpleNamespace(curvature=curvature),
                      extrinsicsCalibration=SimpleNamespace(rpyCalib=[0., .02, 0.]),
                      deviceState=SimpleNamespace(deviceType="tici"), narrowRoadCameraState=SimpleNamespace(sensor="ar0231"),
@@ -439,7 +449,11 @@ def fake_model(monkeypatch, head):
   m = object.__new__(pm.ParallaxModelState)
   m.runner = pm.make_runner(head)
   m.head_name, m.mic = m.runner.heads.name, False
-  m.parallax_row = m.side_strips = m.rpy = m.frame_ctx = m.early = None
+  m.parallax_row = m.side_strips = m.rpy = m.frame_ctx = m.early = m.ahead = m.cabin_focal = None
+  m.run_window = m.launch = m.next_launch = None
+  m.whole_pictures = 0
+  m.views = {k: pm.deque(maxlen=pm.VIEW_FRAMES) for k in ("side_seen", "windows_seen")}
+  monkeypatch.setattr(pm.Ahead, "CORE", min(os.sched_getaffinity(0)))
   m.audio_buffer, m.audio_sock, m.alert_sock, m.audio_msgs, m.audio_t_read, m.audio = AudioBuffer(), None, None, None, 0, None
   m.frames = m.drove = m.skipped = 0
   m.times, m.status_t, m.side_on, m.last_frame_id = [], 0., True, None
@@ -469,9 +483,10 @@ def frame_inputs(desire=None):
           'action_t': np.array([.37651372, .525], np.float32)}
 
 
-def one_frame(m, sm, i, *, publish=True, desire=None):
+def one_frame(m, sm, i, *, publish=True, desire=None, wide_id=None):
   meta = SimpleNamespace(frame_id=i, timestamp_eof=i * 50_000_000, timestamp_sof=i * 50_000_000)
-  parallax_mode.frame(m, sm, meta, meta, True, True)
+  wide_meta = SimpleNamespace(frame_id=i if wide_id is None else wide_id, timestamp_eof=meta.timestamp_eof, timestamp_sof=meta.timestamp_sof)
+  parallax_mode.frame(m, sm, meta, wide_meta, True, True)
   wide = SimpleNamespace(data=np.zeros(1208 * 1928, np.uint8), stride=1928, height=1208, width=1928)
   bufs = {'img': SimpleNamespace(data=np.zeros(16, np.uint8)), 'big_img': wide}
   assert m.run(bufs, {'img': np.eye(3), 'big_img': np.eye(3)}, frame_inputs(desire)) == {"parsed": True}
@@ -600,3 +615,261 @@ def test_aiming_ahead_through_the_glue(monkeypatch, files):
   for i in range(5):
     one_frame(m2, calibrated_off, i)
   assert m2.aim.added == 0.                                            # not driving: nothing kept
+
+
+# --- V4.3.1: nets in processes of their own, the second thread, one launch, reverse ---
+
+class Net:
+  """A side net / windows net process: it answers each job in the next frame, as comma's do."""
+  takes_job = True
+
+  def __init__(self, size, tokens=False, late=()):
+    self.size, self.tokens, self.late, self.jobs, self.last = size, tokens, late, [], None
+
+  def free(self):
+    return True
+
+  def enqueue(self, job, frame_id):
+    self.jobs.append((frame_id, np.array(job.view(np.float64))))
+    self.last = frame_id
+
+  def collect(self, timeout=0.):
+    last, self.last = self.last, None
+    if last is None or last in self.late:
+      return None
+    answer = np.full(self.size, .01, np.float32)
+    return (last, answer, np.zeros((50, 32), np.float32)) if self.tokens else (last, answer)
+
+
+def with_nets(m, **late):
+  from openpilot.selfdrive.modeld.parallax.heads import v4
+  from openpilot.selfdrive.modeld.parallax.vision import sidenet
+  m.runner.side_net = Net(sidenet.answer_size(sidenet.side_weights(v4.weights())), tokens=True, late=late.get("side", ()))
+  m.runner.cabin_net = Net(sidenet.answer_size(sidenet.cabin_weights(v4.weights())), late=late.get("cabin", ()))
+  return m
+
+
+def test_the_weights_have_the_side_net_and_the_windows():
+  from openpilot.selfdrive.modeld.parallax.heads import v4
+  from openpilot.selfdrive.modeld.parallax.vision.sidenet import has_cabin, has_net
+  assert v4.NAME == "V4.3.1" and has_net() and has_cabin()
+
+
+def test_the_side_view_and_the_windows_come_from_their_processes(monkeypatch, files):
+  from openpilot.common.transformations.camera import DEVICE_CAMERAS
+  dc = DEVICE_CAMERAS[("tici", "ar0231")]
+  m = with_nets(fake_model(monkeypatch, "v4"))
+  sm = SM()
+  for i in range(40):
+    action, _, big = one_frame(m, sm, i, wide_id=i + 7)          # the wide camera counts its own frames
+  assert action is not big
+  side, cabin = m.runner.side_net, m.runner.cabin_net
+  assert [f for f, _ in side.jobs] == [f for f, _ in cabin.jobs] == list(range(40))
+  frame_id, job = side.jobs[-1]
+  assert tuple(job[:2]) == (39, 46) and job[2:5] == pytest.approx([0., .02, 0.]) and np.array_equal(job[5:].reshape(3, 3), dc.wide_road.intrinsics)
+  frame_id, job = cabin.jobs[-1]
+  assert job[0] == 39 and job[1:4] == pytest.approx([0., .02, 0.]) and job[4] == dc.cabin.focal_length
+  assert m.runner.context.side_answer is not None and m.runner.context.cabin_inputs[0] is not None
+  status = json.loads(Path(parallax_mode.STATUS).read_text())
+  assert status["side_seen"] > 80 and status["windows_seen"] > 80 and status["launches"] == 3
+
+
+def test_without_an_answer_the_head_drives_on_without_that_view(monkeypatch, files):
+  m = with_nets(fake_model(monkeypatch, "v4"), side=range(100), cabin=range(100))      # both processes dead
+  sm = SM()
+  for i in range(40):
+    action, _, big = one_frame(m, sm, i)
+  assert action is not big and np.isfinite(action.desiredCurvature)
+  assert m.runner.context.side_answer is None and not m.runner.context.cabin_inputs
+  status = json.loads(Path(parallax_mode.STATUS).read_text())
+  assert status["side_seen"] == 0 and status["windows_seen"] == 0
+
+
+def test_a_broken_view_never_stops_the_frame(monkeypatch, files):
+  m = with_nets(fake_model(monkeypatch, "v4"))
+  m.runner.side_net.collect = m.runner.cabin_net.collect = lambda timeout=0.: 1 / 0
+  sm = SM()
+  for i in range(40):
+    action, _, big = one_frame(m, sm, i)
+  assert action is not big
+
+
+def test_the_second_thread_changes_nothing(monkeypatch, files):
+  """The last Big row and the sound are added in a second thread; however late it is, the head steers the same."""
+  from openpilot.starpilot.system.starview import parallax_model as pm
+
+  class Same:
+    def start(self, *parts):
+      for part in parts:
+        part()
+
+    def wait(self):
+      pass
+
+  class Slow(pm.Ahead):
+    def start(self, *parts):
+      super().start(lambda: time.sleep(.004), *parts)
+  steered = []
+  for ahead in (Same, Slow):
+    m, rng, out = fake_model(monkeypatch, "v4"), np.random.default_rng(1), []
+    m.ahead = ahead()
+    sm = SM()
+    for i in range(60):
+      m.row = rng.normal(0, .1, m.row.shape).astype(np.float32)
+      action, _, _ = one_frame(m, sm, i)
+      out.append((action.desiredCurvature, action.desiredAcceleration))
+    steered.append(out)
+    assert m.runner.context.last_frame_id == 59
+  assert steered[0] == steered[1] and len(set(steered[0])) > 20
+
+
+def test_the_second_thread_is_made_by_the_first_frame(monkeypatch, files):
+  m = fake_model(monkeypatch, "v4")
+  assert m.ahead is None
+  one_frame(m, SM(), 0)
+  assert m.ahead is not None and not m.ahead.busy
+  import threading
+  where, finish = [], m.runner.finish_ahead
+  m.runner.finish_ahead = lambda: where.append(threading.current_thread().name) or finish()
+  one_frame(m, SM(), 1)
+  assert where == ["parallax-ahead"] and m.runner.kept_row is not None      # frame 0's row there, frame 1's waits for the next
+  v3 = fake_model(monkeypatch, "v3")                            # V3 reads this frame's Big row: nothing to do ahead
+  one_frame(v3, SM(), 0)
+  assert v3.ahead is None
+
+
+def test_reverse_takes_the_metres_back(monkeypatch, files):
+  from openpilot.starpilot.system.starview import parallax_model as pm
+  assert pm.signed_speed(SM(v=2.)["carState"]) == 2.
+  assert pm.signed_speed(SM(v=2., gear="reverse")["carState"]) == -2.
+  car_state = messaging.new_message('carState').carState         # the real message: Toyota's speed is never below 0
+  car_state.vEgo, car_state.gearShifter = 1.5, 'reverse'
+  assert pm.signed_speed(car_state) == -1.5
+  car_state.gearShifter = 'drive'
+  assert pm.signed_speed(car_state.as_reader()) == 1.5
+  m = fake_model(monkeypatch, "v4")
+  sm, back = SM(v=4.), SM(v=4., gear="reverse")
+  for i in range(40):
+    one_frame(m, sm, i)
+  there = m.runner.context.history.distance
+  for i in range(40, 60):
+    one_frame(m, back, i)
+  assert m.runner.context.history.distance < there - 3.
+
+
+# the inputs of comma's Big graph (its metadata), and the places comma's one launch (vision/big_launch_1344x760) reads them at
+BIG_INPUTS = {'new_img': ((2, 6, 128, 256), 'uint8'), 'desire': ((8,), 'float32'), 'traffic_convention': ((1, 2), 'float32'),
+              'action_t': ((1, 2), 'float32'), 'state_img_q': ((2, 5, 6, 128, 256), 'uint8'), 'state_desire_q': ((132, 1, 8), 'float32')}
+LAUNCH_OFFSETS = {'M_inv': 0, 'desire': 128, 'traffic_convention': 256, 'action_t': 384, 'start': 512, 'input_frame': 640}
+
+
+def test_the_upload_is_laid_out_as_commas_one_launch_reads_it():
+  from openpilot.selfdrive.modeld.parallax.vision.window import SIZES, window_bytes
+  from openpilot.starpilot.system.starview import parallax_model as pm
+  from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
+  m = object.__new__(pm.ParallaxModelState)
+  stride, y_height, uv_height, _ = get_nv12_info(1344, 760)
+  m.cam, m.frame_copy_size, m.model_device = (1344, 760, stride, y_height), stride * (y_height + uv_height), 'CPU'
+  m.vision_input_names = ('img', 'big_img')
+  m.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype) in BIG_INPUTS.items()}
+  m.state_pairs = {name: f'next_{name}' for name in BIG_INPUTS if name.startswith('state_')}
+  m.run_window = object()
+  m.pack_inputs()
+  assert m.offsets == LAUNCH_OFFSETS and set(m.window_inputs) == {'input_frame', 'M_inv', 'start'}
+  assert m.packed_input.nbytes == 640 + sum(window_bytes(size) for size in SIZES)
+  # both pictures' windows land behind the inputs, and one that doesn't fit says so
+  rng = np.random.default_rng(0)
+  bufs = {name: SimpleNamespace(data=rng.integers(0, 255, m.frame_copy_size, dtype=np.uint8)) for name in m.vision_input_names}
+  from openpilot.common.transformations.camera import DEVICE_CAMERAS
+  from openpilot.common.transformations.model import get_warp_matrix
+  dc = DEVICE_CAMERAS[("mici", "os04c10")]
+  m.npy['tfm'][0] = get_warp_matrix(np.zeros(3), dc.narrow_road.intrinsics, False)
+  m.npy['tfm'][1] = get_warp_matrix(np.zeros(3), dc.wide_road.intrinsics, True)
+  assert m.cut_windows(bufs)
+  row, col = m.npy['start'][0]
+  picture = bufs['img'].data.reshape(-1, stride)
+  first = m.packed_input[640:640 + SIZES[0][0] * SIZES[0][1]].reshape(SIZES[0])
+  assert np.array_equal(first, picture[row:row + SIZES[0][0], col:col + SIZES[0][1]])
+  m.npy['tfm'][0] = np.diag([3., 3., 1.])
+  assert not m.cut_windows(bufs)
+  # a camera without comma's window file: the whole pictures, as before
+  m.run_window = None
+  m.pack_inputs()
+  assert m.packed_input.nbytes == 512 + 2 * m.frame_copy_size and m.warp_inputs['input_frame'].shape == (2, m.frame_copy_size)
+
+
+def big_runs(monkeypatch, *, bad=0, window=True, one=True, fits=True):
+  """The head's model on faked eGPU programs that count which way each frame went."""
+  m = fake_model(monkeypatch, "v4")
+  m.state_pairs = {'state_q': 'next_state_q'}
+  a, b = np.zeros(1), np.zeros(1)
+  m.input_queues, m.outputs['next_state_q'] = {'state_q': a}, b
+  ways, states = [], []
+
+  def big(now, after, way):
+    ways.append(way)
+    states.append(float(now[0]))
+    after[0] = now[0] + 1
+  m.run_model = lambda output_buffers, state_q, new_img: big(state_q, output_buffers['next_state_q'], ways.pop())
+  m.run_warp = lambda **kw: ways.append("whole")
+  m.copy_frames, m.window_inputs = lambda: None, {}
+  m.run_window = (lambda **kw: ways.append("window")) if window else None
+  if one:
+    m.launch, m.next_launch = lambda: big(a, b, "one"), lambda: big(b, a, "one")
+  m.cut_windows = lambda bufs: m.fits
+  m.fits = fits
+  rows = iter([True] * bad + [False] * 1000)
+
+  def output():
+    row = m.row[None].copy()
+    if next(rows):
+      row[0, 0] = np.nan
+    return SimpleNamespace(numpy=lambda: row)
+  m.copy_outputs = output
+  return m, ways, states
+
+
+@pytest.mark.parametrize("window,one,way", [(True, True, "one"), (True, False, "window"), (False, False, "whole")])
+def test_each_way_to_the_egpu(monkeypatch, files, window, one, way):
+  m, ways, states = big_runs(monkeypatch, window=window, one=one)
+  sm = SM()
+  for i in range(4):
+    one_frame(m, sm, i)
+  assert ways == [way] * 4 and states == [0., 1., 2., 3.] and m.whole_pictures == 0
+
+
+def test_a_picture_that_does_not_fit_goes_whole_and_the_state_goes_on(monkeypatch, files):
+  m, ways, states = big_runs(monkeypatch)
+  sm = SM()
+  one_frame(m, sm, 0)
+  m.fits = False
+  one_frame(m, sm, 1)
+  m.fits = True
+  one_frame(m, sm, 2)
+  assert ways == ["one", "whole", "one"] and states == [0., 1., 2.] and m.whole_pictures == 1
+
+
+@pytest.mark.parametrize("one", [True, False])
+def test_a_bad_output_is_run_again_from_the_same_state(monkeypatch, files, one):
+  m, ways, states = big_runs(monkeypatch, bad=1, one=one)
+  begun = []
+  from openpilot.starpilot.system.starview import parallax_model as pm
+  begin = pm.parallax_begin
+  monkeypatch.setattr(pm, "parallax_begin", lambda *args: begun.append(1) or begin(*args))
+  sm = SM()
+  one_frame(m, sm, 0)
+  one_frame(m, sm, 1)
+  assert states == [0., 0., 1.] and len(begun) == 2              # the head ran once a frame
+  m, ways, states = big_runs(monkeypatch, bad=2, one=one)
+  with pytest.raises(RuntimeError, match="not finite"):
+    one_frame(m, sm, 0)
+  assert states == [0., 0.]
+
+
+def test_the_glue_follows_commas_modeld():
+  """The programs' settings and the switches of the processes, read from our glue: they are only made for V4 and its rows."""
+  text = (OPENPILOT / "starpilot/system/starview/parallax_model.py").read_text()
+  assert 'side_process = SideProcess() if head == "v4" and side and has_net() else None' in text
+  assert 'cabin_process = CabinProcess() if head == "v4" and cabin and has_cabin() else None' in text
+  assert text.index("CabinProcess() if head") < text.index("jits = load_graph(")           # they load beside Big
+  assert text.count("clear_caches_when_idle(lower_and_compile(") == 3

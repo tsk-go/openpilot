@@ -1515,7 +1515,8 @@ class FeatureSettingsOwner:
     if key == "starview:fast_ramp":  # fork: the force builds faster at low speed
       from openpilot.starpilot.system.starview import fast_ramp  # fork
       return fast_ramp.apply(self, request)  # fork
-    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_aim"):  # fork
+    if key in ("starview:parallax", "starview:parallax_mic", "starview:parallax_side", "starview:parallax_cabin",  # fork
+               "starview:parallax_aim"):  # fork
       from openpilot.starpilot.system.starview import parallax_mode  # fork
       return parallax_mode.apply(self, request)  # fork
     if key == 'LateralControllerSelection':

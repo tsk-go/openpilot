@@ -1,13 +1,21 @@
 {
-  "name": "V4.2.9",
-  "id": "c32f37ca468e",
-  "date": "2026-12-21",
-  "summary": "V4.2.7's data with a fixed one-third takeover share per batch",
+  "name": "V4.3.1",
+  "id": "035b9d70eaba",
+  "date": "2026-12-26",
+  "summary": "Learned from your newest drives too",
   "sections": [
+    {
+      "title": "better",
+      "items": [
+        "144 more of your takeovers"
+      ]
+    },
     {
       "title": "watch for",
       "items": [
-        "Highway lane wander",
+        "Roundabouts right only sometimes",
+        "Fast bends can still run wide",
+        "May turn by itself",
         "Still does not stop for walkers"
       ]
     }

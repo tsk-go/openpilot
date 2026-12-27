@@ -91,6 +91,51 @@ V4.2.2 keeps V4.2.1's base stage and trains its personal stage again with the ta
 
 - V4.2.9: V4.2.7's recipe, base and data (r19e: r2x-a1, takeover set m9t, rq2; audit fixes) with a fixed takeover share of 1/3 per batch in the personal stage (V4_BATCH_PLAN takeover=0.33,normal=0.67).
 
+- V4.2.10: V4.2.9's recipe on data rebuilt by the one builder (every drive so far: his manual driving, car-assist driving left out, and all his takeovers), long-standstill rule in the personal stage only, fleet base rows at vision age 1 with a fixed US share of 0.5.
+- V4.2.11: V4.2.10's recipe on the rebuilt data with the newest drives and takeovers added.
+- V4.2.12: V4.2.11's recipe and drives on data made again by the builder (heading labels from the localizer's turn rate, takeover label fixes, Big's features with a warm start); the request examples (reverse, engaged blinkers) are on in both stages at loss weight 0.1.
+- V4.2.13: V4.2.12's recipe and data with the map as an input: a picture of the roads, the route and the next road change up to 400 m ahead, and the
+  distance, kind and angle of the next two road changes and the speed limits (navinput.py, made by navigation/mapsd). No map (Navigation Alpha
+  off, no route, no fix, off the route) = these weights without that input.
+- V4.2.14: V4.2.13's recipe with the newest drives and takeovers added, the map in both stages (a quarter of the rows without a map, a quarter with
+  the roads alone), a small loss that draws the map back from its features, and the map around the car's own GPS place with its course up, also in a lot and without a destination (mapinput.py), and a picture network
+  that lives: V4.2.13's gave the same feature for every picture, so that head read only the numbers. No map (Navigation Alpha off, no fix, no tiles) =
+  these weights without that input.
+- V4.2.15: V4.2.14's recipe with the newest drives and takeovers added, the side view's own net for the newest slot (below; it is told which side it
+  sees), and the gas / brake and steering requests read from the head's own plan (`request_path.*`).
+- V4.2.16: V4.2.15's recipe and data plus fleet moments with someone or something in the way in both training stages, and side pictures as raw pixels
+  (`side_new.raw`).
+- V4.2.17: V4.2.16's recipe plus fleet moments in parking lots in both training stages, and a path that holds the car's real speeds
+  (`plan_own_speed`); the car takes the plan's own error at now off again.
+- V4.2.18: V4.2.17's recipe plus recovery labels: in the 3 s before a steering takeover the path leaves the car's line at once and comes back
+  gently onto the line driven after it; in bends these labels ask on average for no more and no less turn than the model did without them.
+  The weights are the mean of the last 150 updates of the fine-tune.
+- V4.2.20: trained from the start on data with the wrong rows out. Its fine-tune: the path recovery of V4.2.18 with the bends made even left and right
+  against the road's own turn, 8 rows of each batch in a normal lane change (V4.2.19), the mean of the weights of the last 150 updates.
+- V4.2.22: one small net of our own sees one strip across the wide camera, 58 deg left to 58 deg right, in place of the two side pictures. Trained from the
+  start on data with corrected labels at low speed; the path recovery is that of V4.2.20. The place on the route moves on by the metres driven: a sharp corner
+  does not lose the route any more.
+- V4.2.23: the recipe of V4.2.22, trained from the start on release freeze20261225b: 144 more one-minute segments of the owner's driving by hand
+  (2.4 h). Two trainings with different starts were made for the car and compared; this is one of them.
+- V4.2.24: the driver camera is an input. A small net of our own sees the car's windows in it (five cut-outs: both front side windows, both rear side
+  windows, the rear window), now and up to 6 s back. In training everything but the glass came from another drive, so it cannot learn from the driver. Without a
+  driver camera picture the model drives as before. The strip across the wide camera was also trained to find lane lines, road edges and the path. Trained on the
+  data of V4.2.22 (release freeze20261224d), so without the 2.4 h that V4.2.23 added.
+- V4.2.25: the net and the inputs of V4.2.24, trained on the data of V4.2.23 (release freeze20261225b), so with the 2.4 h that V4.2.23 added.
+- V4.3: the weights of V4.2.25, unchanged. New is the Reality View (reality/README.md): a picture of the street around the car, drawn from the vision features.
+- V4.3.1: the recipe of V4.2.25, trained from the start on release freeze20261226a, which has newer drives with 144 more takeovers. The stretches that serve
+  as tests are left out.
+
+The side view's net (weights with `side_new.*`, vision/sidenet.py): the newest history slot reads three pictures of each side strip (now, 0.5 s and
+0.2 s before) through a net of its own, which gives the head a root term and that slot's look cells. It runs on the comma's own GPU in a process of
+its own. modeld sends the number of a frame and reads the answer in the next frame, whose forecast reads that frame. The process reads that frame of
+the wide camera and cuts the pictures: modeld's own core has no time for it. modeld has 50 ms for a frame, and its work after the start of Big on the
+Chestnut decides how long it takes, not the Chestnut. So a second thread adds the last Big row and makes the audio features while modeld's own uploads
+the pictures (modeld.Ahead). Rule for every version: 20 minutes warm on a comma four, with the car's other programs, at most 44.4 ms for the whole
+loop (the car itself needs 3 ms more) and no skipped frame after the first minute. Without an answer in time the
+head reads the last one for up to 0.2 s, then runs without a side view. The older slots keep the small encoder. Weights without `side_new.*` run as
+before.
+
 ## Quick start
 
 Use the openpilot Python environment from the repository root. The NumPy policy and its tests need no camera files. The CLI additionally imports ONNX Runtime. Reference checks used NumPy 2.4.3, ONNX 1.20.1 and ONNX Runtime 1.27.0.
@@ -152,7 +197,7 @@ Blinker switches feed causal signal history. Big receives the actual one-frame r
 - Instantiate `CameraRunner` from `pipeline` with a `vision.replay.Replay` instance for packed images. Call `reset()` at boundaries. Duplicate, decreasing or malformed samples clear both states and raise an error. A positive frame gap or an interval outside 35–65 ms clears both before that frame. For precomputed rows, the producer must reset the recurrent network at those same boundaries.
 - `ParallaxRunner.step_output` takes frame ID, timestamp, measured speed and curvature, the two current lamp states and the augmented row. Its plan and lane metadata are current. Visual features and the transformer summary are delayed by three exposures, nominally 150 ms. The packaged weights are Personal v3.10.4, seed 43, without averaging.
 - The six outputs are mean acceleration and yaw rate in degrees/s over 0.5 s, curvature as 2 x degrees/m, then rightward displacement, speed change and heading change in degrees over 2 s. The acceleration request is the acceleration output clipped to −3.5 through +2 m/s². The longitudinal planner applies the curve-speed limiter once, the same as for the stock model. The curvature request is yaw rate in radians/s divided by speed with a 1 m/s floor above 5 m/s, the curvature output below 3 m/s (also at a standstill), and a linear blend of the two between. The stop bit comes from the existing `should_stop` helper, separate from any vehicle brake latch.
-- The head also predicts the driver's own path: x, y, speed, acceleration and heading at 0.25, 0.5, 1, 1.5, 2, 3, 4 and 6 s (`Forecast.plan`). A branch on the head's last latent predicts it. It was trained on the detached latent, so the six outputs above are the same as without it. modeld publishes it moved to Big's plan point as `modelV2.parallaxPlan`. Only the onroad UI reads that field. The UI draws it instead of Big's path and draws Big's path when the field is empty or invalid.
+- The head also predicts the driver's own path: x, y, speed, acceleration and heading at 0.25, 0.5, 1, 1.5, 2, 3, 4 and 6 s (`Forecast.plan`). A branch on the head's last latent predicts it. It was trained on the detached latent, so the six outputs above are the same as without it. modeld publishes it moved to Big's plan point as `modelV2.parallaxPlan`. The onroad UI and the curve slowdown (`curve_speed.py`) read that field. The UI draws it instead of Big's path and draws Big's path when the field is empty or invalid.
 - `Forecast.as_action()` returns a field mapping for an offline action builder. No automatic fallback or activation is installed. The caller owns the camera transforms, timestamps, raw signal observations and desire edge generation. Application startup, hardware compilation, compute scheduling, actuator delays and deployment safety are outside this replay. Row timings exclude Big inference. Packed timings include CPU inference and exclude image preparation.
 
 ## Scope of the hardware measurement

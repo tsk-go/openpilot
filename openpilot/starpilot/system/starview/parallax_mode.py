@@ -1,9 +1,10 @@
 """comma's Parallax on this fork's parallax branch (fork history 69). Parallax is Shane Smiskol's experiment on comma's
-parallax-v3 branch (commaai/openpilot): a small network on top of comma's Big model (the eGPU) that reads Big's own
-vision, the recent past, the blinker and blind-spot lights, two side strips of the wide camera and the microphone, and
-steers and sets gas / brake itself. Its package is comma's, copied unchanged into selfdrive/modeld/parallax/ (without
-the tests that need comma's own modeld, UI, schema or Tesla). This file is ours: the switch, comma's model files, the
-choice modeld makes as it starts, its status, and Galaxy's rows. parallax_model.py runs it (it imports tinygrad).
+parallax branch (commaai/openpilot; parallax-v3 before Dec 26): a small network on top of comma's Big model (the eGPU)
+that reads Big's own vision, the recent past, the blinker and blind-spot lights, a side view from the wide camera, the
+car's windows in the driver camera and the microphone, and steers and sets gas / brake itself. Its package is comma's,
+copied unchanged into selfdrive/modeld/parallax/ (without its Reality View and the tests that need comma's own modeld, UI,
+schema or Tesla). This file is ours: the switch, comma's model files, the choice modeld makes as it starts, its status,
+and Galaxy's rows. parallax_model.py runs it (it imports tinygrad).
 
 Only on comma's own tinygrad: comma's model file (Big with Parallax's taps) was built with tinygrad 9ae5c0bd, which is
 this repo's tinygrad_repo; StarPilot's own models run on the pinned runtime in tinygrad_model_runtime/ (another build),
@@ -29,6 +30,7 @@ import urllib.request
 KEY = "starview:parallax"
 MIC_KEY = "starview:parallax_mic"
 SIDE_KEY = "starview:parallax_side"
+CABIN_KEY = "starview:parallax_cabin"
 AIM_KEY = "starview:parallax_aim"
 AIM_LABEL = "Parallax aims ahead"
 AIM_REASON = ("Parallax was trained on a Model Y to ask for where the wheel should be 0.25 s later; the Sienna's " +
@@ -36,23 +38,26 @@ AIM_REASON = ("Parallax was trained on a Model Y to ask for where the wheel shou
               "Parallax's own planned path, so turning in and unwinding both start that much sooner. Off: comma's " +
               "curve as it is. Try 0.2 s. From the next start.")
 SIDE_LABEL = "Parallax uses the side camera view"
-SIDE_REASON = ("Two strips of the wide camera, 28 to 58 degrees to each side, for the head (about 6 ms of the comma's " +
-               "frame). Off: it runs without them, as comma's does without a wide camera - comma says it mostly ignores " +
-               "them so far. Turn off if you see \"Driving Model Lagging\".")
+SIDE_REASON = ("One strip across the wide camera, 58 degrees to each side, read by a small network of its own on the comma's " +
+               "graphics chip, in a process of its own. Off: Parallax runs without it, as it does when an answer is late.")
+CABIN_LABEL = "Parallax looks out of the side windows"
+CABIN_REASON = ("The windows of the van in the driver camera (both front, both rear, the rear window), for cars beside and " +
+                "behind. Only the glass is cut out, nothing is recorded or sent, and comma trained it so it can't learn from the " +
+                "driver. Off: Parallax runs without it.")
 LABEL = "Parallax (comma experiment)"
 MIC_LABEL = "Parallax hears the microphone"
 CHOICES = ("Off", "V3", "V4")
 AIM_CHOICES = {"Off": 0., "0.1 s": .1, "0.2 s": .2, "0.3 s": .3}   # seconds further than comma's (parallax_aim)
 HEADS = {"Off": "off", "V3": "v3", "V4": "v4"}
 
-SETTINGS = "/data/starview/parallax.json"            # {"head": off / v3 / v4, "mic": bool, "side": bool, "aim": s}
+SETTINGS = "/data/starview/parallax.json"            # {"head": off / v3 / v4, "mic", "side", "cabin": bool, "aim": s}
 STATE = "/data/starview/parallax_state.json"         # starting / loaded / failed (until chosen again) / last fallback
 STATUS = "/dev/shm/starview_parallax.json"           # live, from modeld, about once a second
 DIR = "/data/starview/parallax"
 SMALL_ONLY_ENV = "STARPILOT_MODELD_RECOVERY_SMALL_ONLY"
 EGPU_WAIT_S = 10.
 
-# comma's files at the commit this package was copied from (parallax-v3 f57e258, Dec 20: V4.1.1, Personal v3.10.4).
+# comma's files at the commit they were first taken from (f57e258, Dec 20: V4.1.1); the same in every version since, V4.3.1 too.
 # Git LFS on GitHub, served by media.githubusercontent.com (offline mode lets GitHub's ranges through).
 COMMIT = "f57e2588994f84bcca8fd7973bc8da0addf43ee4"
 GRAPH = "big_driving_parallax_tinygrad.pkl"
@@ -64,7 +69,7 @@ FILES = {
 URL = "https://media.githubusercontent.com/media/commaai/openpilot/" + COMMIT + "/openpilot/selfdrive/modeld/models/{name}"
 STAMP = "verified.json"                              # in DIR: {name: [size, mtime_ns, sha256]} once checked
 
-REASON = ("comma's experiment (Shane Smiskol's Parallax, comma's parallax-v3 branch): a network on comma's Big model that " +
+REASON = ("comma's experiment (Shane Smiskol's Parallax, comma's parallax branch): a network on comma's Big model that " +
           "steers and sets gas / brake itself. Trained on one driver's Model Y, so expect it to drive differently here; " +
           "keep your hands ready. Needs the eGPU and comma's model files (767 MB). Change it parked; from the next start. " +
           "If it can't start, or the eGPU fails, the drive goes on with the normal model.")
@@ -100,10 +105,11 @@ def settings(path=None) -> dict:
   head = raw.get("head", "off")
   aim = raw.get("aim", 0.)
   return {"head": head if head in ("off", "v3", "v4") else "off", "mic": raw.get("mic", True) is not False,
-          "side": raw.get("side", True) is not False, "aim": aim if aim in AIM_CHOICES.values() else 0.}
+          "side": raw.get("side", True) is not False, "cabin": raw.get("cabin", True) is not False,
+          "aim": aim if aim in AIM_CHOICES.values() else 0.}
 
 
-def save_settings(head=None, mic=None, side=None, path=None, aim=None) -> dict:
+def save_settings(head=None, mic=None, side=None, path=None, aim=None, cabin=None) -> dict:
   current = settings(path)
   if head is not None:
     current["head"] = head
@@ -111,6 +117,8 @@ def save_settings(head=None, mic=None, side=None, path=None, aim=None) -> dict:
     current["mic"] = bool(mic)
   if side is not None:
     current["side"] = bool(side)
+  if cabin is not None:
+    current["cabin"] = bool(cabin)
   if aim is not None:
     if aim not in AIM_CHOICES.values():
       raise ValueError("aim")
@@ -310,7 +318,7 @@ def load(cam_w: int, cam_h: int, host: dict):
     from openpilot.starpilot.system.starview.parallax_model import ParallaxModelState
     current = settings()
     model = ParallaxModelState(cam_w, cam_h, current["head"], current["mic"], host, DIR, side=current["side"],
-                               aim=current["aim"])
+                               aim=current["aim"], cabin=current["cabin"])
     model.warmup()
   except Exception as e:
     error = f"{type(e).__name__}: {e}"[:200]
@@ -346,8 +354,8 @@ def lost(model):
 
 
 def frame(model, sm, meta_main, meta_extra, use_extra_client: bool, calibration_seen: bool):
-  """modeld's hook before the run: this frame's inputs for Parallax (its own calibration, the side strips' camera, the
-  microphone)."""
+  """modeld's hook before the run: this frame's inputs for Parallax (its own calibration, the cameras of the side view
+  and the windows, the microphone)."""
   if is_parallax(model):
     model.frame(sm, meta_main, meta_extra, use_extra_client, calibration_seen)
 
@@ -433,6 +441,9 @@ def rows(owner, configurable: bool) -> tuple:
           FeatureRow(SIDE_KEY, SIDE_LABEL, "On" if current["side"] else "Off", b"1" if current["side"] else b"0",
                      ("Off", "On"), available=available, default_value="On", vehicle_fingerprint=owner.vehicle_fingerprint(),
                      capability=_capability(owner, SIDE_KEY), reason=SIDE_REASON),
+          FeatureRow(CABIN_KEY, CABIN_LABEL, "On" if current["cabin"] else "Off", b"1" if current["cabin"] else b"0",
+                     ("Off", "On"), available=available, default_value="On", vehicle_fingerprint=owner.vehicle_fingerprint(),
+                     capability=_capability(owner, CABIN_KEY), reason=CABIN_REASON),
           FeatureRow(AIM_KEY, AIM_LABEL, aim, aim.encode(), tuple(AIM_CHOICES), available=available, default_value="Off",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=_capability(owner, AIM_KEY),
                      reason=AIM_REASON),)
@@ -454,6 +465,8 @@ def apply(owner, request) -> bool:
       save_settings(mic=request.value == "On")
     elif request.key == AIM_KEY:
       save_settings(aim=AIM_CHOICES[request.value])
+    elif request.key == CABIN_KEY:
+      save_settings(cabin=request.value == "On")
     else:
       save_settings(side=request.value == "On")
   except OSError:
@@ -471,17 +484,19 @@ def main(argv=None) -> int:
   if command in ("off", "v3", "v4"):
     save_settings(head=command)
     _update_state(lambda s: (s.pop("failed", None), s.pop("starting", None), s.pop("last", None)))
-  elif command in ("mic", "side") and len(argv) > 1 and argv[1] in ("on", "off"):
+  elif command in ("mic", "side", "cabin") and len(argv) > 1 and argv[1] in ("on", "off"):
     save_settings(**{command: argv[1] == "on"})
   elif command == "aim" and len(argv) > 1 and argv[1] in ("off", "0.1", "0.2", "0.3"):
     save_settings(aim=0. if argv[1] == "off" else float(argv[1]))
   elif command != "status":
-    print("usage: parallax_mode [status | download | off | v3 | v4 | mic on|off | side on|off | aim off|0.1|0.2|0.3]")
+    print("usage: parallax_mode [status | download | off | v3 | v4 | mic on|off | side on|off | cabin on|off | " +
+          "aim off|0.1|0.2|0.3]")
     return 2
   current = settings()
   aim = f"{current['aim']} s" if current["aim"] else "off"
   print(f"Parallax: {current['head']}, microphone {'on' if current['mic'] else 'off'}, side view " +
-        f"{'on' if current['side'] else 'off'}, aims ahead {aim} (from the next start)")
+        f"{'on' if current['side'] else 'off'}, side windows {'on' if current['cabin'] else 'off'}, aims ahead {aim} " +
+        "(from the next start)")
   print(status_line())
   live = _read_json(STATUS, {})
   if live:

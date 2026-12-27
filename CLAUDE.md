@@ -111,9 +111,12 @@ same results before and after, and the panda images built from the new source ar
 
 Owner, Dec 20, after a clip of a drive on it: "I want this implantation in our branch", "build it on a new branch".
 `parallax` is `testing` plus comma's Parallax (fork history 69); `testing` itself has none of it. Comma's experiment lives
-on commaai/openpilot `parallax-v3` (Shane Smiskol, new weights several times a day). To take a newer version: copy
-`openpilot/selfdrive/modeld/parallax/` from that branch unchanged (leave out the tests that import comma's modeld, UI,
-schema or Tesla), update `starview/tests/parallax_package.json`, and if the Big graph or warps changed, `COMMIT` and
+on commaai/openpilot `parallax` (Shane Smiskol, new weights several times a day; `parallax-v3` until Dec 26, that branch is
+gone, its commits are in the new one). To take a newer version: copy
+`openpilot/selfdrive/modeld/parallax/` from that branch unchanged (leave out `reality/` and the tests that import comma's
+modeld, UI, schema or Tesla; its Git LFS files must not come along), update `starview/tests/parallax_package.json`, read
+what changed in comma's `modeld.py` and put the same into `starview/parallax_model.py` (new inputs, new processes, a new
+layout of the upload), and if the Big graph or warps changed, `COMMIT` and
 `FILES` in `starview/parallax_mode.py` (their LFS oids and sizes from the pointer files) - the owner downloads them
 again. comma's own head tests (`selfdrive/modeld/parallax/tests`) must pass here. To bring `testing`'s changes in, merge
 `testing` into `parallax` (a normal merge, no rebase).
@@ -1866,6 +1869,38 @@ Paths are under `openpilot/` unless noted.
     car still reads SOURCE_LAG), heads/v4.py's name - copied unchanged. Inputs, outputs and settings are V4.2.6's; the Big
     graph and warps are the same, so `COMMIT` stays f57e258. Its card: watch for highway lane wander, still does not stop
     for walkers.
+    Comma's V4.3.1 (Dec 27, `parallax` `621b2eada2`; ~130 commits after V4.2.9, his branch renamed): V4.2.10 - V4.2.25 are
+    new trainings with new inputs, V4.3 is V4.2.25 beside a picture for his own screen, V4.3.1 the same recipe with 144
+    more of his takeovers. The Big graph and warps are the same (`COMMIT` stays f57e258, nothing to download again). New in
+    the head: a net of its own on one strip across the wide camera (58 degrees each side; the older history slots keep the
+    small encoder), one on the van's windows in the driver camera (five cut-outs, now and up to 6 s back; everything but the
+    glass came from other drives in training), gas / brake and steering read from its own plan 0.25 s ahead, a plan with
+    real speeds to 10 s, reverse taking the metres back, and the map of the route (below: not connected). Both nets run on
+    the comma's own GPU, each in a process of its own on the small cores (`vision/sidenet.py`, `frameworker.py`: comma's,
+    started by our glue only for V4 with the row on; they make their graphs in ~17 s, read the camera themselves, answer
+    one frame later, are started again once if they die; no answer = that frame without the view; gone with modeld).
+    Also new, comma's own speed-ups (his loop 41 -> 34 -> 26.5 ms on a comma four): only the part of the pictures the warp
+    reads goes to the eGPU (`vision/window.py`; a transform that doesn't fit sends the whole ones), upload, warp and model
+    are one launch over USB instead of three (`vision/launch.py`, precompiled for 1344x760, the comma four's cameras), the
+    eGPU's caches cleared only when no kernel runs, a frame whose output isn't finite run once more before the fallback, and
+    a second thread (`Ahead`, core 6) adding the last Big row and the sound while the pictures go out. If the window or the
+    one launch don't load, it goes on as before.
+    Ours: `parallax_model.py` follows his modeld in all that; `signed_speed` gives the head a negative speed in reverse by
+    the gear (Toyota's vEgo is never below 0); Galaxy "Parallax looks out of the side windows" (`starview:parallax_cabin`,
+    `parallax_mode cabin on|off`, default on) beside the side view's row; status adds `side_seen` / `windows_seen` (% of the
+    last 200 frames with an answer), `launches` (1, or 3 without the one launch) and `whole_pictures`. The upload's layout is
+    checked against the one comma's launch file was made for (`LAUNCH_OFFSETS`; the file unpickled here on x86, but no eGPU
+    to run it on). Left out: `reality/` (a picture for his screen, with Git LFS files), `test_early`, `test_nav`,
+    `test_reverse`, `test_side` (they read his modeld) - checked by our own tests where they matter. Not taken: his
+    navigation (navd, mapsd, voice search), the curve slowdown on the head's plan, blinker and reverse requests.
+    Not connected: the map input (`mapinput.py`): a 256 x 256 picture of the roads and the route up to 400 m ahead plus the
+    next two maneuvers and the speed limits, made 5 times a second by his mapsd from his own route and Protomaps tiles. The
+    head runs without it as he does with Navigation Alpha off (a quarter of its training had no map). It would need our
+    route, roads as vectors (Mapbox's street tiles have the classes it knows) and a process like mapsd.
+    Tests: `test_parallax.py` (the two nets' jobs and answers, none, a broken one; the second thread changes nothing; reverse;
+    each way to the eGPU, a picture that doesn't fit, a bad output run again), comma's own package tests with the camera link
+    library built for x86 (`/home/claude/x86py/msgq/visionipc`). A head step on this box 2.5 ms with both views. Not yet run
+    on the comma. The owner had the side view off since Dec 20 (it cost ~6 ms of the frame then): worth turning on again.
 70. Start turns sooner (patch 125, Dec 24; owner: "As of now the eps doesn't allow more than 100 ... can we change it on
     low speeds it should give more so we don't need to crank up the torque", then "I will do 1 and 2 but a bit higher
     20 to 25 mph" - 1 this, 2 the next entry; the EPS's own fast-steering check stays as it is). In 81 logged slow turns
