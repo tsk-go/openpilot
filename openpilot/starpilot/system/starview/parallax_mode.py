@@ -316,10 +316,12 @@ def load(cam_w: int, cam_h: int, host: dict):
   with the fallback code)."""
   try:
     from openpilot.starpilot.system.starview.parallax_model import ParallaxModelState
+    from openpilot.starpilot.system.starview.parallax_views import lean
     current = settings()
     model = ParallaxModelState(cam_w, cam_h, current["head"], current["mic"], host, DIR, side=current["side"],
                                aim=current["aim"], cabin=current["cabin"])
     model.warmup()
+    lean()
   except Exception as e:
     error = f"{type(e).__name__}: {e}"[:200]
     _update_state(lambda s: s.update(load_error=error))     # for the small-model restart to report (choose())

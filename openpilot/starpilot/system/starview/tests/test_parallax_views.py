@@ -189,3 +189,83 @@ def test_commas_package_takes_our_times(monkeypatch):
   assert "ready = self._answer(LOAD_TIMEOUT)" in worker
   assert "time.monotonic() - self.busy[0][2] > HUNG_TIMEOUT" in worker
   assert "if self.starts > RESTARTS:" in side and "self.worker = FrameWorker(*self.args)" in side
+
+
+def test_the_real_nets_load_in_our_leaner_processes():
+  """comma's nets made by our classes in processes of their own, on this box's CPU."""
+  env = {"DEV": "CPU", "JIT_BATCH_SIZE": "0"}
+  processes = views.SideProcess(env=env), views.CabinProcess(env=env)
+  try:
+    assert [p.args[2] for p in processes] == [views.MODULE + ":SideViews", views.MODULE + ":CabinViews"]
+    for p in processes:
+      p.thread.join(120.)
+      assert p.worker is not None and p.free()
+  finally:
+    for p in processes:
+      p.close()
+
+
+def test_the_leaner_nets_are_commas(monkeypatch):
+  calls = []
+  monkeypatch.setattr(views, "lean", lambda: calls.append("lean"))
+  for ours, commas in ((views.SideViews, sidenet.SideViews), (views.CabinViews, sidenet.CabinViews)):
+    monkeypatch.setattr(commas, "__init__", lambda self, *args: calls.append(args))
+    ours("path", "sha", (1,))
+    assert issubclass(ours, commas) and "run" not in vars(ours)
+  assert calls == [("path", "sha", (1,)), "lean"] * 2
+
+
+def test_memory_nearly_full_stops_the_windows_then_the_side_view(monkeypatch):
+  made, clock = failing(monkeypatch, 0)
+  side, cabin = views.SideProcess(), views.CabinProcess()
+  assert settle(side) and settle(cabin)
+  room = views.Room((cabin, side))
+
+  def second(percent):
+    clock.t += 1.
+    room.update(percent)
+    settle(cabin)
+    settle(side)
+    return [p.info()["state"] == "running" for p in (side, cabin)]
+  for _ in range(20):
+    assert second(87) == [True, True]
+  assert second(89) == second(89) == second(89) == [True, True]      # not for a short peak
+  second(80)
+  assert second(89) == second(89) == second(89) == [True, True]
+  assert second(89) == [True, False]
+  assert "memory" in cabin.info()["state"] and cabin.info()["starts"] == 1
+  for _ in range(9):
+    assert second(89) == [True, False]                               # the memory of the first one comes back first
+  assert second(89) == [False, False]
+  for _ in range(100):
+    assert second(70) == [False, False]                              # for the rest of the drive
+  assert len(made) == 2
+  second(95)
+
+
+def test_one_that_is_told_to_stop_while_it_loads_stops_once_loaded(monkeypatch):
+  import threading
+  gate = threading.Event()
+  closed = []
+
+  class Slow(FakeWorker):
+    def __init__(self, *args):
+      gate.wait(5.)
+      super().__init__()
+
+    def close(self):
+      closed.append(1)
+  monkeypatch.setattr(sidenet, "FrameWorker", Slow)
+  p = views.CabinProcess()
+  p.stop("off, memory nearly full")
+  assert not p.free()
+  gate.set()
+  assert not settle(p)
+  assert not settle(p) and p.worker is None and closed == [1]
+
+
+def test_openpilots_own_limit():
+  """selfdrived's Low Memory; ours has to come before it."""
+  from pathlib import Path
+  text = (Path(views.__file__).resolve().parents[3] / "selfdrive/selfdrived/selfdrived.py").read_text()
+  assert "self.sm['deviceState'].memoryUsagePercent > 90" in text and views.FULL_PERCENT < 90

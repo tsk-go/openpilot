@@ -58,7 +58,7 @@ from openpilot.selfdrive.modeld.parallax.vision.window import SIZES as WINDOW_SI
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.starpilot.system.starview import parallax_mode
 from openpilot.starpilot.system.starview.parallax_aim import Aim
-from openpilot.starpilot.system.starview.parallax_views import CabinProcess, SideProcess
+from openpilot.starpilot.system.starview.parallax_views import CabinProcess, Room, SideProcess
 
 # comma's settings (modeld.py on its parallax branch)
 PARALLAX_MAX_BRIDGE = 2      # up to this many skipped or invalid frames in a row are bridged, more restarts the warm-up
@@ -274,6 +274,7 @@ class ParallaxModelState:
       self.runner.side_net = side_process
     self.runner.cabin_net = cabin_process
     self.processes = {"side": side_process, "windows": cabin_process}
+    self.room = Room((cabin_process, side_process))
     self.ahead = None
     self.mic = mic
     self.side_on = side       # the wide camera's side strips (parallax_mode's "side"; off: V4 without side cells, as comma's)
@@ -508,6 +509,8 @@ class ParallaxModelState:
       except Exception:
         self.runner.reset()
     self.early = None
+    if sm.updated["deviceState"]:
+      self.room.update(sm["deviceState"].memoryUsagePercent)
     try:
       if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
         self.rpy = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)

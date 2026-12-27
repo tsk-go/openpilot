@@ -1904,6 +1904,13 @@ Paths are under `openpilot/` unless noted.
     values as they begin, so its own tests keep comma's. Status `processes`: running / loading / down, starts, how often one
     stood still over 0.5 s and the longest. Tests: `starview/tests/test_parallax_views.py` (8, with real processes: 1.2 s
     without an answer and on in the same one, a hung and a dead one started again, a failed start tried again, the limits).
+    Patch 131 (the same day, on patch 130 both kept running: "I'm getting a low memory error"; openpilot's Low Memory is over
+    90 % used and keeps it from engaging; the Dec 20 drives were at 77 % of 3.6 GB before them): `parallax_views.lean()`
+    gives back what only the loading needed (gc, malloc_trim) in both processes (on this box 120 -> 65 MB each; our
+    `SideViews` / `CabinViews` are comma's plus that) and in modeld after its warm-up; and `Room` watches deviceState's
+    memory in modeld's frame: 88 % for 3 s stops the windows' process for the rest of the drive, 10 s later the side view's
+    if it is still that full (status `processes` then says "off, memory nearly full"). Tests: test_parallax_views.py (13),
+    `test_parallax.test_the_memory_used_reaches_the_views`.
     Not connected: the map input (`mapinput.py`): a 256 x 256 picture of the roads and the route up to 400 m ahead plus the
     next two maneuvers and the speed limits, made 5 times a second by his mapsd from his own route and Protomaps tiles. The
     head runs without it as he does with Navigation Alpha off (a quarter of its training had no map). It would need our

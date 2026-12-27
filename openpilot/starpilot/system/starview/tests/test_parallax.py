@@ -423,9 +423,9 @@ class SM(dict):
                                 gearShifter=gear)
     super().__init__(carState=car_state, controlsState=SimpleNamespace(curvature=curvature),
                      extrinsicsCalibration=SimpleNamespace(rpyCalib=[0., .02, 0.]),
-                     deviceState=SimpleNamespace(deviceType="tici"), narrowRoadCameraState=SimpleNamespace(sensor="ar0231"),
+                     deviceState=SimpleNamespace(deviceType="tici", memoryUsagePercent=77), narrowRoadCameraState=SimpleNamespace(sensor="ar0231"),
                      driverMonitoringState=SimpleNamespace(isRHD=False))
-    self.updated = {"extrinsicsCalibration": calibrated}
+    self.updated = {"extrinsicsCalibration": calibrated, "deviceState": True}
     self.seen = {"narrowRoadCameraState": True, "deviceState": True}
 
     self.ok = {"carState": True, "controlsState": True}
@@ -451,7 +451,7 @@ def fake_model(monkeypatch, head):
   m.head_name, m.mic = m.runner.heads.name, False
   m.parallax_row = m.side_strips = m.rpy = m.frame_ctx = m.early = m.ahead = m.cabin_focal = None
   m.run_window = m.launch = m.next_launch = None
-  m.whole_pictures, m.processes = 0, {}
+  m.whole_pictures, m.processes, m.room = 0, {}, pm.Room(())
   m.views = {k: pm.deque(maxlen=pm.VIEW_FRAMES) for k in ("side_seen", "windows_seen")}
   monkeypatch.setattr(pm.Ahead, "CORE", min(os.sched_getaffinity(0)))
   m.audio_buffer, m.audio_sock, m.alert_sock, m.audio_msgs, m.audio_t_read, m.audio = AudioBuffer(), None, None, None, 0, None
@@ -872,6 +872,22 @@ def test_the_glue_follows_commas_modeld():
   assert 'side_process = SideProcess() if head == "v4" and side and has_net() else None' in text
   assert 'cabin_process = CabinProcess() if head == "v4" and cabin and has_cabin() else None' in text
   assert text.index("CabinProcess() if head") < text.index("jits = load_graph(")           # they load beside Big
-  assert "from openpilot.starpilot.system.starview.parallax_views import CabinProcess, SideProcess\n" in text   # ours, patient
+  assert "from openpilot.starpilot.system.starview.parallax_views import CabinProcess, Room, SideProcess\n" in text   # ours, patient
   assert 'self.processes = {"side": side_process, "windows": cabin_process}' in text
+  assert 'self.room = Room((cabin_process, side_process))' in text                          # the windows go first
+  mode = (OPENPILOT / "starpilot/system/starview/parallax_mode.py").read_text()
+  assert "    model.warmup()\n    lean()\n" in mode
   assert text.count("clear_caches_when_idle(lower_and_compile(") == 3
+
+
+def test_the_memory_used_reaches_the_views(monkeypatch, files):
+  m = fake_model(monkeypatch, "v4")
+  seen = []
+  m.room = SimpleNamespace(update=seen.append)
+  sm = SM()
+  one_frame(m, sm, 0)
+  sm["deviceState"].memoryUsagePercent = 91
+  one_frame(m, sm, 1)
+  sm.updated["deviceState"] = False
+  one_frame(m, sm, 2)
+  assert seen == [77, 91]
