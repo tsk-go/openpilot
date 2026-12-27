@@ -2775,6 +2775,7 @@ def _background(coro):
   return t
 
 TERM_BUF = 256 * 1024
+TERM_PASTE_MAX = 4 * 1024 * 1024
 TERM_SESSIONS: dict = {}
 
 
@@ -2782,6 +2783,8 @@ class TermSession:
   def __init__(self, sid: str, remote: str):
     self.sid = sid
     self.buf = bytearray()
+    self.typed = bytearray()     # what the shell's input had no room for yet
+    self.typing = None
     self.ws = None
     self.q = None
     self.pump = None
@@ -2795,6 +2798,7 @@ class TermSession:
     # hung on at-fork hooks and the whole bridge went silent).  subprocess spawns in C, bypassing all of that; the
     # pty comes from openpty() and `setsid --ctty` makes it the shell's controlling terminal (job control, ^C).
     self.fd, slave = pty.openpty()
+    self.tty = os.ttyname(slave)
     try:
       fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     except Exception:
@@ -2870,10 +2874,41 @@ class TermSession:
       self.detached_at = time.monotonic()
 
   def write(self, data: bytes):
+    """Keys and pastes. The shell's input holds about 4 KB: the rest of a long paste waits here for room (it was dropped,
+    so a pasted script ended in the middle of a line). ^C while a paste waits gives the rest of it up."""
+    if data == b"\x03" and self.typed:
+      self.typed.clear()
+      self._empty_input()                    # it is full: the ^C would have to wait behind what is in there
+    elif len(self.typed) + len(data) > TERM_PASTE_MAX:
+      return
+    self.typed += data
+    if self.typing is None:
+      self._type()
+
+  def _empty_input(self):
     try:
-      os.write(self.fd, data)
-    except OSError:
+      tty = os.open(self.tty, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+      try:
+        termios.tcflush(tty, termios.TCIFLUSH)
+      finally:
+        os.close(tty)
+    except (OSError, termios.error):
       pass
+
+  def _type(self):
+    self.typing = None
+    while self.typed and self.alive:
+      try:
+        n = os.write(self.fd, bytes(self.typed[:4096]))
+      except BlockingIOError:
+        n = 0
+      except OSError:
+        self.typed.clear()
+        return
+      if n <= 0:
+        self.typing = self.loop.call_later(.01, self._type)
+        return
+      del self.typed[:n]
 
   def resize(self, cols: int, rows: int):
     try:
@@ -2886,6 +2921,8 @@ class TermSession:
     if not self.alive:
       return
     self.alive = False
+    if self.typing is not None:
+      self.typing.cancel()
     TERM_SESSIONS.pop(self.sid, None)
     try:
       self.loop.remove_reader(self.fd)
