@@ -1802,6 +1802,11 @@ Paths are under `openpilot/` unless noted.
     `test_toyota_starview.py` (every one-bit change of the two frames refused, other buses, other modules, writes, other
     Toyotas). Not yet run on the van.
 
+74. Long pastes in StarView's terminal (patch 129, Dec 27; the owner pasted a 40-line script and the shell got it cut off in
+    the middle of a line): starviewd's `TermSession.write` wrote once to the pty, which takes about 4 KB at a time, and
+    dropped the rest. What doesn't fit now waits (`typed`, tried again every 10 ms, 4 MB at most); ^C while a paste waits
+    gives the rest up and empties the shell's input first. No app change. Tests: `starview/tests/test_terminal_paste.py`.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.
