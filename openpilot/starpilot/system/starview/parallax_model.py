@@ -52,12 +52,13 @@ from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
 from openpilot.selfdrive.modeld.parallax.vision.cache_clear import clear_caches_when_idle
 from openpilot.selfdrive.modeld.parallax.vision.launch import addresses_in_one_piece, launch_path, one_launch
 from openpilot.selfdrive.modeld.parallax.vision.side import SideStrips
-from openpilot.selfdrive.modeld.parallax.vision.sidenet import CabinProcess, SideProcess, cabin_job, has_cabin, has_net, side_job
+from openpilot.selfdrive.modeld.parallax.vision.sidenet import cabin_job, has_cabin, has_net, side_job
 from openpilot.selfdrive.modeld.parallax.vision.taps import CHECKPOINT, SCHEMA, STOCK, WIDTH
 from openpilot.selfdrive.modeld.parallax.vision.window import SIZES as WINDOW_SIZES, cut, window_bytes, window_start, window_warp_path
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.starpilot.system.starview import parallax_mode
 from openpilot.starpilot.system.starview.parallax_aim import Aim
+from openpilot.starpilot.system.starview.parallax_views import CabinProcess, SideProcess
 
 # comma's settings (modeld.py on its parallax branch)
 PARALLAX_MAX_BRIDGE = 2      # up to this many skipped or invalid frames in a row are bridged, more restarts the warm-up
@@ -272,6 +273,7 @@ class ParallaxModelState:
     if side_process is not None:
       self.runner.side_net = side_process
     self.runner.cabin_net = cabin_process
+    self.processes = {"side": side_process, "windows": cabin_process}
     self.ahead = None
     self.mic = mic
     self.side_on = side       # the wide camera's side strips (parallax_mode's "side"; off: V4 without side cells, as comma's)
@@ -632,5 +634,7 @@ class ParallaxModelState:
       # eGPU a frame, and frames whose whole pictures had to go there
       **{k: round(100. * sum(v) / len(v)) for k, v in self.views.items() if v},
       "launches": 1 if self.launch is not None else 3, "whole_pictures": self.whole_pictures,
+      # the two processes: running / loading / down, their starts, how often one stood still over 0.5 s and the longest
+      "processes": {k: p.info() for k, p in self.processes.items() if p is not None},
     })
     self.aim_peak = 0.

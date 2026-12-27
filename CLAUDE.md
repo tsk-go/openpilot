@@ -1893,6 +1893,17 @@ Paths are under `openpilot/` unless noted.
     to run it on). Left out: `reality/` (a picture for his screen, with Git LFS files), `test_early`, `test_nav`,
     `test_reverse`, `test_side` (they read his modeld) - checked by our own tests where they matter. Not taken: his
     navigation (navd, mapsd, voice search), the curve slowdown on the head's plan, blinker and reverse requests.
+    Patch 130 (Dec 27, the first drives on V4.3.1: 24 ms frames, 99.8 % of the frames driven, but both views at 0 %):
+    `starview/parallax_views.py`, comma's two processes with more patience. comma's code stops one that hasn't answered for
+    0.5 s, starts it again once with 60 s to load, and never tries a failed start again; two minutes into a drive both
+    stood still that long at the same moment, didn't load again within 60 s, and the rest of the drive had neither view.
+    The likely reason: they share the small cores (0 - 3), 65 - 85 % busy on the owner's comma before them (Dec 20 logs);
+    the side net's runs took 35 ms (p50) / 55 (p95) of the 50. Now a process is stopped after 5 s without an answer (until
+    then its frames go without the view, modeld never waits), may load for 180 s, and is started again 20 s after a failed
+    start, at most 4 times without 5 min of running between. comma's package is unchanged: our processes set its three
+    values as they begin, so its own tests keep comma's. Status `processes`: running / loading / down, starts, how often one
+    stood still over 0.5 s and the longest. Tests: `starview/tests/test_parallax_views.py` (8, with real processes: 1.2 s
+    without an answer and on in the same one, a hung and a dead one started again, a failed start tried again, the limits).
     Not connected: the map input (`mapinput.py`): a 256 x 256 picture of the roads and the route up to 400 m ahead plus the
     next two maneuvers and the speed limits, made 5 times a second by his mapsd from his own route and Protomaps tiles. The
     head runs without it as he does with Navigation Alpha off (a quarter of its training had no map). It would need our

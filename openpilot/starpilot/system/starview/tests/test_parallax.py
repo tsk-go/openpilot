@@ -451,7 +451,7 @@ def fake_model(monkeypatch, head):
   m.head_name, m.mic = m.runner.heads.name, False
   m.parallax_row = m.side_strips = m.rpy = m.frame_ctx = m.early = m.ahead = m.cabin_focal = None
   m.run_window = m.launch = m.next_launch = None
-  m.whole_pictures = 0
+  m.whole_pictures, m.processes = 0, {}
   m.views = {k: pm.deque(maxlen=pm.VIEW_FRAMES) for k in ("side_seen", "windows_seen")}
   monkeypatch.setattr(pm.Ahead, "CORE", min(os.sched_getaffinity(0)))
   m.audio_buffer, m.audio_sock, m.alert_sock, m.audio_msgs, m.audio_t_read, m.audio = AudioBuffer(), None, None, None, 0, None
@@ -872,4 +872,6 @@ def test_the_glue_follows_commas_modeld():
   assert 'side_process = SideProcess() if head == "v4" and side and has_net() else None' in text
   assert 'cabin_process = CabinProcess() if head == "v4" and cabin and has_cabin() else None' in text
   assert text.index("CabinProcess() if head") < text.index("jits = load_graph(")           # they load beside Big
+  assert "from openpilot.starpilot.system.starview.parallax_views import CabinProcess, SideProcess\n" in text   # ours, patient
+  assert 'self.processes = {"side": side_process, "windows": cabin_process}' in text
   assert text.count("clear_caches_when_idle(lower_and_compile(") == 3
