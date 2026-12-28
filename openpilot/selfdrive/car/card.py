@@ -86,6 +86,7 @@ from openpilot.starpilot.controllers.mode_actions import TOGGLE_AOL_KIND, ModeAc
 from openpilot.starpilot.schema_cache import get_cache, prewarm_cache_contracts, put_cache
 
 from openpilot.starpilot.system.starview import car_doors  # fork
+from openpilot.starpilot.system.starview.fixes import keep_learned  # fork fix 10
 
 REPLAY = "REPLAY" in os.environ
 
@@ -1400,6 +1401,7 @@ class Car(VehicleKeepalive):
 
   def save_previous_car_params(self):
     prev_cp = get_cache(self.params, "CarParamsPersistent")
+    prev_cp = keep_learned.previous(getattr(self, "CP", None), prev_cp)  # fork fix 10: an update put it aside
     if prev_cp is not None:
       with car.CarParams.from_bytes(prev_cp) as previous:
         put_cache(self.params, "CarParamsPrevRoute", previous, block=True)

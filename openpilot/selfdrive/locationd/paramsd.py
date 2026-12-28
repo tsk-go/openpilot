@@ -210,6 +210,8 @@ def retrieve_initial_vehicle_params(params: Params, CP: car.CarParams, replay: b
   last_carparams_data = get_cache(params, "CarParamsPrevRoute")
 
   steer_ratio, stiffness_factor, angle_offset_deg, p_initial = CP.steerRatio, 1.0, 0.0, None
+  from openpilot.starpilot.system.starview.fixes import keep_learned  # fork fix 10
+  steer_ratio = keep_learned.starting_ratio(CP, steer_ratio)  # fork fix 10: the Sienna's measured one
 
   retrieve_success = False
   if last_parameters_data is not None and last_carparams_data is not None:
