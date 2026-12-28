@@ -50,6 +50,19 @@ def test_several_bookmarks_each_get_their_own_list(tmp_path):
   assert names(r, b)[0].endswith("--7--rlog.zst") and names(r, b)[-1].endswith("--9--rlog.zst")
 
 
+def test_one_made_by_itself_needs_less_before_it(tmp_path):
+  drive(tmp_path)
+  # taking the wheel 25 s into segment 5, and 10 s into segment 8 (20 s back is in 7)
+  a, b = int((T0 + 265) * 1000), int((T0 + 430) * 1000)
+  r = bookmark_logs.find([a, b], str(tmp_path), short=[a, b])
+  assert [n.split("--")[2] for n in names(r, a)] == ["5"] and [n.split("--")[2] for n in names(r, b)] == ["7", "8"]
+  r = bookmark_logs.find([a, b], str(tmp_path), short=[b])
+  assert [n.split("--")[2] for n in names(r, a)] == ["3", "4", "5"]              # his own beside it: as before
+  for none in (None, [], "x"):
+    assert bookmark_logs.find([a], str(tmp_path), short=none) == bookmark_logs.find([a], str(tmp_path))
+  assert not bookmark_logs.find([a], str(tmp_path), short=["x"])["ok"]
+
+
 def test_a_bookmark_the_comma_has_no_drive_for_gets_nothing(tmp_path):
   drive(tmp_path)
   t = int((T0 + 5000) * 1000)
@@ -80,7 +93,7 @@ def test_bad_times_are_refused(tmp_path):
 def test_starviewd_answers_only_with_the_car_off(tmp_path, monkeypatch):
   drive(tmp_path)
   monkeypatch.setattr(bookmark_logs, "ROOT", str(tmp_path))
-  monkeypatch.setattr(bookmark_logs.find, "__defaults__", (str(tmp_path),))
+  monkeypatch.setattr(bookmark_logs.find, "__defaults__", (str(tmp_path), None))
   t = int((T0 + 260) * 1000)
   r = make_hub(onroad=True, started=True).control({"action": "bookmark_logs", "times": [t]})
   assert not r["ok"] and r["carOn"]

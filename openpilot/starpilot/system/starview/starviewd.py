@@ -2453,10 +2453,10 @@ class Hub:
         return self._wipe(req)
       if act == "auto_wipers":   # {"op": "status" | "set", mode?, sens?, rear?, stopSlow?, hwyFast?, max?, tap?}
         return self._auto_wipers(req)
-      if act == "bookmark_logs":  # {"times": [unix ms]}: the log pieces around each bookmark (bookmark_logs.py)
+      if act == "bookmark_logs":  # {"times": [unix ms], "short": [some of them]}: the log pieces around each bookmark (bookmark_logs.py)
         if self.started:
           return {"ok": False, "carOn": True, "error": "The logs come once the car is off."}
-        return bookmark_logs.find(req.get("times"))
+        return bookmark_logs.find(req.get("times"), short=req.get("short"))
       if act == "ui_export":  # {"op": pieces | start | status | cancel | clear | allow_record | arm}: videos with the comma's screen
         return self._ui_export(req)
       if act == "pair_link":  # the pairing link, for the tablet's "show the code to pair a phone" (comma_pair.py)

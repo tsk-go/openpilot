@@ -1842,6 +1842,11 @@ Paths are under `openpilot/` unless noted.
     (/data/starview/last_car.json) stands in for the record an update puts aside, and with nothing learned the 4th-gen
     Sienna starts from its measured ratio 15.6. Tests: `starview/tests/test_keep_learned.py`.
 
+77. Shorter logs for the bookmarks the tablet makes by itself (patch 134, Dec 28; owner: "any steer I do by hand it gets
+    bookmarked"): StarView 3.1.0 saves a bookmark whenever he takes the wheel while openpilot steers, about one a minute
+    around town. `bookmark_logs` (66) takes `short`, those of the times: from 20 s before instead of 90. An older app doesn't
+    send it. Test: `test_bookmark_logs.test_one_made_by_itself_needs_less_before_it`.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.
