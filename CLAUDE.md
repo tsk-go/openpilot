@@ -3,6 +3,8 @@
 - Every commit (including merges) is authored and committed as `tsk-go <cmc686@gmail.com>`. Before committing, run
   `git config user.name tsk-go && git config user.email cmc686@gmail.com`.
 - Never mention Claude or Anthropic in commits: no `Co-Authored-By` trailer, no session links, no attribution lines.
+- Commit messages (owner, Dec 28): short and plain, the way a person types them - one simple title, a second line only when it's
+  really needed. No long explanations; details go in this file.
 - Every commit is signed with one of the owner's two SSH signing keys - no other key - so GitHub shows it as Verified.
   Both are Signing Keys on the tsk-go account:
   - main key: private key in the environment variable `GIT_SIGNING_KEY_B64` (base64 of the OpenSSH private key file;
@@ -78,7 +80,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads); the Toyota car side in
+  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -742,6 +744,16 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    van's swing 0.3 s later. Upstream fixed = upstream's low-speed steering itself stops that loop on the Sienna (its
    action floor - comma's #39182 put it at 2.5 m/s - or damping reaching 10 mph, or the Sienna's own tune): test
    with Galaxy's Low Speed Smoothing off in stop-and-go; no wobble -> remove ours, tell the owner patch 81 was dropped.
+
+10. **An update throws away the learned steering** (patch 133): `openpilot/starpilot/system/starview/fixes/keep_learned.py`;
+   in `openpilot/selfdrive/car/card.py` its import and the `keep_learned.previous(...)` line in `save_previous_car_params`;
+   in `openpilot/selfdrive/locationd/paramsd.py` the `starting_ratio` lines in `retrieve_initial_vehicle_params`;
+   `starview/tests/test_keep_learned.py`. The learners load their values only beside CarParamsPrevRoute, a whole CarParams,
+   which StarPilot (schema_cache, state_migration) retires at the first start after any update that adds or removes a field
+   of CarParams, for whatever car: Nov 24, Nov 29, Dec 19 and Dec 20 the van's learned ratio, delay and torque values were
+   lost and it steered 14 % too much (17.8 instead of its own 15.6) until they were learned again. Upstream fixed = the
+   learners compare a car's name kept apart from CarParams, or the record is converted instead of retired. The Sienna's
+   starting ratio of 15.6 stays ours either way (upstream's CarParams says 17.8).
 
 # Fork history
 
@@ -1806,6 +1818,29 @@ Paths are under `openpilot/` unless noted.
     the middle of a line): starviewd's `TermSession.write` wrote once to the pty, which takes about 4 KB at a time, and
     dropped the rest. What doesn't fit now waits (`typed`, tried again every 10 ms, 4 MB at most); ^C while a paste waits
     gives the rest up and empties the shell's input first. No app change. Tests: `starview/tests/test_terminal_paste.py`.
+
+75. The right steering force at low speed (patch 132, Dec 28; owner: "go through every possibility that makes the steering
+    overshoot or under steer ... fix this once and for all"). 47 minutes of his logs (Dec 16 - 20) and 31 other 4th-gen
+    Siennas: the EPS follows the command in 0.03 - 0.06 s and Lane Centering moves the wheel 1 - 3 degrees, neither is it.
+    openpilot takes the force a curve needs from the van's sideways acceleration alone; below 20 mph the wheel is held back
+    by its own angle (tyre scrub, about with its square root), so the formula has half of what it takes or less (0.40 needed
+    at 55 degrees and 7 mph, 0.13 expected; 0.94 at 195 degrees, 0.43 expected; 1.0 = 1500). StarPilot's correction has to
+    find the rest: 0.7 s late, 75 - 90 % of the angle, and jumpy. `starview/hold_force.py`, on the finished command
+    (controlsd, one line after LaC.update; an import and the object in __init__): 60 % of the missing force from a map of
+    speed and angle (at most 0.45, toward the curve only), StarPilot's low-speed correction (lsf) at 60 %, Turn Assist giving
+    back what is added; full to 16 mph, gone by 25, nothing with the driver's hand on the wheel, never past the controller's
+    own limit. The protected set isn't read or touched: the ramps, 2250 and the panda come after it. Its table of results is in
+    the file. 80 % overshot more; without the faster ramp (71) it does little for big turns, and the ramp alone does most of
+    them: the two belong together, with "Start turns sooner" and "Finish turns" off (their work is mostly done). Galaxy:
+    "Right steering force at low speed" under "Build steering force faster at low speed" (`torque` authority, changeable
+    while driving), default Off; On = /data/starview/hold_force_on. carControl's torque minus torqueState.output in an
+    rlog is what it added. FLM skips such frames (its replay of the controller doesn't match); it learns above 33 mph,
+    where nothing is added. Tests: `starview/tests/test_hold_force.py` (the logged forces, signs, limits, the driver's hand,
+    Turn Assist, turns by the real controller in a small simulated van, the real controlsd). Not yet driven.
+
+76. The learned steering stays through updates (patch 133, Dec 28; fork fix 10 above): a note of the car
+    (/data/starview/last_car.json) stands in for the record an update puts aside, and with nothing learned the 4th-gen
+    Sienna starts from its measured ratio 15.6. Tests: `starview/tests/test_keep_learned.py`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
