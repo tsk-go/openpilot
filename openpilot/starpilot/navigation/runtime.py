@@ -10,6 +10,7 @@ from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner,
 from openpilot.starpilot.system.starview.nav_routes import REFRESH_NS, fastest_first, keep_road, route_exclusions  # fork
 from openpilot.starpilot.system.starview.nav_routes import stopped_arrival  # fork: patch 112
 from openpilot.starpilot.system.starview import nav_rtk  # fork: off the route and new routes by the RTK fix
+from openpilot.starpilot.system.starview import nav_away  # fork: driving away from the route's turn
 from openpilot.starpilot.system.starview import turn_finish  # fork: the route's corner angles for modeld
 from openpilot.starpilot.navigation.route_engine import SLOW_MPS, MapboxRouteEngine, NavigationRoute, distance
 from openpilot.starpilot.navigation.google_routes import (
@@ -200,6 +201,7 @@ class RouteRuntime:
       return result
     progress = self.route.progress(coordinates, speed, bearing)
     progress = nav_rtk.progress(self, progress, now_ns)  # fork
+    progress = nav_away.progress(self, progress, coordinates, speed, bearing)  # fork
     turn_finish.route_turn(self.route, progress, now_ns)  # fork
     fresh = now_ns <= stamp + GPS_MAX_AGE_NS
     may_reroute = self._may_reroute(coordinates, progress, selected)
@@ -220,6 +222,7 @@ class RouteRuntime:
       self.future = self.executor.submit(self.engine.fetch, settings['token'], coordinates, settings['destination'], bearing, exclusions)
     hold = SLOW_OFF_ROUTE_NS if speed is None or speed < SLOW_MPS else OFF_ROUTE_NS
     hold = nav_rtk.hold(self, hold)  # fork
+    hold = nav_away.hold(self, hold)  # fork
     if self.off_route_since and now_ns - self.off_route_since >= hold:
       if self.route is self.phone_route:
         self.owner.drop_phone_trip(self.phone_trip)

@@ -440,6 +440,7 @@ def test_the_hooks_are_in_place():
   runtime = (OPENPILOT / "starpilot/navigation/runtime.py").read_text()
   assert "from openpilot.starpilot.system.starview import turn_finish  # fork" in runtime
   assert ("    progress = nav_rtk.progress(self, progress, now_ns)  # fork\n" +
+          "    progress = nav_away.progress(self, progress, coordinates, speed, bearing)  # fork\n" +
           "    turn_finish.route_turn(self.route, progress, now_ns)  # fork\n") in runtime
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_finish.rows(self, configurable))  # fork\n" in owner

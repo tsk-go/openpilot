@@ -77,7 +77,7 @@ Owner, Nov 24: keep this fork as close to upstream as possible, so syncs meet fe
 upstream fixes them (the owner may ask firestar). So our code lives in files of our own, and upstream's files carry only
 hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
-  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
+  intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
   hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned); the Toyota car side in
@@ -1846,6 +1846,22 @@ Paths are under `openpilot/` unless noted.
     bookmarked"): StarView 3.1.0 saves a bookmark whenever he takes the wheel while openpilot steers, about one a minute
     around town. `bookmark_logs` (66) takes `short`, those of the times: from 20 s before instead of 90. An older app doesn't
     send it. Test: `test_bookmark_logs.test_one_made_by_itself_needs_less_before_it`.
+
+78. No route turn when driving away from it (patch 135, Dec 28; owner's bookmark "Almost drove me into a car"): he had made
+    the route's last left turn, turned around and come back out the other way. Upstream places the car on the route by the
+    nearest point alone and looks at its direction only from 8 m/s, so the route said "turn left" at the corner beside him
+    while the distance grew (2.8, 4.2, 6.3 ... 100 m); the tablet signalled left, the model got the route's turn and at 13 mph
+    the van turned left where there is no street. 20 s until a reroute (none within 300 m of the destination: upstream's
+    rule). `starview/nav_away.py`: the way left along the route has grown 4 m while the car (2 m/s or more) heads 110 degrees
+    or more off it, and no part of the route within 25 m runs its way -> off the route: no turn for the model (controlValid),
+    no slowing for it, a reroute after upstream's 2 s at any speed. A new route that points backwards again before it was ever
+    followed is not asked for over and over; its turn is only kept from the model. Hooks in `navigation/runtime.py`: the
+    import, `nav_away.progress` right after nav_rtk's, `nav_away.hold` after nav_rtk's. Replayed on that drive: flagged from
+    the turnaround on, 40 s before the near miss, and nowhere else. The tablet's own check (the distance must come down before
+    its blinker goes on): StarView 3.1.1 `TurnAway.kt`. Tests: `starview/tests/test_nav_away.py` (12, through the real
+    RouteRuntime; one shows upstream alone still keeps the turn: when that fails, drop it). Not yet driven.
+    Same drive, the 2:45 pm right turn he had to finish himself: the model let go halfway (its ask 0.05 - 0.07 / m, its own
+    plan 0.16 - 0.18); replayed open loop, "Finish turns" (64) asks 0.10 - 0.15 there and adds nothing in the near miss.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
