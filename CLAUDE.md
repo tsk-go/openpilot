@@ -1890,6 +1890,13 @@ Paths are under `openpilot/` unless noted.
     on PYTHONPATH, not its numpy), compile c_generated_code's C files against its include / lib into
     libacados_ocp_solver_long.so and acados_ocp_solver_pyx.so (rpath $ORIGIN), put those over the tracked aarch64 files for
     the test run only, `git checkout` them after. Upstream's planner tests run here with it.
+    Patch 140 (Dec 29, his first drive with it: a right turn "started slowing down ... but started too late and it didn't make
+    it", a left one "ended up in the wrong side of the road"): the model starts a turn ~3 s after it gets the desire, wherever
+    the van is, so the speed decides where. Left turns at 5 - 8 mph all ended 0.5 - 1.7 m left of the new street's middle, one
+    at 11 - 13 mph on the right side: left turns are upstream's 14 mph again on the way in, no early start, and in the turn
+    2.0 m/s2 sideways instead of 1.2. Right turns: 12 mph where the blinker comes on (one that came at 14 began 10 m before the
+    corner and missed it, the good one 14 m), and within 13 m a plan of 0.022 / m alone starts it (11.4 m instead of 8.7 m
+    before the corner there; the other logged turns unchanged). Not yet driven.
 
 81. Stop first, then turn (patch 138, Dec 29; owner at a red light before a left turn: "It never passed a red light on its own.
     It must be something in the code you changed"). At 8 mph the model planned to stop 11 m ahead, 30 m before the corner; the

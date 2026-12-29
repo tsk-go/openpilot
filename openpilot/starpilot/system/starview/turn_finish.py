@@ -73,6 +73,9 @@ already steers that way (`EARLY_ASK` 0.01 / m); its floor is `EARLY_SCALE` 0.6 o
 turned in, then 0.85 as before (simulated on that turn, slower and sooner: 1.0 -> 0.6 m outside the plan, 0.2 m inside at
 the most; 0.85 from the start put it up to 1.6 m inside). On Dec 17 the same corner's plan had gone straight again long before
 that (at 25 m), so nothing would have been added there; a turn without a route never starts early.
+Patch 140 (Dec 29): only right turns start early (left ones got too tight, turn_speed.py), and within `EARLY_NEAR_M` 13 m a
+plan turning `EARLY_NEAR_PLAN` 0.022 / m is enough unless the model steers the other way: at one right turn the ask only
+came 8.7 m before the corner and the van missed it; this begins at 11.4 m. The logged turns before it are unchanged.
 
 openpilot's curvature is positive to the right (turn_curve.SIDES). Galaxy's switch "Finish turns" (was "Finish route turns") (Driving
 controls, under "Start the turn when pulling away"), default OFF: On is the file /data/starview/turn_finish_on, looked
@@ -114,6 +117,8 @@ CORNER_NEAR_M = 20.0          # a route turn: no floor while its corner is farth
 EARLY_M = 17.0                # patch 136: the route's corner this near, the plan turning and the ask with it ...
 EARLY_PLAN, EARLY_ASK = 0.035, 0.01   # ... at least this much (1/m) ...
 EARLY_S = 0.2                 # ... for this long: the turn has begun
+EARLY_NEAR_M, EARLY_NEAR_PLAN, EARLY_NEAR_ASK = 13.0, 0.022, -0.002   # this near a gentler plan alone is enough (patch 140)
+EARLY_SIDE = 1.0              # right turns only (patch 140)
 EARLY_SCALE = 0.6             # ... with this share of the plan until the van has really turned in (then PLAN_SCALE)
 NEW_MANEUVER_M = 15.0         # the route's distance jumping up this much: the next maneuver, this corner is behind
 MAX_TURNING_S = 12.0
@@ -390,8 +395,9 @@ class TurnFinish:
         self.turned_in = self.begun = True
       if not self.turned_in:
         if not self.begun:
-          early = (self.early and self.route and not self.passed and self.corner_m <= EARLY_M and desire in SIDES and
-                   self.plan >= EARLY_PLAN and model_k >= EARLY_ASK)
+          least, ask = (EARLY_PLAN, EARLY_ASK) if self.corner_m > EARLY_NEAR_M else (EARLY_NEAR_PLAN, EARLY_NEAR_ASK)
+          early = (self.early and self.side == EARLY_SIDE and self.route and not self.passed and self.corner_m <= EARLY_M and
+                   desire in SIDES and self.plan >= least and model_k >= ask)
           self.early_s = self.early_s + dt if early else 0.0
           if self.early_s >= EARLY_S:
             self.begun = True

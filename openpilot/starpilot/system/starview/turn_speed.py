@@ -11,7 +11,8 @@ What the logs of that turn and the two after it showed:
 - The van ran 2 - 2.6 m outside the path the model itself had planned (0.5 m in that evening's good turn).
 
 So, 4th-gen Sienna with openpilot on the pedals, only ever slower than upstream's target:
-- On the way in (`_approach`): upstream's own slowdown (its 14 mph, its distance rule, "Turn slowdown distance"), done
+- On the way in to a right turn (`_approach`; until patch 140 to a left one too): upstream's own slowdown (its 14 mph, its
+  distance rule, "Turn slowdown distance"), done
   15 m earlier, so it is over when the blinker comes on (~105 ft before the turn); and once the blinker is on for that
   turn, down to 8 mph by 17 m before the corner's middle for a corner of 75 degrees or more (7 from 110), rising to 12 at
   45 degrees; less than that is left to upstream. The angle is the route line's (turn_finish's file); unknown = a normal
@@ -24,6 +25,15 @@ So, 4th-gen Sienna with openpilot on the pedals, only ever slower than upstream'
 - Nothing with the gas or the brake pressed, openpilot off the pedals, no fresh data, or the switch off.
 It goes in as (part of) upstream's own navigation target, so the planner brakes for it as gently as for upstream's (at
 most 1 m/s2) and lets nothing speed the van up past it.
+
+Patch 140 (Dec 29, his first drive with it, 0:14 - 0:36 am). The model starts a turn about 3 s after it gets the turn
+desire, wherever the van is by then, so the speed decides where it turns:
+- Right turns: one where the van came to the blinker at 14 mph began 10 m before the corner and missed it ("started
+  slowing down too late"); one that began 14 m before it ended 2 m on the right side of the new street, as it should. So on
+  the way to a right turn it is at `BLINKER_MPH` 12 by the time the blinker comes on.
+- Left turns got too tight: at 5 - 8 mph all three ended 0.5 - 1.7 m on the wrong side of the new street's middle ("ended up
+  in the wrong side of the road"); one at 11 - 13 mph the evening before ended 0.4 m on the right side. So a left turn is
+  left to upstream's 14 mph on the way in, and in it the sideways push may be `LAT_LEFT` 2.0 m/s2 (0.075 / m = 11.5 mph).
 
 The same switch lets Finish turns, if that is on, follow the model's plan a little earlier at a route's corner
 (turn_finish.py, patch 136).
@@ -41,9 +51,9 @@ from openpilot.starpilot.system.starview import turn_curve, turn_finish
 
 KEY = "starview:turn_speed"
 LABEL = "Slower, sooner turns"
-REASON = ("For tight corners: slows to about 8 mph for a turn of your route once the blinker is on (StarPilot itself " +
-          "only slows to 14), and doesn't speed up again until the van is around. With Finish turns on it also starts turning a little sooner " +
-          "at the route's corner. Only ever slower, with openpilot on the pedals. Takes effect within a second.")
+REASON = ("For the right turns of your route: slows to about 8 mph once the blinker is on (StarPilot itself only slows to 14), and with " +
+          "Finish turns on starts turning a little sooner at the corner. In any signalled turn it doesn't speed up again until the van is " +
+          "around. Only ever slower, with openpilot on the pedals. Takes effect within a second.")
 ON_FILE = turn_finish.EARLY_ON_FILE
 
 MPH = CV.MPH_TO_MS
@@ -54,7 +64,9 @@ MODIFIERS = turn_finish.TURN_MODIFIERS
 NORMAL_ANGLE, SHARP_ANGLE = 90.0, 120.0                # when the route's line doesn't say
 BEFORE_BLINKER_M = 15.0         # upstream's slowdown done this much earlier
 BRAKE, AT_CORNER_M = 0.9, 17.0  # with the blinker on: m/s2, and at the corner's speed this far before its middle
-LAT = 1.2                       # m/s2
+LAT, LAT_LEFT = 1.2, 2.0        # m/s2
+BLINKER_MPH, BLINKER_M = 12.0, 30.0   # a right turn: this speed where its blinker comes on
+BLINKER_BRAKE = 0.75
 MIN_SPEED = 6 * MPH
 MAX_SPEED = 25 * MPH            # the curve part: a turn, not a road's curve
 MIN_CURVE = 0.03                # 1/m: a 33 m radius (LAT there: 14 mph, upstream's own target)
@@ -79,11 +91,11 @@ def corner_mph(angle: float) -> float | None:
   return CORNERS[-1][1]
 
 
-def curve_speed(curve: float) -> float | None:
+def curve_speed(curve: float, lat: float = LAT) -> float | None:
   """m/s for turning this tight (1/m); None when it isn't a tight turn."""
   if not curve >= MIN_CURVE:
     return None
-  return max(math.sqrt(LAT / curve), MIN_SPEED)
+  return max(math.sqrt(lat / curve), MIN_SPEED)
 
 
 class TurnSpeed:
@@ -135,7 +147,7 @@ class TurnSpeed:
       return None
     turn, cs = nav.instruction, sm["carState"]
     modifier = str(turn.maneuverModifier)
-    if turn.maneuverType != "turn" or modifier not in MODIFIERS:
+    if turn.maneuverType != "turn" or modifier not in MODIFIERS or "eft" in modifier:
       return None
     minimum = max(float(self.cp.minSteerSpeed), 0.0)
     traveled = float(cs.vEgo) * ((now_ns - nav.locationMonoTime) / 1e9)
@@ -143,10 +155,12 @@ class TurnSpeed:
     mph = corner_mph(self._corner_angle(modifier, now_ns))
     if speed is None or mph is None:
       return None
-    signal = cs.leftBlinker and not cs.rightBlinker if "eft" in modifier else cs.rightBlinker and not cs.leftBlinker
-    if signal:
+    ahead = turn.distanceMeters - traveled
+    blinker = max(BLINKER_MPH, mph) * MPH
+    speed = min(speed, math.sqrt(blinker * blinker + 2 * BLINKER_BRAKE * max(ahead - BLINKER_M, 0.0)))
+    if cs.rightBlinker and not cs.leftBlinker:
       corner = max(mph * MPH, minimum)
-      speed = min(speed, math.sqrt(corner * corner + 2 * BRAKE * max(turn.distanceMeters - traveled - AT_CORNER_M, 0.0)))
+      speed = min(speed, math.sqrt(corner * corner + 2 * BRAKE * max(ahead - AT_CORNER_M, 0.0)))
     return speed
 
   # --- in the turn
@@ -180,7 +194,7 @@ class TurnSpeed:
       return None
     self._smooth += min(dt / SMOOTH_S, 1.0) * (min(now, 0.2) - self._smooth)
     self.curve = max(self._smooth, self.curve - LET_GO * dt)
-    return curve_speed(self.curve)
+    return curve_speed(self.curve, LAT_LEFT if self.side < 0 else LAT)
 
   # --- the hook
 

@@ -1,5 +1,5 @@
-"""Slower, sooner turns (patch 136): below upstream's 14 mph at a route's corner once the blinker is on, no speeding up
-while the van is still turning, and Finish turns beginning a little earlier. Off by default; only ever slower."""
+"""Slower, sooner turns (patches 136, 140): below upstream's 14 mph at a route's right turn, no speeding up while the van is
+still turning, and Finish turns beginning a little earlier. Off by default; only ever slower."""
 import json
 import math
 from pathlib import Path
@@ -89,20 +89,30 @@ def test_below_upstream_only_with_the_blinker(tmp_path):
   upstream = target(limiter(tmp_path / "x", on=False), make_sm(dist=17.))
   assert upstream == pytest.approx(14.)
   assert target(limit, make_sm(dist=17.)) == pytest.approx(ts.corner_mph(89.6))
-  assert target(limit, make_sm(dist=17., blinker="")) == pytest.approx(14.)      # not signalled (not in a turning lane)
-  assert target(limit, make_sm(dist=17., blinker="left")) == pytest.approx(14.)  # the other way
-  # the way there: never more than upstream's, reaching 14 before the blinker comes on at ~32 m
-  assert target(limit, make_sm(dist=35., blinker="")) == pytest.approx(14.)
+  assert target(limit, make_sm(dist=17., blinker="")) == pytest.approx(12.)      # not signalled (not in a turning lane)
+  assert target(limit, make_sm(dist=17., blinker="left")) == pytest.approx(12.)  # the other way
+  # the way there: never more than upstream's, reaching 12 where the blinker comes on, at ~30 m
+  assert target(limit, make_sm(dist=30., blinker="")) == pytest.approx(12.) and target(limit, make_sm(dist=40., blinker="")) > 13.
   for dist in range(5, 150, 5):
     for blinker in ("", "right"):
       ours = target(limit, make_sm(dist=float(dist), blinker=blinker))
       assert ours <= target(limiter(tmp_path / "x", on=False), make_sm(dist=float(dist), blinker=blinker)) + 1e-9
-  gaps = [target(limit, make_sm(dist=32., blinker="")) - target(limit, make_sm(dist=32., blinker="right"))]
-  assert 0. <= gaps[0] < .5                                                       # no step when the blinker comes on
+  gap = target(limit, make_sm(dist=30., blinker="")) - target(limit, make_sm(dist=30., blinker="right"))
+  assert 0. <= gap < .5                                                           # no step when the blinker comes on
+
+
+def test_a_left_turn_is_left_to_upstream_on_the_way_in(tmp_path):
+  """Slower than that the van cut the corner: three left turns ended on the wrong side of the new street (patch 140)."""
+  for modifier in ("left", "sharpLeft"):
+    limit, upstream = limiter(tmp_path, angle=-90., modifier=modifier), limiter(tmp_path / "x", on=False)
+    for dist in range(3, 150, 7):
+      for blinker in ("", "left"):
+        sm = make_sm(dist=float(dist), modifier=modifier, blinker=blinker)
+        assert target(limit, sm) == target(upstream, sm)
 
 
 def test_the_corners_angle(tmp_path):
-  assert target(limiter(tmp_path, angle=-60., modifier="left"), make_sm(dist=10., modifier="left", blinker="left")) == pytest.approx(10.)
+  assert target(limiter(tmp_path, angle=60.), make_sm(dist=10.)) == pytest.approx(10.)
   assert target(limiter(tmp_path, angle=30.), make_sm(dist=10.)) == pytest.approx(14.)        # a bend: upstream's
   assert target(limiter(tmp_path / "none"), make_sm(dist=10.)) == pytest.approx(ts.corner_mph(ts.NORMAL_ANGLE))    # not known
   assert target(limiter(tmp_path / "none"), make_sm(dist=5., modifier="sharpRight")) == pytest.approx(7.)
@@ -149,9 +159,9 @@ def test_a_wide_turn_is_faster_and_a_road_curve_or_lane_change_is_left_alone(tmp
   assert drive(limiter(tmp_path), 20, lambda i, now: make_sm(v_mph=12., blinker="", curve=.08, ask=.08, plan=.08, now=now, **far))[-1] is None
   assert drive(limiter(tmp_path), 20, lambda i, now: make_sm(v_mph=26., curve=.05, ask=.05, plan=.05, now=now, **far))[-1] is None
   assert drive(limiter(tmp_path), 20, lambda i, now: make_sm(v_mph=12., blinker="left", curve=.08, ask=.08, plan=.08, now=now, **far))[-1] is None
-  # the plan ahead turns: slower before the wheel does (right and left)
-  for side, blinker in ((1, "right"), (-1, "left")):
-    assert drive(limiter(tmp_path), 20, lambda i, now, s=side, b=blinker: make_sm(v_mph=12., blinker=b, plan=.1 * s, now=now, **far))[-1] < 8.5
+  # the plan ahead turns: slower before the wheel does, a left turn less (patch 140)
+  for side, blinker, speed in ((1, "right", 7.75), (-1, "left", 10.)):
+    assert drive(limiter(tmp_path), 20, lambda i, now, s=side, b=blinker: make_sm(v_mph=12., blinker=b, plan=.1 * s, now=now, **far))[-1] == pytest.approx(speed, abs=.3)
 
 
 def test_only_ever_slower_and_never_under_six(tmp_path):
@@ -256,6 +266,20 @@ def test_not_begun_early(tmp_path, case):
   ask, plan = .005 if case == "model steers straight" else .02, .02 if case == "plan straight" else .07
   dist = None if case == "no route" else (22. if case == "too far" else 16.)
   assert all(step(ask, plan, v=.5, dist=dist) == ask for _ in range(30)) and not fin.begun
+
+
+def test_close_to_the_corner_the_plan_alone_is_enough(tmp_path):
+  """Dec 29, 0:33 am, the right turn it missed: the plan turned from 12 m on, the model's ask only from 8.7 m on (patch 140)."""
+  _, step, _ = _finish(tmp_path, corner=11.5)
+  assert [step(.002, .035, v=.5, dist=11.5) for _ in range(20)][-1] == pytest.approx(tf.EARLY_SCALE * .035, rel=.05)
+  for ask, plan, dist in ((.002, .035, 14.), (.002, .015, 11.5), (-.01, .035, 11.5)):       # farther, a plan too straight, the ask the other way
+    fin, step, _ = _finish(tmp_path, corner=dist)
+    assert all(step(ask, plan, v=.5, dist=dist) == ask for _ in range(30)) and not fin.begun
+
+
+def test_a_left_turn_never_begins_early(tmp_path):
+  fin, step, _ = _finish(tmp_path, angle=-90.)
+  assert all(step(-.02, -.07, v=.5, desire=log.Desire.turnLeft, dist=12.) == -.02 for _ in range(30)) and not fin.begun
 
 
 def test_an_early_start_the_plan_leaves_adds_nothing_and_ends(tmp_path):
