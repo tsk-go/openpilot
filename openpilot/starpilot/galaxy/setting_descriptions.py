@@ -7,7 +7,7 @@ from openpilot.starpilot.ui.long_profile_feature import CATEGORY_HELP, VALUE_HEL
 from openpilot.starpilot.galaxy.tesla_vehicle_text import WAKE_DESCRIPTION, alpha_long_description, is_tesla
 from openpilot.starpilot.ui.feature_settings_state import SLC_OFFSET_KEYS
 
-from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION
+from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION, AUTO_RESUME_DESCRIPTION
 
 DESCRIPTIONS = {
   'VolkswagenMuteClusterTakeover': 'Hides StarPilot’s takeover message and chime in the instrument cluster. StarPilot’s device alerts stay active.',
@@ -71,7 +71,8 @@ DESCRIPTIONS = {
   'CustomCruise': 'Sets how much a short cruise-button press changes the set speed.',
   'CustomCruiseLong': 'Sets how much holding a cruise button changes the set speed.',
   'ReverseCruise': 'Swaps the Toyota short-press and held-press cruise-speed increments.',
-  'ForceStops': 'Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue.',
+  'AutoResumeStopSigns': AUTO_RESUME_DESCRIPTION,
+  'ForceStops': 'Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Resume manually by default.',
   'ForceStopDistanceOffset': 'Moves the planned stopping point. Positive values stop farther forward; negative values stop earlier.',
   'LeadApproachBuffer': 'Gradually adds following distance when approaching a slower or braking lead vehicle.',
   'RedneckCruise': 'Adjusts conventional factory cruise with Resume and Set after the next startup.',
@@ -118,11 +119,15 @@ DESCRIPTIONS = {
   'reset_calibration': 'Clears saved camera and steering calibration. The device recalibrates on the next drive.',
   'reset_driver_monitoring': 'Clear saved wheel-side detection. Automatic detection restarts on the next drive.',
   'AlwaysAllowUploads': 'Allows queued full logs and videos to upload over metered networks. This uses mobile data.',
+  'RecordAudio': 'Records microphone audio with your drives. Uploaded dashcam videos can include conversations. Applies next drive.',
+  'RecordFront': 'Records cabin video for upload to help improve driver monitoring. Applies next drive.',
   'UseVOACC': ('Use vision-only adaptive cruise control instead of radar-assisted lead detection. ' +
                'Requires StarPilot longitudinal control. Applies next drive; radar faults and safety checks remain active.'),
   'ToyotaAutoHold': ('Holds the brakes after you press the brake for over one second at a complete stop ' +
     'with cruise main on and cruise disengaged. Press the accelerator to release.'),
   'GMPedalLongitudinal': 'Uses a detected compatible pedal interceptor for StarPilot acceleration control.',
+  'NavAutoDrive': ('Drives your route: steers through its turns, forks and exits, slows for them and prompts lanes and signals. ' +
+    'Adds navigation driving models with an external GPU.'),
   'SafeMode': 'For troubleshooting. Limits StarPilot features and can restore factory cruise control on the next drive.',
   'DisableOpenpilotLongitudinal': 'Turns off StarPilot acceleration and braking control for the supported Bolt configuration.',
   'VoltSNG': 'Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it.',
@@ -227,6 +232,7 @@ INITIALIZATION = {
   'TurnAssist': ('Applies when driving processes next start: the selected torque controller creates its ' +
     'low-speed feedback controller and filter state at initialization.'),
   'ToyotaAutoHold': 'Requires the next vehicle startup to configure the brake-hold permission in CarParams and Panda safety.',
+  'NavAutoDrive': 'Applies next drive.',
   'DisableOpenpilotLongitudinal': 'Requires the next vehicle startup to rebuild cruise ownership and Panda safety configuration.',
   'GMAutoHold': 'First enable requires the next vehicle startup to configure the brake-hold safety permission. An already admitted hold can be disabled live.',
   'VoltOnePedalMode': ('First enable requires the next vehicle startup to configure the braking safety ' +
@@ -431,6 +437,8 @@ def description(row):
   base = purpose(row)
   if base is None:
     return row.reason
+  if row.key in ('RecordAudio', 'RecordFront') and row.reason:
+    return f"{row.reason} {base}"
   suffix = INITIALIZATION.get(row.key, '')
   if row.key == 'steering_delay':
     suffix = row.reason.strip()

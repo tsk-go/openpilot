@@ -52,7 +52,7 @@ PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehi
                    "slc", "lane", "lane_change", "profiles", "profiles/developer", "personalities",
                    "traffic", "aggressive", "standard", "relaxed",
                    "curve", "torque", "torque/developer", "tuning", "torque/bluepilot", "aol", "wheel", "appearance", "display",
-                   "data", "power", "sounds", "pip", "sentry", "vasm",
+                   "data", "recording", "power", "sounds", "pip", "sentry", "vasm",
                    *(f"{name}/{category}" for name in ("traffic", "aggressive", "standard", "relaxed")
                      for category in ("acceleration", "braking", "following"))))
 CONFIRM_ACTIONS = (FEATURE_CONFIRM_ACTIONS - {SETUP_ACTION}) | {*AEB_ICON_KEYS.values(), SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET}
@@ -139,7 +139,9 @@ def _qualified(ctx: AuthorityContext, group: str, *, params=None) -> bool:
       return bool((cp.openpilotLongitudinalControl or ctx.configuration_longitudinal) and not cp.notCar and not cp.dashcamOnly and not cp.passive)
     if group == "slc":
       from openpilot.starpilot.car.hyundai.software_cruise_settings import slc_configurable
-      return bool((cp.openpilotLongitudinalControl or ctx.configuration_longitudinal or slc_configurable(cp, params)) and
+      from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable as stock_slc_configurable
+      return bool((cp.openpilotLongitudinalControl or ctx.configuration_longitudinal or slc_configurable(cp, params) or
+                   (cp.carFingerprint == "HYUNDAI_I30_2026" and stock_slc_configurable(cp, params))) and
                   not cp.notCar and not cp.dashcamOnly and not cp.passive)
     if group == "long":
       return bool((cp.openpilotLongitudinalControl or ctx.configuration_longitudinal) and
@@ -160,9 +162,9 @@ def _onroad_preference(page: str, key: str) -> bool:
   # Regular saved choices are consumed by their runtime owners. Only explicit
   # multi-key reset/repair operations need the offroad transaction boundary;
   # their owners independently recheck that requirement at commit time.
-  return bool(page not in ("starport_options", "power") and key not in AEB_ICON_KEYS.values() and key and key != SETUP_ACTION and key not in (
+  return bool(page not in ("starport_options", "power", "recording") and key not in AEB_ICON_KEYS.values() and key and key != SETUP_ACTION and key not in (
     VOACC_KEY, HOLD_KEY, SAFE_MODE, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
-    "ToyotaDashDistanceSync", "ToyotaFarRadarLead", "EarlyRadarLead", "reset_profiles", "curve_reset", "slc_reset",
+    "ToyotaDashDistanceSync", "ToyotaFarRadarLead", "EarlyRadarLead", "AutoResumeStopSigns", "reset_profiles", "curve_reset", "slc_reset",
     "conditional:reset",
   ) and not is_long_confirm_action(key) and not key.startswith("torque_repair:"))
 
@@ -691,6 +693,14 @@ class SettingsGateway:
         self._read = (ctx, self.clock() + READ_CONTEXT_TTL)
       return ctx
 
+  def navigation_setup(self) -> dict:
+    from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    from openpilot.starpilot.navigation.nav_model_feed import enabled
+    from openpilot.starpilot.navigation.blind_spot import blind_spot_sensors
+    ctx = self._read_context()
+    return {"enabled": enabled(self.params), "parked": bool(ctx.parked), "supported": steering_capable(ctx.cp) if ctx.cp is not None else None,
+            "blindSpot": blind_spot_sensors(ctx.cp) if ctx.cp is not None else None}
+
   def _child_pages(self, ctx: AuthorityContext) -> dict:
     """Sub-menu pages built for badges and visibility, kept briefly for the same vehicle state."""
     if not self.share_reads:
@@ -768,7 +778,7 @@ class SettingsGateway:
   def _power_owner(self, ctx: AuthorityContext, *, live: bool = False,
                    session_valid: Callable[[], bool] = lambda: True) -> PowerOwner:
     parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid, parked_only=True)
-    return PowerOwner(self.params, parked)
+    return PowerOwner(self.params, parked, vehicle_params=lambda: ctx.cp)
 
   def _display_owner(self, ctx: AuthorityContext, *, live: bool = False,
                      session_valid: Callable[[], bool] = lambda: True) -> DisplayOwner:
@@ -876,7 +886,7 @@ class SettingsGateway:
   def _owner_state(self, page: str, ctx: AuthorityContext):
     if page == "localization":
       return self._localization_owner(ctx).snapshot(include_temperature=True)
-    if page == "starport_options":
+    if page in ("starport_options", "recording"):
       return self._device_settings_owner(ctx).snapshot(page)
     if page == "developer":
       state = self._appearance_owner(ctx).developer_snapshot()
@@ -1207,7 +1217,7 @@ class SettingsGateway:
       return self._vasm_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "localization":
       return self._localization_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
-    if intent.page == "starport_options":
+    if intent.page in ("starport_options", "recording"):
       return self._device_settings_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     from openpilot.starpilot.ui.preap_radar_feature import DEVICE_ONLY
     if intent.request.key in DEVICE_ONLY:

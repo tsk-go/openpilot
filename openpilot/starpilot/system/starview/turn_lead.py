@@ -28,6 +28,7 @@ import os
 import threading
 from collections import deque
 
+from openpilot.starpilot.system.starview import nav_drive
 from openpilot.starpilot.system.starview import turn_curve
 
 KEY = "starview:turn_lead"
@@ -190,7 +191,7 @@ def rows(owner, configurable: bool) -> tuple:
   return (FeatureRow(KEY, LABEL, label(current), str(current).encode(), tuple(LEADS),
                      available=bool(configurable and owner.authority("torque")), default_value="Off",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=capability,
-                     reason=REASON if configurable else "Unavailable with the current vehicle or feature settings"),)
+                     reason=REASON + nav_drive.NOTE if configurable else "Unavailable with the current vehicle or feature settings"),)
 
 
 def apply(owner, request) -> bool:

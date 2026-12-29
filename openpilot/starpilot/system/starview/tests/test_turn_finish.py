@@ -428,7 +428,7 @@ def test_galaxy_row(tmp_path, monkeypatch):
 def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_finish import TurnFinish  # fork" in modeld
-  assert "  turn_finish = TurnFinish(CP, log_event=cloudlog.event)  # fork\n" in modeld
+  assert "  turn_finish = TurnFinish(turn_cp, log_event=cloudlog.event)  # fork\n" in modeld
   assert ("      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns\n" +
           "      prev_action = action\n") in modeld                      # the model's prev_action never gets the floor
   # after the whole creep-turn block (Dec 19 sync: upstream's else also clears its pull-away flag, `creep_departure`)

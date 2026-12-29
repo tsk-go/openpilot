@@ -46,6 +46,7 @@ import os
 from openpilot.common.constants import CV
 from openpilot.starpilot.lateral.model_turn_assist import _plan_dual_probe, get_plan_reach
 from openpilot.starpilot.navigation import intent
+from openpilot.starpilot.system.starview import nav_drive
 from openpilot.starpilot.system.starview import turn_curve, turn_finish
 
 KEY = "starview:turn_speed"
@@ -247,7 +248,7 @@ def rows(owner, configurable: bool) -> tuple:
   return (FeatureRow(KEY, LABEL, "On" if on else "Off", b"1" if on else b"0", ("Off", "On"),
                      available=bool(configurable and owner.authority("torque")), default_value="Off",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=capability,
-                     reason=REASON if configurable else "Unavailable with the current vehicle or feature settings"),)
+                     reason=REASON + nav_drive.NOTE if configurable else "Unavailable with the current vehicle or feature settings"),)
 
 
 def apply(owner, request) -> bool:

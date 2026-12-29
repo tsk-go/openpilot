@@ -232,7 +232,7 @@ def test_galaxy_row(off_file):
 def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_curve import TurnCurve  # fork" in modeld
-  assert "  turn_curve = TurnCurve(CP)  # fork\n" in modeld
+  assert "  turn_curve = TurnCurve(turn_cp)  # fork\n" in modeld
   # after filter_action and right before prev_action = action (Dec 19 sync: upstream's pull-away creep correction reads
   # the last frame's curve in between, `previous_curvature`, which our line doesn't touch)
   hook = "      turn_curve.update(action, model_output, v_ego, desire, sm)  # fork: the whole curve in slow turns\n"

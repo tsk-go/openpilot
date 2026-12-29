@@ -48,12 +48,14 @@ ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collaps
 # text button for "Default", a slider's value beside its label and its two ends under it ("%" without a space) instead
 # of "min to max · step", "Adv" for advanced rows, a chevron for groups - mirrored in StarView 2.99.0 (GalaxyCards.kt,
 # starview-data galaxy-dec22).
-PRESENTATION_SHA256 = "41b5d49ed7df80ac86bd631878360e23b80e67d7c91c4c08f9468ebb8c5a0a79"
+# Dec 29 sync: whole numbers sent as "5.0" compared as numbers with the slider's 5 (sameValue); GalaxyRow always did.
+PRESENTATION_SHA256 = "72f91593d4d72b7e9616ebd89c36ccd880bfb3c03d43bd62396d983f50acac76"
 # Dec 22 sync: setting-groups.js arranges each page's rows - CARDS (titled cards, terse and folded ones), CHILDREN
 # (settings nested under their switch, hidden while it is off), BRIEF. StarView 2.99.0 copies the three tables
 # (GalaxyCards.kt CARDS / CHILDREN / BRIEF): when this file changes, copy them again.
 SETTING_GROUPS = GALAXY / "web" / "js" / "setting-groups.js"
-SETTING_GROUPS_SHA256 = "c07ba2cbd42ff67889a22dec57fc65abacdedf778313600a4fe5e17132ceb154"
+# Dec 29 sync: "Auto Resume for stopsigns" in the Stopping card, nested under Enhanced Stops (starview-data route-prompts).
+SETTING_GROUPS_SHA256 = "5011dddfd988707c528cca341e09361b70e2582ae912600a0db01061f549ac88"
 # rows Galaxy starts folded, which StarView folds the same way (GalaxyCards.foldHeadings, 2.99.0): the StarPort
 # experimental-fix headings
 FOLDED_ROW_FILES = {"galaxy/device_settings.py"}

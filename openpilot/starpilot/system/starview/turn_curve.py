@@ -36,6 +36,8 @@ import threading
 
 from openpilot.cereal import log
 
+from openpilot.starpilot.system.starview import nav_drive
+
 KEY = "starview:turn_curve"
 LABEL = "Full curve in slow turns"
 REASON = ("Below 5.6 mph openpilot steers only part of the curve the driving model plans, against wobble. While " +
@@ -159,7 +161,7 @@ def rows(owner, configurable: bool) -> tuple:
   return (FeatureRow(KEY, LABEL, "On" if on else "Off", b"1" if on else b"0", ("Off", "On"),
                      available=bool(configurable and owner.authority("torque")), default_value="On",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=capability,
-                     reason=REASON if configurable else "Unavailable with the current vehicle or feature settings"),)
+                     reason=REASON + nav_drive.NOTE if configurable else "Unavailable with the current vehicle or feature settings"),)
 
 
 def apply(owner, request) -> bool:

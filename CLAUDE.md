@@ -85,8 +85,8 @@ hooks - an import and one-line calls, each marked `# fork`:
 - StarView under `openpilot/starpilot/system/starview/`: `lanes.py` (lane changes and turns: desire_helper, modeld,
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
-  `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
+  `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model, sound and state map downloads), `ui_export.py` (the replay owner's and render worker's
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: which of our turn helpers run), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -639,6 +639,28 @@ errors as pure upstream built here; controls, Galaxy, updater, Toyota, replay, s
 failures and 307 errors as pure upstream, plus test_low_speed_smoothing_page (needs raylib_nb here, as before); the x86
 params library rebuilt for the new keys.
 
+Dec 29 (branch `testing-nav`, not `testing`): synced up to upstream `testing` `a8fb85a7a7` (226 commits, Dec 23 - 29) on a
+branch of its own, to try upstream's Experimental Navigation; `testing` stays as it was. Five source conflicts, all at our
+hook lines, both sides kept: desire_helper.py - upstream's `status` / `nav_allowed` and new `update` arguments (a route lane
+change asked for by the driver's signal), our `starview.begin` first in it; intent.py - upstream split TurnIntent.select
+(`select_route`, `held_for_stop`), our two latch lines (111, 138) now at the end of `held_for_stop`, the signal pair before
+upstream's stop checks; modeld.py - upstream's StopAhead / SideTurn / TurnReminder (only with Experimental Navigation) beside
+our helpers, which get `turn_cp` (fork history 83); runtime.py - upstream's `unroutable` / arrival spot beside our live-traffic
+refresh (`phone_dropped` is gone); route_engine.py - imports. Panda images rebuilt from the merged source (upstream changed
+Volvo, Tesla, Honda and Hyundai safety and a Prius-only number in `toyota_aol.h`; ours are upstream's + 424 bytes (F4) / + 864
+(H7 and paired)). Nothing of the Sienna's limit was touched and the protected set passes. Brings Experimental Navigation
+(`NavAutoDrive`, off, next drive: a driving model fed the route's map - Galaxy's "Hairpin" - with downloadable state maps;
+it takes the route's turns by itself and asks for the driver's signal before a lane change), "Auto Resume for stopsigns"
+(`AutoResumeStopSigns`, off, does what our 82 does after 1 s; ours stays because it needs no switch, and both on is fine),
+shorter Enhanced Stops handoffs, networkd instead of NetworkManager (fork history 84), AGNOS 20.8.4, ZeroG modules, a comma
+fix far from an accurate phone / RTK fix no longer wins (`phone_overrules`), stricter lane markings for automatic lane
+changes, and a tinygrad bump for the bundled small models only: a big model still runs on the pinned older runtime, so our
+program cache (fork fix 1) stays valid and fork fixes 1 and 2 stay. Galaxy parity: the new stop sign row in setting-groups.js
+and numbers compared as numbers in galaxy-setting-row.js, both mirrored in StarView. No fork fix is fixed upstream. With
+Experimental Navigation on and no route, a blinker alone doesn't make a turn (upstream's rule). Tests here: the protected set
+passes, StarView passes but the known environment failures, everything else fails exactly as pure upstream does here; the
+x86 params library rebuilt for the new keys.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -681,7 +703,7 @@ lock-state or wiper frames stop getting through.
   `TOYOTA_STARVIEW_MAX_TORQUE(1500)` / `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` as `.max_torque` /
   `.max_rate_up` / `.max_rt_delta` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
-- Size, Dec 24: ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
+- Size, Dec 24 (Dec 29: + 424): ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
   300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
@@ -1920,6 +1942,13 @@ Paths are under `openpilot/` unless noted.
     before. Not with "Always Hold Enhanced Stops" on; red lights stay upstream's. Hook: `longitudinal/enhanced_stop_runtime.py`,
     an import and one line after keep_stop's. No switch; the Enhanced Stops row has our star's note (`ours.py`). Logs
     `starview.sign_go` hold / go / driver with the seconds stood. Tests: `starview/tests/test_sign_go.py`. Not yet driven.
+
+83. Our turn helpers rest with Experimental Navigation on (patch 142, Dec 29): that drives the route's turns itself, and two
+    systems on one turn would add up. `starview/nav_drive.py` `turns(cp, on)` gives Full curve in slow turns, Keep turning
+    through a stop, Finish turns, Start turns sooner, Slower, sooner turns and Stop first, then turn a car they don't know
+    while it is on; their Galaxy rows say so. Off: as before. The RTK and away-from-the-route fixes, the pull-away latch, the
+    steering force, Steady foot and the stop fixes stay on in both. Hooks: modeld.py `turn_cp`, the planner's TurnSpeed. Tests:
+    `starview/tests/test_nav_drive.py`.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

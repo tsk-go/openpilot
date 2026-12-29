@@ -155,11 +155,11 @@ def test_enhanced_stops_state_from_the_planner(monkeypatch):
 def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.stop_first import StopFirst  # fork" in modeld
-  assert "  stop_first = navigation_turn.starview_stop = StopFirst(CP, log_event=cloudlog.event)  # fork\n" in modeld
+  assert "  stop_first = navigation_turn.starview_stop = StopFirst(turn_cp, log_event=cloudlog.event)  # fork\n" in modeld
   assert modeld.index("  navigation_turn = TurnIntent(params, CP)\n") < modeld.index("  stop_first = navigation_turn.starview_stop")
   # the plan as it goes out, after everything that changes it and before it is sent
   assert modeld.index("fill_model_msg(") < modeld.index("      stop_first.saw(modelv2_send.modelV2)  # fork") < modeld.index("pm.send('modelV2', modelv2_send)")
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
   assert "from openpilot.starpilot.system.starview import stop_first  # fork" in intent
-  assert "    if self.stop_hold or not plan_valid:\n      return current_desire\n" in intent
-  assert "      if self.signal_stop_hold or cs.standstill or" in intent
+  assert "    return self.stop_hold or not plan_valid\n" in intent
+  assert "      if self.signal_stop_hold or stop_ahead or cs.standstill or" in intent

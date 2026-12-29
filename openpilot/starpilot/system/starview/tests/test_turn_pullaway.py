@@ -165,9 +165,9 @@ def test_upstreams_premises():
   """The latches this releases and upstream's own releases (after a full stop). If upstream changes them, look at
   turn_pullaway again (and drop it if upstream lets a latch set while rolling go by itself)."""
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
-  select = intent[intent.index("  def select("):intent.index("  def signal_desire(")]
+  select = intent[intent.index("  def held_for_stop("):intent.index("  def select_route(")]
   assert ("    if cs.standstill:\n      self.stop_hold, self.stop_completed = False, True\n" +
-          "    elif cs.leftBlinker == cs.rightBlinker:\n      self.stop_hold = False\n" +
+          "    elif not on_route and cs.leftBlinker == cs.rightBlinker:\n      self.stop_hold = False\n" +
           "    elif model_stop or (plan_valid and plan.shouldStop):\n      self.stop_hold = True\n" +
           "    elif self.stop_completed:\n") in select
   assert select.count("self.stop_completed = False, True") == 1   # only a standstill arms upstream's release
@@ -221,7 +221,7 @@ def test_the_hooks_are_in_place():
   assert ("      self.stop_completed = False\n" +
           "    stopping = stop_first.route(self, sm, now_ns, nav, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 138\n" +
           "    turn_pullaway.after_latch(self, cs, now_ns, stopping)  # fork: patch 111\n" +
-          "    if self.stop_hold or not plan_valid:\n") in intent
+          "    return self.stop_hold or not plan_valid\n") in intent
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_pullaway.rows(self, configurable))  # fork\n" in owner
   assert "      return turn_pullaway.apply(self, request)  # fork\n" in owner

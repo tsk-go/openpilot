@@ -389,7 +389,8 @@ def test_upstreams_premises():
   assert 'self.turn_repulse = self.state["state_desire_q"].shape[0] - 2' in chronos
   assert "desire[1:3] = 0" in chronos
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
-  assert "if self.stop_hold or not plan_valid:\n      return current_desire" in intent
+  assert "    return self.stop_hold or not plan_valid\n" in intent
+  assert "if self.held_for_stop(sm, nav, now_ns, model_stop, on_route=False) or stop_ahead:\n      return current_desire" in intent
   assert "not cc.latActive or cs.standstill or cs.vEgo >= 14" in intent
   lanes = (OPENPILOT / "starpilot/system/starview/lanes.py").read_text()
   assert 'NOT_A_TURN = ("lane", "exit")' in lanes and th.NOT_A_TURN == ("lane", "exit")
@@ -431,7 +432,7 @@ def test_galaxy_row(tmp_path, monkeypatch):
 def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_hold import TurnHold  # fork" in modeld
-  assert "  turn_hold = TurnHold(CP, log_event=cloudlog.event)  # fork\n" in modeld
+  assert "  turn_hold = TurnHold(turn_cp, log_event=cloudlog.event)  # fork\n" in modeld
   assert ("    desire = starview.after_turn(desire, DH)  # fork\n" +
           "    desire = turn_hold.update(desire, sm, turn_models, starview.why)  # fork: keep turning through a stop\n"
           ) in modeld
