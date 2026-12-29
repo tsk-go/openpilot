@@ -66,6 +66,7 @@ from openpilot.starpilot.system.starview import border_cues, compat, confidence,
 from openpilot.starpilot.system.starview import bookmark_logs, comma_pair, torque_scale, ui_export
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
 from openpilot.starpilot.system.starview.tether import TetherWatch
+from openpilot.starpilot.system.starview.wifi import Wifi
 
 try:
   from openpilot.common.version import get_build_metadata
@@ -145,16 +146,8 @@ OFFROAD_ONLY_PARAMS = {"AdbEnabled", "JoystickDebugMode"}
 
 
 # ------------------------------------------------------------------------------------------ device ops
-# Everything the on-device settings panels can do that Galaxy can't: nmcli Wi-Fi/tethering, Galaxy pairing,
+# Everything the on-device settings panels can do that Galaxy can't: Wi-Fi/tethering (wifi.py), Galaxy pairing,
 # GitHub SSH keys, calibration resets, reboot/power-off, updater.  All run in the executor (blocking OK).
-def _run(cmd, timeout=30, sudo_retry=True):
-  r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-  if r.returncode != 0 and sudo_retry and ("privilege" in r.stderr.lower() or "not authorized" in r.stderr.lower()
-                                            or "permission denied" in r.stderr.lower()):
-    r = subprocess.run(["sudo", "-n", *cmd], capture_output=True, text=True, timeout=timeout)
-  return r
-
-
 def put_typed(p, key, val):
   """Params.put is strictly typed per key -- coerce whatever JSON gave us to the key's declared type."""
   try:
@@ -175,32 +168,6 @@ def put_typed(p, key, val):
     p.put(key, val if isinstance(val, (bool, int, float, str)) else str(val))
 
 
-def nmcli(*args, timeout=30):
-  return _run(["nmcli", *args], timeout=timeout)
-
-
-def _nm_split(line, nfields):
-  """split an `nmcli -t` line into nfields, honouring the backslash escapes nmcli uses for ':'"""
-  out, cur, i = [], [], 0
-  while i < len(line):
-    ch = line[i]
-    if ch == "\\" and i + 1 < len(line):
-      cur.append(line[i + 1])
-      i += 2
-      continue
-    if ch == ":" and len(out) < nfields - 1:
-      out.append("".join(cur))
-      cur = []
-      i += 1
-      continue
-    cur.append(ch)
-    i += 1
-  out.append("".join(cur))
-  while len(out) < nfields:
-    out.append("")
-  return out
-
-
 # the tablet's Software page after a fast update stopped at untracked files it would overwrite (upstream Dec 6
 # "Allow confirmed updates to back up conflicting untracked files": Galaxy offers "Update anyway")
 UPDATE_ANYWAY_TEXT = "The update would overwrite files that aren't part of openpilot. Tap Update again to back them up and continue."
@@ -212,7 +179,7 @@ class DeviceOps:
     self.params_mem = params_mem
     self.galaxy_dir = Path("/data/galaxy")
     self._tether_ssid = None
-    self._wifi_dev = None
+    self.wifi = Wifi(self.tether_ssid)
 
   # ---- helpers ----
   def dongle_id(self):
@@ -226,18 +193,6 @@ class DeviceOps:
       d = self.dongle_id()
       self._tether_ssid = "weedle" + (("-" + d[:4]) if d else "")
     return self._tether_ssid
-
-  def wifi_dev(self):
-    if self._wifi_dev is None:
-      r = nmcli("-t", "-f", "DEVICE,TYPE", "dev", "status", timeout=10)
-      for line in r.stdout.splitlines():
-        dev, typ = _nm_split(line, 2)
-        if typ == "wifi":
-          self._wifi_dev = dev
-          break
-      if self._wifi_dev is None:
-        self._wifi_dev = "wlan0"
-    return self._wifi_dev
 
   def car_params(self):
     try:
@@ -374,143 +329,6 @@ class DeviceOps:
     self.params.remove("GithubUsername")
     self.params.remove("GithubSshKeys")
     return {"ok": True}
-
-  # ---- Wi-Fi / tethering (system/ui/widgets/network.py via nmcli) ----
-  def wifi_status(self):
-    dev = self.wifi_dev()
-    ssid, state = "", ""
-    r = nmcli("-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status", timeout=10)
-    for line in r.stdout.splitlines():
-      d, st, con = _nm_split(line, 3)
-      if d == dev:
-        state, ssid = st, con
-    ip = ""
-    r = nmcli("-t", "-g", "IP4.ADDRESS", "dev", "show", dev, timeout=10)
-    if r.stdout.strip():
-      ip = r.stdout.strip().split("|")[0].split("/")[0]
-    metered = "unknown"
-    if ssid:
-      r = nmcli("-t", "-g", "connection.metered", "con", "show", "id", ssid, timeout=10)
-      metered = r.stdout.strip() or "unknown"
-    teth = self.tether_ssid()
-    return {"ok": True, "ssid": ssid if ssid != teth else "", "state": state, "ip": ip, "tethering": ssid == teth,
-            "tether_ssid": teth, "metered": metered, "connecting": state.startswith("connecting")}
-
-  def wifi_scan(self, rescan=False):
-    saved = set()
-    r = nmcli("-t", "-f", "NAME,TYPE", "con", "show", timeout=10)
-    for line in r.stdout.splitlines():
-      name, typ = _nm_split(line, 2)
-      if typ == "802-11-wireless":
-        saved.add(name)
-    args = ["-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "dev", "wifi", "list", "--rescan", "yes" if rescan else "auto"]
-    r = nmcli(*args, timeout=25)
-    nets = {}
-    for line in r.stdout.splitlines():
-      inuse, sig, sec, ssid = _nm_split(line, 4)
-      if not ssid or ssid == self.tether_ssid():
-        continue
-      try:
-        sig = int(sig)
-      except ValueError:
-        sig = 0
-      n = nets.get(ssid)
-      if n is None or sig > n["strength"]:
-        nets[ssid] = {"ssid": ssid, "strength": sig, "secured": bool(sec.strip()), "security": sec.strip(),
-                      "connected": inuse.strip() == "*" or (n["connected"] if n else False), "saved": ssid in saved}
-      elif inuse.strip() == "*":
-        n["connected"] = True
-    lst = sorted(nets.values(), key=lambda x: (not x["connected"], -x["strength"]))
-    st = self.wifi_status()
-    return {"ok": True, "networks": lst, **{k: v for k, v in st.items() if k != "ok"}}
-
-  def wifi_connect(self, ssid, password="", hidden=False):
-    if not ssid:
-      return {"ok": False, "error": "no ssid"}
-    dev = self.wifi_dev()
-    if not password:
-      # saved profile (or open network)
-      r = nmcli("con", "up", "id", ssid, timeout=45)
-      if r.returncode == 0:
-        return {"ok": True, "ssid": ssid}
-      if "Secrets were required" in r.stderr or "no secrets" in r.stderr.lower() or "802-11-wireless-security" in r.stderr:
-        return {"ok": False, "need_auth": True, "ssid": ssid, "error": "password required"}
-      if "unknown connection" not in r.stderr.lower() and "not found" not in r.stderr.lower() and "no connection" not in r.stderr.lower():
-        pass  # fall through and try a fresh connect (e.g. open network with no saved profile)
-    if password:
-      nmcli("con", "delete", "id", ssid, timeout=10)  # replace a stale profile instead of creating "<ssid> 1"
-    args = ["dev", "wifi", "connect", ssid, "ifname", dev]
-    if password:
-      args += ["password", password]
-    if hidden:
-      args += ["hidden", "yes"]
-    r = nmcli(*args, timeout=60)
-    if r.returncode != 0:
-      err = (r.stderr or r.stdout).strip()
-      need = "Secrets were required" in err or "password" in err.lower() or "802-11-wireless-security" in err
-      # nmcli leaves a broken profile behind on a wrong password -- drop it so the next try is clean
-      if need:
-        nmcli("con", "delete", "id", ssid, timeout=10)
-      return {"ok": False, "need_auth": need, "ssid": ssid, "error": err[:300]}
-    return {"ok": True, "ssid": ssid}
-
-  def wifi_forget(self, ssid):
-    r = nmcli("con", "delete", "id", ssid, timeout=15)
-    return {"ok": r.returncode == 0, "ssid": ssid, "error": r.stderr.strip()[:200]}
-
-  def wifi_metered(self, mode):  # "unknown" | "yes" | "no"
-    st = self.wifi_status()
-    if not st["ssid"]:
-      return {"ok": False, "error": "not connected to Wi-Fi"}
-    r = nmcli("con", "modify", "id", st["ssid"], "connection.metered", mode, timeout=15)
-    return {"ok": r.returncode == 0, "error": r.stderr.strip()[:200]}
-
-  def _ensure_tether_profile(self):
-    r = nmcli("-t", "-f", "NAME", "con", "show", timeout=10)
-    if self.tether_ssid() in [l.strip() for l in r.stdout.splitlines()]:
-      return
-    nmcli("con", "add", "type", "wifi", "ifname", self.wifi_dev(), "con-name", self.tether_ssid(), "autoconnect", "no",
-          "ssid", self.tether_ssid(), "802-11-wireless.mode", "ap", "802-11-wireless.band", "bg",
-          "ipv4.method", "shared", "ipv4.addresses", "192.168.43.1/24", "ipv4.gateway", "192.168.43.1",
-          "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", "swagswagcomma", timeout=20)
-
-  def tether(self, on):
-    self._ensure_tether_profile()
-    if on:
-      r = nmcli("con", "up", "id", self.tether_ssid(), timeout=45)
-      if r.returncode == 0:
-        try:
-          from openpilot.system.ui.lib.tethering_nat import ensure_tethering_nat
-          ensure_tethering_nat()
-        except Exception as e:
-          cloudlog.warning(f"starview: tethering NAT: {e}")
-    else:
-      r = nmcli("con", "down", "id", self.tether_ssid(), timeout=30)
-    return {"ok": r.returncode == 0, "tethering": on, "error": r.stderr.strip()[:200]}
-
-  def tether_password(self, password=None):
-    self._ensure_tether_profile()
-    if password is None:
-      r = nmcli("-s", "-t", "-g", "802-11-wireless-security.psk", "con", "show", "id", self.tether_ssid(), timeout=10)
-      return {"ok": True, "password": r.stdout.strip(), "ssid": self.tether_ssid()}
-    if len(password) < 8:
-      return {"ok": False, "error": "password must be at least 8 characters"}
-    r = nmcli("con", "modify", "id", self.tether_ssid(), "wifi-sec.psk", password, timeout=15)
-    if r.returncode == 0 and self.wifi_status()["tethering"]:
-      nmcli("con", "up", "id", self.tether_ssid(), timeout=45)
-    return {"ok": r.returncode == 0, "error": r.stderr.strip()[:200]}
-
-  def gsm_apply(self):
-    """push GsmRoaming/GsmApn/GsmMetered params into the 'lte' profile (temporary, like WifiManager.update_gsm_settings)"""
-    roaming = self.params.get_bool("GsmRoaming")
-    apn = (self.params.get("GsmApn") or "").strip()
-    metered = self.params.get_bool("GsmMetered")
-    args = ["con", "modify", "--temporary", "id", "lte", "gsm.home-only", "no" if roaming else "yes",
-            "gsm.apn", apn, "gsm.auto-config", "yes" if apn == "" else "no", "connection.metered", "unknown" if metered else "no"]
-    r = nmcli(*args, timeout=15)
-    if r.returncode == 0:
-      nmcli("con", "up", "id", "lte", timeout=30)
-    return {"ok": r.returncode == 0, "error": r.stderr.strip()[:200]}
 
   # ---- updater (software.py) ----
   def _updater(self, action):
@@ -2209,8 +2027,6 @@ class Hub:
             self.params.put_int("LongitudinalPersonality", 2)  # relaxed
           if key in RESTART_PARAMS:
             self.params.put_bool("OnroadCycleRequested", True)
-          if key in ("GsmRoaming", "GsmMetered", "GsmApn"):
-            self.ops.gsm_apply()
           if key == "UpdaterTargetBranch":
             self.ops.update_check()
         return {"ok": True, "key": key, "value": val}
@@ -2274,19 +2090,19 @@ class Hub:
         return r
       # ---- Network panel ----
       if act == "wifi_status":
-        return self.ops.wifi_status()
+        return self.ops.wifi.status()
       if act == "wifi_scan":
-        return self.ops.wifi_scan(bool(req.get("rescan", False)))
+        return self.ops.wifi.scan(bool(req.get("rescan", False)))
       if act == "wifi_connect":
-        return self.ops.wifi_connect(req.get("ssid", ""), req.get("password", ""), bool(req.get("hidden", False)))
+        return self.ops.wifi.connect(req.get("ssid", ""), req.get("password", ""), bool(req.get("hidden", False)))
       if act == "wifi_forget":
-        return self.ops.wifi_forget(req.get("ssid", ""))
+        return self.ops.wifi.forget(req.get("ssid", ""))
       if act == "wifi_metered":
-        return self.ops.wifi_metered(req.get("mode", "unknown"))
+        return self.ops.wifi.metered(req.get("mode", "unknown"))
       if act == "tether":
-        return self.ops.tether(bool(req.get("on", False)))
+        return self.ops.wifi.tether(bool(req.get("on", False)))
       if act == "tether_password":
-        return self.ops.tether_password(req.get("password"))
+        return self.ops.wifi.tether_password(req.get("password"))
       # ---- Software panel ----
       if act == "software_status":   # 7.0 fast update for the tablet's Software page
         return self.ops.software_status()

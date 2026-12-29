@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.models.nav_models import nav_models_enabled
+from openpilot.starpilot.system.starview.offline import through_door, urlopen  # noqa: F811  fork: offline mode's download door
 
 ORIGIN = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve/nav-maps/v1"
 ROOT = Path("/data/media/0/starpilot/nav-maps")
@@ -211,6 +212,7 @@ class NavMapsOwner:
       self.index_thread = threading.Thread(target=self._load_index, daemon=True)
       self.index_thread.start()
 
+  @through_door("maps")  # fork: with offline mode on, Hugging Face is let through while this runs (offline.py)
   def _load_index(self) -> None:
     error = ""
     try:
@@ -241,6 +243,7 @@ class NavMapsOwner:
     if not self._true(self.parked):
       raise _Cancelled("Paused when the car started. Download again to continue where it stopped.")
 
+  @through_door("maps")  # fork: with offline mode on, Hugging Face is let through while this runs (offline.py)
   def _run(self, row: dict, job: dict) -> None:
     partial = self.root / f"{row['id']}.{row['sha256']}.part"
     try:

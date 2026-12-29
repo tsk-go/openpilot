@@ -1950,6 +1950,12 @@ Paths are under `openpilot/` unless noted.
     steering force, Steady foot and the stop fixes stay on in both. Hooks: modeld.py `turn_cp`, the planner's TurnSpeed. Tests:
     `starview/tests/test_nav_drive.py`.
 
+84. The tablet's Wi-Fi page on networkd (patch 143, Dec 29): upstream took NetworkManager off (#39719), so starviewd's nmcli
+    calls all failed. `starview/wifi.py` answers the same actions the same way (no app change) through upstream's
+    `networkd_client.py`; the modem service follows the cellular settings by itself. Also the state maps' downloads
+    (navigation/nav_maps.py) go through offline mode's download door like the models' (one import, two decorators). Tests:
+    `starview/tests/test_wifi.py`, `test_offline_downloads.py`.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.
