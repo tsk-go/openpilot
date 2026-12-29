@@ -86,7 +86,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model, sound and state map downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: which of our turn helpers run), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: which of our turn helpers run), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed), `smooth_wheel.py` (controlsd, after hold_force: the wheel's own movement damped); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -1964,6 +1964,21 @@ Paths are under `openpilot/` unless noted.
     one-way (upstream's own condition). The other blinker or steering away calls it off. While it holds the blinker the tablet's
     automatic ones wait; a held button wins. The tablet draws the prompt from the "i" block's `rp`. Tests:
     `starview/tests/test_route_prompts.py`. Not yet driven.
+
+86. Smooth wheel (patch 145, Dec 29; the first drive with Experimental Navigation: a wobble of 10 degrees each way every 1.3 s
+    for 18 s, stop-and-go at 12 - 16 mph). A loop: the driving model steers against the van's own sway, the force sits on Toyota's
+    ramp (93 % of the time), the wheel comes late. Hairpin answers a sway with 0.65 of it at about one a second, Springbock 0.10,
+    Fairytale 0.24: the models before it never kept it going, and N16 steers the same as Hairpin. `starview/smooth_wheel.py`, on
+    the finished command (controlsd, one line after hold_force's; an import and the object): 0.012 of force per degree/s against
+    the wheel's own speed, plus 0.06 toward the wanted angle while the wheel stands still (it sticks and jumps, 25 times a minute
+    at low speed); together at most 0.15 (225), full to 27 mph, gone by 33 (Auto Learn and torqued learn above), not from 40 - 60
+    degrees of wheel or with the wanted angle moving fast, nothing with a hand on the wheel or a blinker on. In a simulated van
+    with a sticking wheel and such a model: wobbles after a jerk at 16 mph in half the runs, with it in none, and one already
+    going stops; jumps a minute 22 -> 14 and 19 -> 11; same place in the lane, big turns the same. The protected set isn't read
+    or touched. Galaxy: "Smooth wheel" under "Right steering force at low speed" (`torque` authority, changeable while driving),
+    default Off; On = /data/starview/smooth_wheel_on. carControl's torque minus torqueState.output in an rlog is what this and
+    hold_force added. Tests: `starview/tests/test_smooth_wheel.py` (the wobble itself with the real controller, and without it the
+    test van wobbles). Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

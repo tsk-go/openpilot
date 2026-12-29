@@ -279,8 +279,8 @@ def test_through_the_real_controlsd(tmp_path, monkeypatch):
 def test_the_hooks_are_in_place():
   text = (OPENPILOT / "selfdrive/controls/controlsd.py").read_text()
   after = text[text.index("steer, lateral_output, lac_log = self.LaC.update("):]
-  hook = "    steer = hold_force.controls_steer(self, steer, CS, CC, lac_log)  # fork\n    actuators.torque = float(steer)\n"
-  assert hook in after[:400]
+  hook = "    steer = hold_force.controls_steer(self, steer, CS, CC, lac_log)  # fork\n"
+  assert hook in after[:400] and after.index(hook) < after.index("    actuators.torque = float(steer)\n")
   assert 'self.hold_force = hold_force.HoldForce(self.CP, live=os.getenv("REPLAY") != "1")  # fork' in text
   rows = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "rows.extend(hold_force.rows(self, configurable))  # fork" in rows and "return hold_force.apply(self, request)  # fork" in rows

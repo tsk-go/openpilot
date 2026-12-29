@@ -49,6 +49,7 @@ from openpilot.starpilot.lateral.model_turn_assist import (
 from openpilot.starpilot.lateral.turn_unlock import TurnUnlock
 from openpilot.starpilot.lateral import low_speed_smoothing  # fork patch 81: the Sienna's stop-and-go wobble
 from openpilot.starpilot.system.starview import hold_force  # fork: the right force at low speed
+from openpilot.starpilot.system.starview import smooth_wheel  # fork: the wheel's own movement, damped
 from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
 from openpilot.starpilot.aol.runtime import (
   current_axis,
@@ -272,6 +273,7 @@ class Controls:
     self.highway_correction_gain = HighwayCorrectionGain()
     self.low_speed_smoothing = low_speed_smoothing.LowSpeedSmoothing(self.CP, live=os.getenv("REPLAY") != "1")  # fork patch 81
     self.hold_force = hold_force.HoldForce(self.CP, live=os.getenv("REPLAY") != "1")  # fork
+    self.smooth_wheel = smooth_wheel.SmoothWheel(self.CP, live=os.getenv("REPLAY") != "1")  # fork
     self.highway_smoothing_supported = lateral_supported(self.CP)
     self.live_steering_preferences = (
       LiveSteeringPreferences(self.params, self.CP) if self.highway_smoothing_supported and os.getenv("REPLAY") != "1" else None)
@@ -954,6 +956,7 @@ class Controls:
       CC.latActive, CS, self.VM, lp, self.steer_limited_by_safety, self.desired_curvature, curvature_limited, lat_delay
     )
     steer = hold_force.controls_steer(self, steer, CS, CC, lac_log)  # fork
+    steer = smooth_wheel.controls_steer(self, steer, CS, CC, lp, lat_delay)  # fork
     actuators.torque = float(steer)
     if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
       actuators.curvature = float(lateral_output)

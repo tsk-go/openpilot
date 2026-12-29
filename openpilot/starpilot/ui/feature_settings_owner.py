@@ -1099,6 +1099,8 @@ class FeatureSettingsOwner:
       rows.extend(fast_ramp.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import hold_force  # fork: the right force at low speed
       rows.extend(hold_force.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import smooth_wheel  # fork: the wheel's own movement, damped
+      rows.extend(smooth_wheel.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_curve  # fork: the whole curve in slow turns
       rows.extend(turn_curve.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_hold  # fork: keep turning through a stop
@@ -1549,6 +1551,9 @@ class FeatureSettingsOwner:
     if key == "starview:hold_force":  # fork: the right force at low speed
       from openpilot.starpilot.system.starview import hold_force  # fork
       return hold_force.apply(self, request)  # fork
+    if key == "starview:smooth_wheel":  # fork: the wheel's own movement, damped
+      from openpilot.starpilot.system.starview import smooth_wheel  # fork
+      return smooth_wheel.apply(self, request)  # fork
     if key == "starview:fast_ramp":  # fork: the force builds faster at low speed
       from openpilot.starpilot.system.starview import fast_ramp  # fork
       return fast_ramp.apply(self, request)  # fork
