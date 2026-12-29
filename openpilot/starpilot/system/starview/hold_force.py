@@ -1,5 +1,4 @@
-"""The right steering force at low speed (patch 132, Dec 28; owner: "go through every possibility that makes the steering
-overshoot or under steer ... fix this once and for all").
+"""The right steering force at low speed (patch 132, Dec 28).
 
 What was measured (47 minutes of the owner's logs, Dec 16 - 20, and 31 other 4th-gen Siennas out of commaCarSegments):
 

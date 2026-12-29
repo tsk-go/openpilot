@@ -1,6 +1,5 @@
-"""At a stop sign the van goes by itself again after a full stop (patch 141, Dec 29; the owner on having to tap the gas
-there: "No way! It's supposed to be automatically"; then, told that the tap is the only check for cars from the sides:
-"Yes. I'll keep watching stop signs like I always do").
+"""At a stop sign the van goes by itself again after a full stop (patch 141, Dec 29; no tap on the gas there, the
+driver watches for cars from the sides).
 
 Upstream's Enhanced Stops lets a red light go by itself (the model sees the way clear for 0.75 s, or after 2 s it is the
 model's again), but holds at a stop sign until the driver presses the gas or RES. He hardly ever met that hold: his stops

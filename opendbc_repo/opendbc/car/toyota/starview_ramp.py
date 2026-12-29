@@ -1,8 +1,8 @@
 """StarView: the 4th-gen Sienna's steering force builds faster at low speed (patch 126, Dec 24).
 
-The owner, after 81 of his slow turns showed openpilot still building up the force in 53 % of the time the wheel was
-behind (its 15 a frame: 1.5 s from 0 to 2250): "I will do 1 and 2 but a bit higher 20 to 25 mph" - 2 being a faster
-ramp at low speed only, with the panda checking the speed. So on the flashed Sienna, with his switch on:
+In 81 logged slow turns openpilot was still building up the force in 53 % of the time the wheel was behind (its 15 a
+frame: 1.5 s from 0 to 2250). The owner chose a faster ramp at low speed only, with the panda checking the speed. So
+on the flashed Sienna, with his switch on:
 
 - 25 a frame up to 20 mph, back down to upstream's 15 by 25 mph (a straight line between). 25 is what openpilot already
   uses to take force away on this van. The EPS (8965B4509100) faults on a step above about 50 a message and passes about

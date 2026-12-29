@@ -1,7 +1,5 @@
 """A drive's video with the comma's screen on it, made for the tablet, with only the pieces the owner ticked (patch 117,
-Dec 18; owner: "In Galaxy in routes you have the option to download segments with UI, I want to have the same option on
-the tablet but 1 you can select device UI or tablet UI 2 you can select what part of the UI u want to export every
-single icon should be able to add or remove").
+Dec 18; the comma's screen with only the pieces he picks).
 
 Galaxy's own exporter makes it (Routes > a drive > Replay with UI > Export segment / route: the replay owner,
 openpilot/starpilot/replay/owner.py, plays the drive back at normal speed and draws the comma's screen over the road
@@ -25,8 +23,8 @@ segment's range with the window; `lead_in` (one line in the loop) seeks to the w
 is out (the export starts paused at its segment's start and only plays once it rendered its first frame - a window
 starting later would never get one). Galaxy's own exports never match a request, so they are untouched.
 
-The tablet's Routes tab (StarView 3.0.0, Dec 22; owner: "the same layout as in Galaxy so I can preview and to be able to
-select what I want from the UI"): Galaxy's own Routes page, shown on the tablet, plays and exports through Galaxy as
+The tablet's Routes tab (StarView 3.0.0, Dec 22): Galaxy's own Routes page, shown on the tablet, plays and exports
+through Galaxy as
 anywhere else, so its sessions carry Galaxy's client ids (replay_http.actor), which nothing here can know. The tablet
 says beforehand what the next one is for: starviewd action `ui_export` {op: arm, route, purpose: view | export, off}
 writes ARMED, and `claim` lays it over the next Galaxy-web session of that drive and purpose started within ARM_FRESH_S

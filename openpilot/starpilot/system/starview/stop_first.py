@@ -1,5 +1,4 @@
-"""Stop first, then turn (patch 138, Dec 29; the owner at a red light before a left turn: "It never passed a red light on
-its own. It must be something in the code you changed").
+"""Stop first, then turn (patch 138, Dec 29; it dropped its stop at a red light before a left turn).
 
 What the log of that approach shows. At 8 mph, 30 m before the corner, the driving model planned to stop 11 m ahead (its
 plan ended at 0.9 mph) and Enhanced Stops was braking for the same light. Then the tablet's blinker came on for the turn,

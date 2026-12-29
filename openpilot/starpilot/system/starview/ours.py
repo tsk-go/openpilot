@@ -1,5 +1,4 @@
-"""StarView's star beside our switches in Galaxy (patch 127, Dec 24; the owner: "something that should mark which is our
-own switches and not upstream's", "the same way when advanced is turned on it shows a tiny logo on each one").
+"""StarView's star beside our switches in Galaxy (patch 127, Dec 24).
 
 Each row Galaxy sends (galaxy/settings.py _projection, one hook) may carry `ours` {kind, note}:
 - "added": a switch of ours, StarPilot doesn't have it. Every row of ours has a key starting with "starview:", so a new

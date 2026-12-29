@@ -1,6 +1,4 @@
-"""The StarView / StarLock pairing QR code on the comma's own screen again (patch 118, Dec 18; owner: "on the device
-there used to be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore",
-"Starlock also used to have a barcode for pairing. It's missing").
+"""The StarView / StarLock pairing QR code on the comma's own screen again (patch 118, Dec 18; it was missing).
 
 On StarPilot 6 the comma four's settings had a "starview" button with the QR code (Oct 7, 40844dc87); StarPilot 7's new
 screens (Oct 15) left it out, and since then the QR only came from an SSH terminal (`pair.py`) - StarLock's too: both

@@ -1,5 +1,5 @@
-"""Start turns sooner (patch 125, Dec 24; the owner: "the eps doesn't allow more than 100 ... can we change it on low
-speeds", then "I will do 1 and 2" to asking for the turn sooner and to a faster force ramp, opendbc's starview_ramp.py).
+"""Start turns sooner (patch 125, Dec 24; more steering at low
+speed without more torque: this and a faster force ramp, opendbc's starview_ramp.py).
 
 In 81 logged slow turns the van's wheel ran a median 0.74 s behind openpilot's ask; the driving model is told to allow
 0.44 s (lateralDelay). So on the 4th-gen Sienna, while modeld gives the model a turn desire and the van's curve is still

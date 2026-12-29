@@ -1,5 +1,4 @@
-"""Slower, sooner turns (patch 136, Dec 28; the owner's drive that evening, a right turn: "Started very
-nicely. But it didn't slow down enough. And almost crashed into a pole"; "Yes" to this).
+"""Slower, sooner turns (patch 136, Dec 28; a right turn taken too fast, close to a pole).
 
 What the logs of that turn and the two after it showed:
 - Upstream's route slowdown aims at 14 mph for every plain left / right (navigation/intent.py TARGET_MPH; Galaxy's "Turn

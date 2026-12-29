@@ -1,6 +1,5 @@
-"""Keep turning through a stop (patch 105, Dec 16; owner's bookmark: "In the middle of a turn ... I have to slow down
-and stop. If it takes more than a few seconds I guess the model forgets what he's doing. And he's not turning anymore
-and it's straightening out the wheel").
+"""Keep turning through a stop (patch 105, Dec 16; after a few seconds stopped in the middle of a turn the model
+forgot the turn and straightened the wheel).
 
 The driving model is told about a turn by one pulse: modeld feeds it the desire only on its rising edge ("the model
 decides when the action is completed"), and the model keeps that pulse in its desire history - about 5 s (the catalog
@@ -26,7 +25,7 @@ What this does, on the 4th-gen Sienna (where turn_curve.py acts too), modeld onl
   a turn (patch 107, Dec 16 evening, owner's bookmark: a reminder in the last seconds of an ordinary turn kept "turn
   right" in the model's memory about 2 s past the turn's end, as it steered toward a van parked at the curb). Models
   that remind themselves (Chronos) are left alone.
-- On the way to a route's turn (patch 110, Dec 17; owner's drive: four of five route turns not taken - "it forgets"):
+- On the way to a route's turn (patch 110, Dec 17; owner's drive: four of five route turns not taken):
   the pulse goes out when the blinker comes on (the tablet's is ~260 ft before the corner) and the model had forgotten
   it 5 - 6.5 s later, before the corner, while TurnIntent still said turn - one unchanged desire, so no new pulse. Now,
   while the route's current instruction is a turn on that side within 150 m and the wheel hasn't started turning in
@@ -34,7 +33,7 @@ What this does, on the 4th-gen Sienna (where turn_curve.py acts too), modeld onl
   - 2 frames, moving or not; and as the wheel turns in (crosses 20 degrees toward the turn) one fresh pulse unless the
   last is under 2 s old, so the model has the turn for the turn itself (a reminder up to 4.9 s old would leave it ~1 s
   into the turn). After that only the stop / creep reminders above (patch 107's rule). Without a route (no destination,
-  or the tablet not there - owner: "this should be a regular thing") the comma doesn't know where the corner is, so a
+  or the tablet not there) the comma doesn't know where the corner is, so a
   turn desire is kept reminded the same way for the first 120 m (~400 ft) driven since it began (waiting at a light
   doesn't count); a blinker given far before the turn then fades as upstream's does.
 

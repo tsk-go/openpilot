@@ -41,9 +41,15 @@
   Upstream has no `.claude` folder but its `.gitignore` ignores `.claude/`, so the two files are tracked with
   `git add -f` (like `panda/board/obj`): changes to them need `git add -f` too.
 
+# This repo is public (owner, Dec 29)
+
+Never write the owner's own words here - not in this file, code comments, docs, tests, commit messages or release notes.
+Give the reason instead, in a few plain technical words. No places, road names, addresses, coordinates or people either;
+made-up ones in tests. The same in tsk-go/starview-data. What he said stays in the chat and the private project docs.
+
 # Protected: the Sienna's steering limit (owner, Dec 14)
 
-Owner, Dec 14, after it was confirmed on the road: "it's working perfectly fine ... this should never be touched". The
+Owner, Dec 14: confirmed on the road, don't touch it. The
 van's EPS is flashed to take 2250, and openpilot uses it (fork history 55, patches 93 - 95; Dec 13, 11:44 pm drive:
 commands at 2250 for 3.7 s, no fault, no fallback, Always On Lateral working). Known good: `63200811` (the
 protection itself: the commit after it). Rules for every session:
@@ -57,7 +63,7 @@ protection itself: the commit after it). Rules for every session:
 - `opendbc/car/toyota/tests/test_starview_eps.py::test_the_confirmed_setup_is_kept` pins all of it, and upstream's
   limits under it (Toyota STEER_MAX 1500, rates 15 / 25, the 350 allowance, the panda's rt delta 450). If it fails -
   above all after a sync - don't edit it to pass: keep ours, and stop and tell the owner what changed.
-- Dec 24, at the owner's word in that session ("I will do 1 and 2 but a bit higher 20 to 25 mph"), one addition: the
+- Dec 24, at the owner's word in that session, one addition: the
   force may build 25 a frame instead of 15 at low speed (patch 126, fork history 71). It is part of the protected set
   now: `starview_ramp.py` (FAST 25, 20 / 25 mph, default OFF, its fallback), its two hook lines in the carcontroller,
   the panda's `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` (25 / 750 only at or under 12.5 m/s by the
@@ -274,7 +280,7 @@ library rebuilt for `ConvergeToSetSpeed`; test_logarchive's no-speed-cap test no
 (in a full run another test's background thread slept through the patched `time.sleep`).
 Nov 30 (2): synced `testing` up to upstream `testing` `42f875d766` (18 commits, Nov 30) - fetched from firestar's GitLab
 mirror, https://gitlab.com/StarPilotHQ/starpilot.git (same history; his GitHub repo couldn't be reached from the session
-that evening, the owner: "Upstream is down"; his installer install.firestar.link/testing tries GitHub, then that GitLab
+that evening; his installer install.firestar.link/testing tries GitHub, then that GitLab
 mirror). One source conflict, both sides kept: updated.py's imports - upstream's `update_sources` import, our fork fix 3
 `full_update` hook line after it. Upstream's `35ee57878` "Keep GitHub primary with GitLab update failover"
 (`starpilot/software/update_sources.py`: updated.py and fast_update switch to the GitLab mirror when GitHub doesn't
@@ -374,8 +380,8 @@ test, which fails the same on pure upstream; the x86 params library rebuilt for 
 
 Dec 9: synced `testing` up to upstream `testing` `cb00583273` (43 commits, Dec 8 - 9). One source conflict,
 mapd_repo/way.go - upstream's `1979ee9b58` ("Tighten mapd road matching and hand over cleanly at way splits",
-`resolveCandidate`) in fork fix 7's lines; by the owner's choice ("on the highway it shows me 20 speed limit when it's
-50 so let's try upstream and don't keep both") fork fix 7 was dropped in a commit of its own before the merge
+`resolveCandidate`) in fork fix 7's lines; by the owner's choice (wrong limits on the highway: upstream's alone) fork
+fix 7 was dropped in a commit of its own before the merge
 (`b621442410`: way.go, state.go, the provider and its manifest back to upstream's, fork_road_test.go removed), so the
 merge took upstream's mapd source and provider as they are (`validate_provider` OK, identical to upstream's). No panda
 / safety change, so our images stand. Brings StarPilot 7.1.0 (testing 7.1.1), mapd's tighter road matching with a clean
@@ -647,8 +653,8 @@ not (fork history 57), the read of the wiper stalk's position (fork history 73),
 2250, building 25 a frame at or under 28 mph,
 on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55, 71). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
-that lands upstream's images there silently removes the door lock, StarLock's lock state and the wipers (owner, Dec 14:
-"whenever there is a panda update firmware it shouldn't be lost like the rest of the stuff locking"): our frames live
+that lands upstream's images there silently removes the door lock, StarLock's lock state and the wipers (they must
+survive every panda update): our frames live
 in `toyota_starview.h` and three hook lines of `toyota.h`'s 0x750 block, the images are rebuilt from that source at
 every sync that touches the panda or safety, and `test_toyota_starview.py` must pass first - it fails when the door,
 lock-state or wiper frames stop getting through.
@@ -681,8 +687,7 @@ lock-state or wiper frames stop getting through.
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
 After every sync, port to StarView whatever Galaxy gained - new settings, pages, options, features - without asking the
-owner first (owner, Nov 16: "Whatever was added to Galaxy should be added also automatically to the app, I don't need to
-ask for it every single time"). Galaxy's setting rows already reach the tablet by themselves (StarView draws Galaxy's
+owner first. Galaxy's setting rows already reach the tablet by themselves (StarView draws Galaxy's
 catalog) and its tool pages open inside StarView (Tools); what needs porting is what StarView does natively instead of
 Galaxy (navigation, the map, search, sharing...). The comma side goes to `testing` like any patch; the app work goes on a
 starview-data side branch, and the release itself still waits for the owner's OK.
@@ -738,7 +743,7 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    `low_speed_smoothing.controls_curvature(...)` line right after the model's `desiredCurvature` is taken, in `openpilot/starpilot/ui/feature_settings_owner.py` the TORQUE page's
    `low_speed_smoothing.rows` and the `starview:low_speed_smoothing` apply line, and the tests
    `starpilot/lateral/tests/test_low_speed_smoothing.py`, `test_low_speed_smoothing_controls.py`,
-   `starpilot/galaxy/tests/test_low_speed_smoothing_page.py`. Recorded Nov 16 (owner's bookmarks, Belt Parkway): 8
+   `starpilot/galaxy/tests/test_low_speed_smoothing_page.py`. Recorded Nov 16 (owner's bookmarks): 8
    wobbles in 7 minutes, all at 3 - 11 mph, the wheel about 12 degrees each way every 2 s - the model's request and the
    wheel in a loop, the torque command on Toyota's rate limit 85 % of the time (0.6 s late), the model answering the
    van's swing 0.3 s later. Upstream fixed = upstream's low-speed steering itself stops that loop on the Sienna (its
@@ -1030,7 +1035,7 @@ Paths are under `openpilot/` unless noted.
     Patch 63: commadist.azureedge.net is Azure Front Door and changed address within a minute (150.171.109.118, then
     .72), so per-address rules never kept up; its anycast blocks UPDATE4 (150.171.0.0/16, 13.107.0.0/16) are let
     through whole, like CloudFront's for Mapbox.
-    Patch 120 (Dec 20; owner: "It's not updating since our last sync", the comma four's "Check failed"): offline mode let
+    Patch 120 (Dec 20; updates and their check failed): offline mode let
     GitHub through only by its four big blocks (GITHUB4) and the addresses its hosts had when offline turned on, but
     GitHub also publishes ~60 single front ends on Azure (api.github.com/meta "web", "git", "api"; US ones in 172.182.252,
     4.249.131, 48.202 / 48.204) and github.com moves between them: the update to `parallax` and its check stopped with
@@ -1082,7 +1087,7 @@ Paths are under `openpilot/` unless noted.
     15 s, missing, hub off or car on: the reading as it is). A comma 3 / 3X (no current measured) never learns
     anything. The tablet's "Battery now" is the hub-free value (status also `battery_read_v`, `hub_drop_v`,
     `wiring_ohm`). Tests: `starview/tests/test_hub_drop.py` (also the hardwared hook). Confirmed on the car Nov 29
-    (owner: "the fix worked"; seeded with /data/starview/hub_drop.json {"ohm": 0.79, "base_ma": 170}).
+    (seeded with /data/starview/hub_drop.json {"ohm": 0.79, "base_ma": 170}).
 41. Sound preview (patches 68-70, Nov 6) - REMOVED in patch 71 (Nov 8) for upstream's own: `359cb9fda` "Add offroad
     alert volume previews to Galaxy" (starpilot/audio/preview.py, POST /api/sounds/preview {key}, a play button on
     each volume row, offroad only, not with Driver Camera open). Ours played automatically on any volume change,
@@ -1182,8 +1187,8 @@ Paths are under `openpilot/` unless noted.
     Test: `test_encoder_restart.test_always_on_lateral_alone_lets_it_restart_at_a_stop`. The cause itself: fixed
     upstream Dec 2 (`e4fe937283`; patch 87 dropped).
 
-51. The comma's new status border on the tablet (patch 89, Dec 6; owner: "add the new curve-slowdown and Boost border
-    animations, to tablet too with a toggle for it"): upstream's Dec 3 - 6 border (`starpilot/ui/status_edge.py`) pulses
+51. The comma's new status border on the tablet (patch 89, Dec 6): upstream's Dec 3 - 6 border
+    (`starpilot/ui/status_edge.py`) pulses
     red / orange / yellow five times when a curve slowdown starts and green while Extra Boost pushes; the tablet draws the
     border itself, so `starview/border_cues.py` works out the comma's cue from what starviewd already relays to the tablet
     (slcState, starpilotLongitudinalPlan, longitudinalPlan, carState, carControl, selfdriveState - no new reader):
@@ -1204,19 +1209,19 @@ Paths are under `openpilot/` unless noted.
     lead, a plain slowdown at -0.45 m/s2 or held at -0.30 for 0.75 s) and the steering / brake presses count too.
     StarView 2.92.0 treats "off" like "". The app's breath timing: StarView 2.92.1, released Dec 7 (starview-data
     `main` `99e992d`).
-    Dec 9 (owner: "different on the device and the tablet"): the comma four's frame is thick and round - stroke
+    Dec 9: the comma four's frame is thick and round - stroke
     round(7 x borderWidth %) of its 240-pixel-high road view (onroad_border.compact_border, Galaxy's onroad layout
     "Border width", 80 by default), outer corner 36.53 pixels (pip_shaders.COMPACT_CORNER_FRACTION) - and since the
     Dec 7 software renderer its glow is laid over with alpha |pulse| x amount (status_edge._glow_tile); the tablet had
     the old 6 dp line, 29 dp corners and a 1.6x glow. starviewd now sends `edgeW` (that border width, read from
     OnroadCustomizations every 5 s, `border_cues.BorderWidth`; not through onroad_customization, which imports raylib)
     and StarView 2.92.2 scaled the comma four's frame to the tablet by height with the comma's glow (released Dec 9,
-    `9ea0ef8`) - owner, on the tablet: "It looks horrible what a thick border in the corners are too rounded" - so
+    `9ea0ef8`) - too thick and round there - so
     2.92.3 (released the same hour, `2ce282e`) has the tablet's own 6 dp border and 29 dp corners again, with the comma
     four's glow strength. `edgeW` is still sent; the tablet doesn't use it. Test:
     `test_border_cues.test_border_width_for_the_tablets_frame`.
-    Patch 118 (Dec 18; owner: StarView 2.97.0 took the tablet's border away, "I want it to add it back but to make sure
-    it's the same way that's on the device of course don't use the same pixels"): the tablet picked its border's colour
+    Patch 118 (Dec 18; the tablet's border back after 2.97.0 took it away, in the comma's colours): the tablet picked
+    its border's colour
     itself (orange whenever End to End was on); the comma four's comes from upstream's onroad.py `displayed_edge_color` /
     `axis_status_color`. `border_cues.Cues` now works that colour out too, from what starviewd already relays plus one
     conflated aolAxisState socket (`Hub._aol_axis_tick`, only while started): engaged green, Always On Lateral teal,
@@ -1227,7 +1232,7 @@ Paths are under `openpilot/` unless noted.
     a replay gets it from the replayed messages. The tablet draws it in its own 6 dp frame with the comma's gradient,
     sweeps and pulses, and no border without a colour from the comma (StarView 2.98.0, Settings › Effects › "Status
     border", released Dec 18, starview-data `main` `2f430ff`). Tests: `test_border_cues.py` (21).
-    Dec 22 sync (owner: "Yes" to the tablet following it): upstream's Visuals rows "Reduce border animations" (one
+    Dec 22 sync: upstream's Visuals rows "Reduce border animations" (one
     sweep per change, the curve / Boost glows kept) and "Turn off border animations" (the gradient alone: no sweep, no
     glow; it wins over Reduce), saved as `reduceBorderAnimations` / `disableBorderAnimations` in OnroadCustomizations
     beside `borderWidth`. `border_cues.BorderWidth` now reads both from the same layout every 5 s (`motion_of`,
@@ -1252,9 +1257,8 @@ Paths are under `openpilot/` unless noted.
     notes the newest carControl (`latActive and not enabled`, what controlsd sets while AOL steers) and sets the flag in
     the starpilotCarState it relays while that holds (fresh within 0.5 s; otherwise the message goes out as it is; a
     replayed 7.0 drive the same). No app change. Test: `test_compat.test_always_on_lateral_reaches_the_tablets_border`.
-54. The comma four's model confidence on the tablet (patch 92, Dec 9; owner: "under device something that it's not on
-    the tablet ... confidence ball"; on the mock-ups: not a ball on the tablet, and "a toggle in the cards ... so I can
-    reposition it resize it"): `starview/confidence.py` works out what the comma four's rail ball shows
+54. The comma four's model confidence on the tablet (patch 92, Dec 9; a widget of its own, not a ball):
+    `starview/confidence.py` works out what the comma four's rail ball shows
     (runtime_snapshot `_model_confidence`, copied line for line: (1 - max brake disengage) x (1 - max steer override) of
     modelV2; engaged = selfdriveState.enabled or carControl.latActive; overriding = preEnabled / overriding; the 0.5 s
     filter sinking to -0.5 when not engaged; mici's colours: over 0.5 green, over 0.2 yellow, else red, grey off, white
@@ -1266,19 +1270,19 @@ Paths are under `openpilot/` unless noted.
     confidence" - a smooth bar in a pill, the owner's pick of the mock-ups (StarView 2.93.0, released Dec 9,
     starview-data `main` `8df9b47`). Tests:
     `starview/tests/test_confidence.py` (also that upstream's lines are still the copied ones, and a real data socket).
-55. The flashed Sienna EPS's steering limit (patch 93, Dec 13; owner: "Eps steering torque limits was flashed from 1500 to
-    2,000 let's change it also in panda in everywhere it has the limits"; first drive straight at 2000, his choice over
+55. The flashed Sienna EPS's steering limit (patch 93, Dec 13; the EPS flashed from 1500 to 2000; first drive straight
+    at 2000, his choice over
     1600 -> 1800 -> 2000). The van's EPS (8965B4509100) had both LKA caps at 2000, its over-limit fault at 2000
     (claude/sienna-steering-torque-limit.md); before, openpilot at 2000 made the stock EPS fault (LKA_STATE 25) and drop
     steering for 2 s (Oct 28). Driven the same day: commands up to 2000 for 11.9 s, no fault, and at the same wheel speed
     the EPS's own torque reading 25 - 37 % above a 1500 command (all of the extra third: both caps raised, not only the
-    fault). Patch 95 (Dec 13 evening; owner: "Raise it again from 2000 to 2250 but make sure this time not to break aol",
-    the EPS reflashed to 2250 by the owner): 2250 everywhere below. `opendbc/car/toyota/starview_eps.py`: the limit
+    fault). Patch 95 (Dec 13 evening; without breaking AOL, the EPS reflashed to 2250 by the owner): 2250 everywhere
+    below. `opendbc/car/toyota/starview_eps.py`: the limit
     (1500 / 1600 / 1800 / 2000 / 2250) is /data/starview/eps_limit, no file = 2250, TOYOTA_SIENNA_4TH_GEN with torque
     steering only; card's CarController and controlsd's lateral controller each read it once as they start, and nothing
     goes into CarParams (patch 94, the same day: it first rode in CarParams.flags bits 29 - 30, and Toyota AOL's
-    `aol.secoc_qualified` refuses any flag bit it doesn't know - owner: "Aol stopped working it only engaged after
-    pressing set"; the test `test_eps_limit.test_always_on_lateral_still_qualifies` runs that check and AOL's whole
+    `aol.secoc_qualified` refuses any flag bit it doesn't know - AOL only engaged after SET; the test
+    `test_eps_limit.test_always_on_lateral_still_qualifies` runs that check and AOL's whole
     `aol.qualified` at every limit and with no setting). The scale stays 1500 = 1.0 torque (every tune, learned torque,
     FLM and Auto Learn record keeps its meaning): `latcontrol.py` gets `steer_max` = limit / 1500 (1.5 at 2250), the
     Toyota carcontroller's torque limiter gets `starview_eps.Limits` (its params with STEER_MAX = the limit) - the scaling
@@ -1302,7 +1306,7 @@ Paths are under `openpilot/` unless noted.
     `opendbc/safety/tests/test_toyota_starview.py` (upstream's whole motor-torque set at 2250 - it fails with the panda
     at 2000 - and 1500 for another EPS factor). 2250 not yet driven.
 56. Navigation on the RTK fix (patch 96, Dec 14; owner: the route stayed on a service road while he drove the parkway
-    beside it, the tablet kept asking for the route's lane, "I wanted to reroute faster than 10 seconds"). Upstream
+    beside it, the tablet kept asking for the route's lane, and it must reroute sooner). Upstream
     counts the car off the route only 40 - 100 m from the line (75 m and 8 s below 5 m/s): the drive's log (navcheck)
     had the car 30 - 50 m from the route for 4.6 minutes before it rerouted. On the route the RTK fix stayed within
     8 m of the line, the comma's GPS up to 29 m (36 m when bad), so only the RTK fix can tell side-by-side roads
@@ -1316,8 +1320,8 @@ Paths are under `openpilot/` unless noted.
     request, `nav_rtk.progress` after upstream's progress, `nav_rtk.hold` after upstream's hold. No RTK fix: upstream
     alone. Tests: `starview/tests/test_nav_rtk.py` (the drive in miniature through the real RouteRuntime, the hooks).
     Not yet driven.
-57. One wipe from the comma (patch 97, Dec 14; the first step of the owner's auto wipers: "I want to add a feature for
-    auto wipers", "Don't forget about the back wipers", "This should work also when I'm parked not just driving").
+57. One wipe from the comma (patch 97, Dec 14; the first step of the owner's auto wipers: front and rear, parked and
+    driving).
     The Main Body module (the door locks' module) takes TechStream's "Front Wiper Lo / Hi Operation" (2F 2862 / 2863)
     and "Rear Wiper Operation" (2F 2867) - the owner's test in Park Dec 14: Lo, Hi and rear all work, and a short "on"
     is one full wipe (the motor finishes it and parks the blade by itself, whenever control goes back; held, it keeps
@@ -1325,7 +1329,7 @@ Paths are under `openpilot/` unless noted.
     the doors' path through `car_doors.py`) runs extended session -> 0.1 s -> on -> 0.3 s -> back to the module ->
     0.1 s -> default session (`wipe_schedule`), any gear and speed, only car data needed; the module's reply
     (6F 28 6x 03) confirms it, a 7F is "refused by the car". The lock-state reads pause for it like for a door.
-    Held (owner: "I can't confirm that high has to be more than one" - one Hi wipe alone looks like a Lo one): "wipe
+    Held (one Hi wipe alone looks like a Lo one): "wipe
     fast 3" holds the output 3 s (0.3 - 10, `parse_wipe`), tester present every 1.5 s, and the wipers keep going at
     that speed with no pause between wipes; let go, the motor finishes its wipe and parks. starviewd action `wipe`
     {wiper: front (default) / fast / rear, seconds}, while openpilot is on (`_ask_card`, shared with `door`). Panda safety: `TOYOTA_STARVIEW_WIPER` in toyota_starview.h - the extended session and the three wiper
@@ -1337,8 +1341,7 @@ Paths are under `openpilot/` unless noted.
     the camera's rain detection comes after. Tests: `test_starview_doors.py` (wipes parked and driving, confirmed,
     refused, bad, busy, the reads), `test_toyota_starview.py` (the wiper frames moving, the doors still stationary),
     `test_starviewd_control.test_wipe_asks_card_parked_or_driving`, `test_car_doors.test_request_is_handed_over_once`.
-58. Automatic wipers: watch only, then Auto (patches 98 - 100, Dec 14 - 15; owner: "can we make it like fully automated speed and
-    everything like the luxury cars have", "Can you start building it and we'll finish up when it's possible"). The
+58. Automatic wipers: watch only, then Auto (patches 98 - 100, Dec 14 - 15). The
     van has no rain sensor; the comma's road camera is inside the wipers' sweep. Found on the owner's van the same
     night (low-res road video): a blade crossing dims one part of the picture 2 - 10 % for a frame or two, parked or
     driving, day or night - the way up starts at the bottom, the way back at the top; Lo is one wipe every 1.47 s
@@ -1357,9 +1360,8 @@ Paths are under `openpilot/` unless noted.
     for, always win). Replayed through the same code: the Lo / Hi test's 10 wipes exactly, all 12 of the parked rain
     test (4 comma wipes, 2 washer runs of 3 + the drip wipe) plus 4 false ones from lights moving, ~80 % of the
     heavy-rain drive's wipes at the right 0.9 s. Tests: `starview/tests/test_auto_wipers.py` (synthetic pictures only).
-    Patch 99 (Dec 15; owner: "On the tablet side can you start building it, should be a widget like the rest should be
-    adjustable whatever it needs"; Auto to wipe right away so he can tune it in the next rain - "And once we have the
-    logs you can improve the automated system"): modes off / watch / auto in /data/starview/auto_wipers.json (the
+    Patch 99 (Dec 15; a widget on the tablet; Auto wipes right away and is tuned from rainy drives' logs): modes off /
+    watch / auto in /data/starview/auto_wipers.json (the
     tablet's widget sets them; the old plain "off" file still wins; no file = watch), each value checked. `Controller`
     (auto): the glass must look wet (sensitivity 1 - 10 -> how much sharpness it may lose, 0.45 - 0.10) for 0.5 s to
     start anything; levels idle, single wipes every 20 / 12 / 7 / 4 s, Lo, Hi - faster when the glass fills before
@@ -1383,8 +1385,8 @@ Paths are under `openpilot/` unless noted.
     `test_car_doors.test_automatic_wipers_ask_through_their_own_file_and_get_their_own_answers`,
     `test_starviewd_control.test_auto_wipers_widget_settings_and_status`. Not yet run on the comma; whether the module
     takes a wipe while moving is still untried.
-    Patch 100 (Dec 15, after the first rainy drive in Auto, 9:30 - 10:00 am, stop-and-go; owner: "it's not seeing the
-    rain", "it takes too long ... to go from light rain to heavy rain"; the module took every wipe, moving too): the
+    Patch 100 (Dec 15, after the first rainy drive in Auto, 9:30 - 10:00 am, stop-and-go; it missed rain and was slow to
+    speed up; the module took every wipe, moving too): the
     sharpness measure read daylight rain as dry - in daylight a drop is a soft light blob that leaves the picture as
     sharp as it was - so Auto sat idle for minutes (once 3.5 min at a light with the glass covered), and it had no
     clean-glass reference before a drive's first wipe; its four 30 s "stalk" backoffs were the beams of an elevated
@@ -1426,8 +1428,7 @@ Paths are under `openpilot/` unless noted.
     `corr` and `mv` (creeps noticed). No app change. Tests: `test_auto_wipers.py`
     (`test_the_van_creeping_adds_nothing_and_the_count_goes_on`, `test_rain_landing_is_not_taken_for_the_van_moving`,
     `test_one_timing_raises_the_rate_at_most_twice`).
-59. The torque wheel's full scale (patch 101, Dec 15; owner: "Now that we have 2250 I would like to have a widget that
-    shows me the torque how much torque it's using, maybe redo the steering wheel"): starviewd sends `epsMax` in the "i"
+59. The torque wheel's full scale (patch 101, Dec 15): starviewd sends `epsMax` in the "i"
     block - the most this drive's car controller may send: on the 4th-gen Sienna the flashed EPS's setting
     (`starview/torque_scale.py` reads `starview_eps.limit` / `fault_note` only - nothing protected changes), any other
     car 1500. While the car is on it stays the value the drive started with (Galaxy's row applies from the next start);
@@ -1435,8 +1436,8 @@ Paths are under `openpilot/` unless noted.
     it already gets: carOutput.actuatorsOutput.torque x 1500 (the command sent), carControl.actuators.torque x 1500
     (asked). The app: StarView 2.95.0's LED torque wheel in place of the wheel button, released Dec 15 with 2.94.1's
     wipers words (starview-data `main` `57b23ae`). Test: `starview/tests/test_torque_scale.py`.
-60. Turn Assist up to 2250 (patch 102, Dec 15; owner: "Turn Assist caps the force at 1500 where 2250 is allowed", about
-    turning onto another street). Upstream's Turn Assist (`starpilot/lateral/torque_turn_assist.py`, Galaxy's "Turn
+60. Turn Assist up to 2250 (patch 102, Dec 15; it capped the force at 1500 where 2250 is allowed). Upstream's Turn
+    Assist (`starpilot/lateral/torque_turn_assist.py`, Galaxy's "Turn
     Assist", on by default for torque cars) runs in a signalled turn openpilot took (controlsd's `turn_admitted`) and
     uses the Ioniq 6's low-speed angle assist, which clips its result to +-1.0: below ~15 mph every such turn pulled the
     Sienna's command back to 1500 (asked 1800 -> sent 1500, less than with Turn Assist off). `starview/turn_assist_force.py`
@@ -1447,8 +1448,8 @@ Paths are under `openpilot/` unless noted.
     Tests: `starview/tests/test_turn_assist_force.py` (also re-derives the copy from upstream's source: if it fails
     after a sync, copy upstream's function again). Both torque laws call it (latcontrol_torque.py and
     hkg_torque_policy.py, through `apply_turn_assist`), so both are covered. Not yet driven.
-61. The whole curve in slow turns (patch 103, Dec 15; owner's slow-turn note, finding 3, "the plan giving up in tight
-    corners", turning onto another street below 35 mph). modeld turns the model's push (action = lateral acceleration)
+61. The whole curve in slow turns (patch 103, Dec 15; in tight corners the plan gives up). modeld turns the model's push
+    (action = lateral acceleration)
     into a curve over max(2.5 m/s, speed) squared since comma's #39182 (our Nov 3 sync): below 5.6 mph the van steers
     only part of what the model asks - 68 % at 4.6 mph, 51 % at 4 mph - and upstream's creep-turn correction adds back
     at most 0.016 / m (~50 degrees of wheel), slowly. `starview/turn_curve.py`: on the 4th-gen Sienna, while modeld gives
@@ -1474,9 +1475,8 @@ Paths are under `openpilot/` unless noted.
     (`SIDES`, right = +); the tests now use the logged turns' signs (`test_the_sides_of_the_owners_logged_turns`, also
     checks controlsd's sign) and fail on the old mapping. turn_hold's `TURNS` is the wheel's side and was right.
 
-62. Keep turning through a stop (patch 105, Dec 16; owner's bookmark, stopped for someone crossing in the middle of a
-    right turn: "If it takes more than a few seconds I guess the model forgets what he's doing. And he's not turning
-    anymore and it's straightening out the wheel"). The model gets a turn as one pulse (modeld feeds the desire on its
+62. Keep turning through a stop (patch 105, Dec 16; after a few seconds stopped in the middle of a turn the model forgot
+    the turn and straightened the wheel). The model gets a turn as one pulse (modeld feeds the desire on its
     rising edge) and keeps it in its desire history, ~5 s (the catalog's 25 samples x frame skip 4); upstream's
     TurnIntent drops the route / signal turn while the planner wants to stop (its stop latch, until a full stop) and at
     a standstill, so a longer stop in the middle of the turn leaves the model with no turn and creeping or pulling away
@@ -1498,8 +1498,8 @@ Paths are under `openpilot/` unless noted.
     turn - before, a stop 55 - 65 degrees in counted as the turn done and the blinker (so the comma's turn) went with it.
     Tests: `starview/tests/test_turn_hold.py` (14: the model's history through a 10 s stop with and without, a stop
     before the turn, what ends it, the reminder, upstream's premises, Galaxy, the hooks). Not yet driven.
-    Patch 107 (Dec 16 evening; owner's bookmark: "after the turn ... it's straightened out and then it tried into going
-    into a parked car"): patch 105 first reminded the model every 4.9 s while any turn desire was on, moving too. In
+    Patch 107 (Dec 16 evening; after a turn it steered toward a parked car): patch 105 first reminded the model every
+    4.9 s while any turn desire was on, moving too. In
     that drive (on patch 105) a right turn the owner signalled himself, driven at 6 - 11 mph, was reminded 5 s in, so
     the model kept a fresh "turn right" about 2 s past the turn's end (the blinker off); in those seconds it steered
     right at 9 mph toward a van parked at the curb, taking the parking lane for its lane on a narrow unlined street,
@@ -1508,8 +1508,8 @@ Paths are under `openpilot/` unless noted.
     have had none (never under 5.7 mph). The model taking the parking lane is the model's own. Tests: 18 (no reminder
     driving through a turn - that drive in miniature - reminders standing and creeping, none with the wheel straight,
     the pull-away pulse, a long stop then driving on).
-    Patch 110 (Dec 17; owner's drive, AOL steering, him on the pedals: four of five route turns not taken - "it forgets
-    or something"; the comma on 247740f5 with patches 105 - 109): the model got the turn as one pulse when the blinker
+    Patch 110 (Dec 17; owner's drive, AOL steering, him on the pedals: four of five route turns not taken; the comma on
+    247740f5 with patches 105 - 109): the model got the turn as one pulse when the blinker
     came on (Turn Signal Guidance's path; the tablet's blinker is ~260 ft before the corner) and had forgotten it 5 -
     6.5 s later, before the corner, while TurnIntent still said turn - the same desire, so no new pulse; patch 107 had
     just taken away the moving reminders that would have kept it. One log line shows it: a "remind" at 11:29:08.9 with
@@ -1517,15 +1517,15 @@ Paths are under `openpilot/` unless noted.
     20 degrees toward the turn and never 45 since this desire began), the turn desire is reminded every history length
     - 2 frames at any speed, stopped included: while the route's instruction is a turn on that side within 150 m
     (`intent.current_instruction`, upstream's own lookup, modeld's monotonic clock), or without one (no destination, no
-    tablet; owner: "this should be a regular thing") for the first 120 m driven since the desire began (waiting
+    tablet) for the first 120 m driven since the desire began (waiting
     doesn't count). As the wheel turns in (20 degrees) one fresh pulse if the last is over 2 s old - a 4.9 s old one
     would be gone ~1 s into the turn. After that the patch 107 rule (no reminders while moving). Logs `remind` with
     why "approach" / "turn in". Tests: 23 (the missed turn in miniature: forgotten with upstream alone, kept with it;
     none once the wheel turned in; only a turn on that side close ahead goes past 120 m; a queue; without a route for
     120 m; a broken lookup acts as no route).
 
-63. The route's turn when pulling away (patch 106, Dec 16; owner's bookmark, a left turn from a red light openpilot didn't
-    finish: "Why didn't it finish the turn"). Upstream's TurnIntent holds a route turn back while the model or the
+63. The route's turn when pulling away (patch 106, Dec 16; a left turn from a red light it didn't finish). Upstream's
+    TurnIntent holds a route turn back while the model or the
     planner says stop (`stop_hold`, set while moving with the blinker on, cleared only at a standstill), but both flags
     lag the standstill: the van left the light at 18:45:41.38 and they cleared 0.18 / 0.20 s later, so the latch set in
     that moment and held the turn back for the whole turn - the model began the turn on its own guess and got its turn
@@ -1543,8 +1543,8 @@ Paths are under `openpilot/` unless noted.
     new street, on its own switch). Tests: `starview/tests/test_turn_pullaway.py` (9: through upstream's real
     TurnIntent - the red light, upstream alone, a real stop ahead, a later stop, no standstill, the switch, upstream's
     premises, Galaxy, the hooks). Not yet driven.
-    Patch 111 (Dec 17; owner: "there could be a few cars ahead of me ... more than 5 seconds to go in to the
-    intersection"): upstream's latch also sets while rolling in a line of cars (the stopped car ahead is the planner's
+    Patch 111 (Dec 17; waiting in a line of cars): upstream's latch also sets while rolling in a line of cars (the
+    stopped car ahead is the planner's
     "stop") and stayed until a full standstill, so a line moving on before the van quite stopped, or a light turning
     green as it rolled up, held the turn back through the corner. Now any route latch goes once neither the model nor
     the planner has said stop for a full second while moving (a stop coming back sets it again; the first-second rule
@@ -1563,8 +1563,8 @@ Paths are under `openpilot/` unless noted.
     off; a stop while moving above 3 m/s, held by upstream until a second clear; the signal path's line of cars with the
     forecast agreeing; upstream's new premises).
 
-64. Finish route turns (patch 109, Dec 16 evening; part 2 of the 18:46 fix, owner: "build it but it should be default
-    off"). In that left turn the model itself straightened 52 degrees into the 90-degree corner (its own curve, turn
+64. Finish route turns (patch 109, Dec 16 evening; part 2 of the 18:46 fix, default off). In that left turn the model
+    itself straightened 52 degrees into the 90-degree corner (its own curve, turn
     desire on, torque fine). `starview/turn_finish.py`, 4th-gen Sienna, route turns only: the navigation side
     (`route_turn`, hooked after nav_rtk.progress in `navigation/runtime.py`; only while the switch is on, at most 5
     writes a second) works out the instruction's corner from the route line - its direction 10 - 40 m before the
@@ -1582,16 +1582,16 @@ Paths are under `openpilot/` unless noted.
     another street than the route's would be held to the route's angle (the driver's hands end it). Tests:
     `starview/tests/test_turn_finish.py` (16). Not yet driven.
     Patch 114 (Dec 17; that day's drive without a route: a right turn behind a car at 2 - 4 mph whose wheel the model
-    unwound at about 110 degrees, a 120-degree left at 8 mph asked for a quarter of its curve; owner: "Yes" to extending
-    it to turns he signals himself): when no fresh route turn on the desire's side is there (no route, or the driver
+    unwound at about 110 degrees, a 120-degree left at 8 mph asked for a quarter of its curve; now also turns he signals
+    himself): when no fresh route turn on the desire's side is there (no route, or the driver
     turning somewhere else) the corner is taken as `SIGNAL_ANGLE` 85 degrees (held in full to 70, gone by 80; the model
     finishes the rest). Same switch, renamed "Finish turns" (key unchanged), still default OFF. `start` logs `source`
     route / signal. Simulated: no route, the 18:46 shape ends at 88 degrees (63 alone); the 12:33 crawl (1.5 m/s, the
     model letting go 35 degrees in) at 81 (39 alone). Risk: an angled street (60 degrees) is held ~10 degrees past;
     a signal turn into a driveway too - the driver's steering or brake ends it. Tests: 18.
     Patch 115 (Dec 17 evening; the owner's 19:01 left turn from a red light, AOL steering, him on the pedals, Finish turns
-    off: "It gave up two times in the middle of a turn"; then "anything that can make it work ... it shouldn't be related
-    to the tablet"). The logs (the first bookmark zip with the comma's logs inside) showed three hold-backs: (1) the
+    off: it gave up twice in the middle of the turn; the fix mustn't need the tablet). The logs (the first bookmark zip
+    with the comma's logs inside) showed three hold-backs: (1) the
     model's own planned path (modelV2.position) bends far more than its steering ask in every logged turn - at the first
     give-up plan 0.115 / m against an ask of 0.028 (the model halved its push in one frame, the van at 2.6 mph, 1 degree
     turned), at the second 0.147 against 0.086 (the wheel overshot to 264 degrees, the torque reversed, and with the
@@ -1610,8 +1610,8 @@ Paths are under `openpilot/` unless noted.
     (the good 12:36 right turn: 0.083 instead of 0.058 at 9 mph, done at 102 degrees). Same switch, still default OFF.
     Tests: 24 (the plan followed, a 120-degree corner, the plan only toward the turn and from 7 m, the wheel turned in
     hard, the brake and blips, the probe's sign, the hook after the creep correction).
-    Patch 116 (Dec 17 night; the owner's first drive with Finish turns on, two near misses: 20:51 "it almost drove onto
-    the sidewalk into the pole", 20:53 "almost drove me into a car. Parked car"; "Yes" to the fix). Both were the floor
+    Patch 116 (Dec 17 night; the owner's first drive with Finish turns on, two near misses: 20:51 toward a pole, 20:53
+    toward a parked car). Both were the floor
     of the curve followed (patch 109) holding the tightest curve reached after the model's own plan had left it.
     20:51: the model turned right about 23 m before the route's corner (the route's distance at the take-over), the
     wheel reached 96 degrees (begun by patch 115's wheel rule), the plan went straight (0.000 / m: no street there) and
@@ -1638,8 +1638,7 @@ Paths are under `openpilot/` unless noted.
     `starview/tests/test_nav_arrival.py` (5, through the real RouteRuntime: guiding through 20 s at the light, arrived
     at the destination after the turn, upstream alone ending it, no turn ahead = upstream's arrival, the hook).
 
-66. The comma's logs in StarView's bookmark export (patch 113, Dec 17; owner: "the same zip file as we had till now for
-    each bookmark but that folder should also contain the logs", "the less clicking I have to do the better").
+66. The comma's logs in StarView's bookmark export (patch 113, Dec 17; one zip, fewer taps).
     `starview/bookmark_logs.py`, starviewd action `bookmark_logs` {times: [unix ms]} -> for each bookmark the
     one-minute segments from 90 s before it to 15 s after (a segment's end = its log file's time, as replay takes it),
     rlog, else qlog, from /data/media/0/realdata: {name "<route>--<n>--rlog.zst", path, size}. The tablet downloads
@@ -1649,10 +1648,9 @@ Paths are under `openpilot/` unless noted.
     stick copy (it is only mounted while the archive copies). The app side: StarView 2.96.0 (`BookmarkLogs.kt`,
     released Dec 17, starview-data `main` `637ba1d`). Tests: `starview/tests/test_bookmark_logs.py`.
 
-67. Videos with the comma's screen for the tablet (patch 117, Dec 18; owner: "In Galaxy in routes you have the option to
-    download segments with UI, I want to have the same option on the tablet but 1 you can select device UI or tablet UI 2
-    you can select what part of the UI u want to export every single icon should be able to add or remove"; "Yes" to the
-    plan). Galaxy's exporter (Routes > Replay with UI > Export: the replay owner plays the drive at normal speed and draws
+67. Videos with the comma's screen for the tablet (patch 117, Dec 18; the comma's or the tablet's screen, each piece on
+    or off). Galaxy's exporter (Routes > Replay with UI > Export: the replay owner plays the drive at normal speed and
+    draws
     the comma's screen over the road camera into an MP4, parked only) made for the tablet with the pieces the owner ticks:
     `starview/ui_export.py`. starviewd action `ui_export` {op: pieces | start | status | cancel | clear | allow_record}
     (car off only; start pauses the tablet's own replay): pieces = the comma's onroad layout widgets for its screen size
@@ -1674,9 +1672,8 @@ Paths are under `openpilot/` unless noted.
     leaves alone, apply on fakes, the window mapping, a bookmark's part through upstream's own ExportVideo - stuck paused
     without the lead-in, filmed with it - starviewd's action, the hooks). Not yet run on the comma.
 
-    Patch 121 (Dec 22; owner, on StarView's Export video chip: "It's Not useful, I want it to be the same layout as in
-    Galaxy so I can preview and to be able to select what I want from the UI and It should be in a new tab"; "Yes" to
-    the mock-up): StarView 3.0.0's Routes tab is Galaxy's own Routes page on the tablet (Galaxy's record-history.js /
+    Patch 121 (Dec 22; Galaxy's own layout with a preview, in a tab of its own): StarView 3.0.0's Routes tab is Galaxy's
+    own Routes page on the tablet (Galaxy's record-history.js /
     route-workspace.js / replay.js, loaded from the comma with Galaxy's origin), so its previews and exports go
     through Galaxy with Galaxy's own client ids (replay_http.actor), which `claim` can't match. The tablet arms the
     next one first: starviewd `ui_export` {op: arm, route, purpose: view | export, off} writes ARMED
@@ -1687,8 +1684,7 @@ Paths are under `openpilot/` unless noted.
     No hook changed (owner.py's claim line is the same). The app side: StarView 3.0.0 (released Dec 23,
     starview-data `main` `8dbb78f`). Tests: `test_ui_export.py` (10 more: a preview and an export armed, once; other drives,
     purposes, native, stale; a starviewd export before an arm; starviewd's checks).
-    Patch 122 (Dec 23; owner, on the Routes tab: "After clicking export segment with UI ... I don't see ... MP4", "Why do
-    I totally need to shut off the car why it's going off-road not enough that's a mistake"): both were upstream's
+    Patch 122 (Dec 23; no MP4 link, and refused with the car on though it was offroad): both were upstream's
     replay owner, which runs a replay or an export only with the comma offroad AND the car's ignition off
     (`LiveAuthority.allowed`, parked_evidence `fresh_parked`: "Turn off the vehicle before replaying a drive") - with
     Force Offroad and the car on, Export segment was refused, and Galaxy's page clears its own error at once (its
@@ -1703,8 +1699,8 @@ Paths are under `openpilot/` unless noted.
     a refusal Galaxy hides (routes.html; released Dec 23, starview-data `main` `27bd8ec`). Tests: `starview/tests/test_forced_offroad.py` (11: upstream's own evidence,
     the ignition on with and without Force Offroad, openpilot able to drive never enough, upstream's other checks, the
     drive-state record, the copy re-derived from upstream's source - if it fails after a sync, copy it again - the hook).
-    Patch 123 (Dec 23; owner: "The car wasn't on even when it's off I don't see the option for MP4"; his comma: 9.5 GB
-    free of 94.5 GB, an export's room 6 MB, one segment needs 29 MB; "Yes" to keeping 5 GB free for exports): upstream's
+    Patch 123 (Dec 23; still no MP4 with the car off; his comma: 9.5 GB
+    free of 94.5 GB, an export's room 6 MB, one segment needs 29 MB; 5 GB kept free for exports): upstream's
     export budget (`replay/export.py` `disk_budget`) keeps max(5 GB, 10 %) free and gives an export half of what is
     above, and the comma's deleter deletes old drives only below that same max(5 GB, 10 %) - so a comma that filled up
     once sits on the line and Export segment was refused ("Not enough free recording storage", `storage_low`) every
@@ -1715,8 +1711,8 @@ Paths are under `openpilot/` unless noted.
     `reserve = export_room.reserve(usage, reserve)` right after upstream's reserve in `disk_budget` (the owner and the
     render worker both call it). Worth telling firestar: every full comma hits it. Tests:
     `starview/tests/test_export_room.py` (the owner's numbers, a small disk unchanged, the floor is the deleter's, the hook).
-    Patch 124 (Dec 23, the owner's first export on patch 123: "I do not see the download option after exporting it", the
-    page: "Replay export failed: Not enough free storage to finalize replay"): the segment rendered, then upstream's
+    Patch 124 (Dec 23, the first export on patch 123: no download link, the page: "Replay export failed: Not enough free
+    storage to finalize replay"): the segment rendered, then upstream's
     `ExportVideo.finalize` checked the 10 % line again on its own (inline: free minus the video's bytes - the copy
     ffmpeg makes packing the MP4 - under max(5 GB, 10 %)); with the video on the disk his comma was ~10 MB short.
     `export_room.finalizing` lifts the free space finalize reads by the difference between that line and the 5 GB
@@ -1725,9 +1721,8 @@ Paths are under `openpilot/` unless noted.
     both ours: `disk_budget` (start, writing) and finalize. Tests: `test_export_room.py` (finalize on the owner's
     numbers fails without it and packs with it, the floor still holds, a small disk unchanged, both hooks).
 
-68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; owner: "on the device there used to
-    be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore", "Starlock also
-    used to have a barcode for pairing"). StarPilot 6's settings had a "starview" page with the code; StarPilot 7's
+68. The StarView & StarLock pairing code on the comma four again (patch 118, Dec 18; it was missing). StarPilot 6's
+    settings had a "starview" page with the code; StarPilot 7's
     compact UI left it out and pairing went to `pair.py` over SSH. `starview/comma_pair.py`: a button "starview &
     starlock / scan to pair" right after the comma four's own pairing button on its Device page (one hook line in
     `selfdrive/ui/mici/layouts/settings/device/device_layout.py`, and its import), offroad only, opening a page with
@@ -1739,8 +1734,7 @@ Paths are under `openpilot/` unless noted.
     scan the comma's code, or show the code for a phone). Tests: `starview/tests/test_comma_pair.py` (the link, the
     button's place and offroad gate, the page's refresh, no UI, `pair_link` only with the key, the hook). The comma
     four's page itself is drawn with raylib, which this x86 box lacks: not yet seen on the comma.
-    Patch 119 (Dec 18; owner, on the comma: "I do not see the option on the device for pairing ... In device settings
-    there is connections, Galaxy, visuals, system"): the comma four's own menu (StarPilot's umbra settings,
+    Patch 119 (Dec 18; it wasn't where he looked for it): the comma four's own menu (StarPilot's umbra settings,
     `starpilot/ui/umbra/settings.py` GROUPS) shows that Device page only as Settings › Device › System › Device tools,
     our button on its last card. `comma_pair.umbra` (one hook line after upstream's `cls._render, ... = render, press,
     release` in its install, and the import) adds a "StarView & StarLock" card after System in Settings › Device (its
@@ -1751,9 +1745,8 @@ Paths are under `openpilot/` unless noted.
     "Stop the car to show the pairing code". Tests: `test_comma_pair.py` (9: the card's taps, swipes, other folders and
     the dots left to upstream, driving, a menu without a release, the hook).
 
-70. Start turns sooner (patch 125, Dec 24; owner: "As of now the eps doesn't allow more than 100 ... can we change it on
-    low speeds it should give more so we don't need to crank up the torque", then "I will do 1 and 2 but a bit higher
-    20 to 25 mph" - 1 this, 2 the next entry; the EPS's own fast-steering check stays as it is). In 81 logged slow turns
+70. Start turns sooner (patch 125, Dec 24; more steering at low speed without more torque - this and the next entry; the
+    EPS's own fast-steering check stays as it is). In 81 logged slow turns
     (Dec 16 - 20) the wheel ran a median 0.74 s behind the ask; the model is told to allow 0.44 s. `starview/turn_lead.py`,
     4th-gen Sienna: while modeld gives the model a turn desire and the van's curve (controlsState.curvature) is behind
     the ask, what the model's own plan (orientationRate / velocity) grows toward the turn from 0.4 s ahead to the chosen
@@ -1783,9 +1776,8 @@ Paths are under `openpilot/` unless noted.
     standing, at 15 / 450 above 28 mph, another EPS factor always 15 / 450, openpilot's own ramp through the panda frame
     by frame at several accelerations), `test_turn_lead.py` (the row, AOL still qualifies). Not yet driven.
 
-72. Our star beside the switches that are ours (patch 127, Dec 24; owner: "I need something that should mark which is our
-    own switches and not upstream's", "the same way when advanced is turned on it shows a tiny logo on each one"; "Yes
-    please" to the mock-up). `starview/ours.py`: Galaxy's rows (`_projection`) carry `ours` {kind, note} - "added" for every
+72. Our star beside the switches that are ours (patch 127, Dec 24). `starview/ours.py`: Galaxy's rows (`_projection`)
+    carry `ours` {kind, note} - "added" for every
     key starting "starview:", "changed" for StarPilot's own rows our code changes (CHANGED: Turn Assist, Automatic Turn
     Initiation, Allow lane changes, Automatic Lane Changes, Lane Centering and its offset, each personality's two follow
     distances, Turn Off Comma Screen, Parked Power and its voltage, Always Allow Uploads), with a note of a few words.
@@ -1797,8 +1789,7 @@ Paths are under `openpilot/` unless noted.
     rows, our prefix on every row we make, the StarPilot rows named still exist - if that fails after a sync, follow the
     rename - the hooks); Galaxy's own web tests pass.
 
-73. The wiper stalk turns Auto on (patch 128, Dec 24; owner: "when I actually toggle the wiper switch on the steering
-    wheel ... I put it on the lower and it will go on the auto like this I don't need to click on the device"). The
+73. The wiper stalk turns Auto on (patch 128, Dec 24). The
     stalk isn't on a bus the comma hears (his parked test; no bit of 956 logs ticks with the wipers). The steering angle
     sensor (0x7B3) reads it, as Toyota's data list says for other cars: UDS 22 1001 answers FE80 F800 FCpp FEll - pp 80
     OFF / 40 first click / 20 second / 10 third, ll 10 / 08 / 04 / 02 the ring's four levels (his van, every position
@@ -1825,8 +1816,7 @@ Paths are under `openpilot/` unless noted.
     dropped the rest. What doesn't fit now waits (`typed`, tried again every 10 ms, 4 MB at most); ^C while a paste waits
     gives the rest up and empties the shell's input first. No app change. Tests: `starview/tests/test_terminal_paste.py`.
 
-75. The right steering force at low speed (patch 132, Dec 28; owner: "go through every possibility that makes the steering
-    overshoot or under steer ... fix this once and for all"). 47 minutes of his logs (Dec 16 - 20) and 31 other 4th-gen
+75. The right steering force at low speed (patch 132, Dec 28). 47 minutes of his logs (Dec 16 - 20) and 31 other 4th-gen
     Siennas: the EPS follows the command in 0.03 - 0.06 s and Lane Centering moves the wheel 1 - 3 degrees, neither is it.
     openpilot takes the force a curve needs from the van's sideways acceleration alone; below 20 mph the wheel is held back
     by its own angle (tyre scrub, about with its square root), so the formula has half of what it takes or less (0.40 needed
@@ -1848,12 +1838,12 @@ Paths are under `openpilot/` unless noted.
     (/data/starview/last_car.json) stands in for the record an update puts aside, and with nothing learned the 4th-gen
     Sienna starts from its measured ratio 15.6. Tests: `starview/tests/test_keep_learned.py`.
 
-77. Shorter logs for the bookmarks the tablet makes by itself (patch 134, Dec 28; owner: "any steer I do by hand it gets
-    bookmarked"): StarView 3.1.0 saves a bookmark whenever he takes the wheel while openpilot steers, about one a minute
+77. Shorter logs for the bookmarks the tablet makes by itself (patch 134, Dec 28): StarView 3.1.0 saves a bookmark
+    whenever he takes the wheel while openpilot steers, about one a minute
     around town. `bookmark_logs` (66) takes `short`, those of the times: from 20 s before instead of 90. An older app doesn't
     send it. Test: `test_bookmark_logs.test_one_made_by_itself_needs_less_before_it`.
 
-78. No route turn when driving away from it (patch 135, Dec 28; owner's bookmark "Almost drove me into a car"): he had made
+78. No route turn when driving away from it (patch 135, Dec 28; a near miss): he had made
     the route's last left turn, turned around and come back out the other way. Upstream places the car on the route by the
     nearest point alone and looks at its direction only from 8 m/s, so the route said "turn left" at the corner beside him
     while the distance grew (2.8, 4.2, 6.3 ... 100 m); the tablet signalled left, the model got the route's turn and at 13 mph
@@ -1869,8 +1859,8 @@ Paths are under `openpilot/` unless noted.
     Same drive, the 2:45 pm right turn he had to finish himself: the model let go halfway (its ask 0.05 - 0.07 / m, its own
     plan 0.16 - 0.18); replayed open loop, "Finish turns" (64) asks 0.10 - 0.15 there and adds nothing in the near miss.
 
-79. Slower, sooner turns (patch 136, Dec 28; the owner's evening drive, a right turn: "Started very nicely. But it didn't slow
-    down enough. And almost crashed into a pole"; "Yes"). Upstream slows to 14 mph for every plain left / right of a route,
+79. Slower, sooner turns (patch 136, Dec 28; a right turn taken too fast, close to a pole). Upstream slows to 14 mph for
+    every plain left / right of a route,
     whatever "Turn slowdown distance" says (that only moves where the braking starts), and the limit is the instruction's: it
     moved on 32 degrees into that 90-degree corner and the van went from 8 to 10 mph at full force, 2 - 2.6 m outside the
     model's own plan (0.5 m in that evening's good turn). He drives such corners himself at a median 6.4 mph, out of them at
@@ -1890,16 +1880,16 @@ Paths are under `openpilot/` unless noted.
     on PYTHONPATH, not its numpy), compile c_generated_code's C files against its include / lib into
     libacados_ocp_solver_long.so and acados_ocp_solver_pyx.so (rpath $ORIGIN), put those over the tracked aarch64 files for
     the test run only, `git checkout` them after. Upstream's planner tests run here with it.
-    Patch 140 (Dec 29, his first drive with it: a right turn "started slowing down ... but started too late and it didn't make
-    it", a left one "ended up in the wrong side of the road"): the model starts a turn ~3 s after it gets the desire, wherever
+    Patch 140 (Dec 29, his first drive with it: a right turn slowed too late and was missed, a left one ended on the
+    wrong side): the model starts a turn ~3 s after it gets the desire, wherever
     the van is, so the speed decides where. Left turns at 5 - 8 mph all ended 0.5 - 1.7 m left of the new street's middle, one
     at 11 - 13 mph on the right side: left turns are upstream's 14 mph again on the way in, no early start, and in the turn
     2.0 m/s2 sideways instead of 1.2. Right turns: 12 mph where the blinker comes on (one that came at 14 began 10 m before the
     corner and missed it, the good one 14 m), and within 13 m a plan of 0.022 / m alone starts it (11.4 m instead of 8.7 m
     before the corner there; the other logged turns unchanged). Not yet driven.
 
-80. Steady foot (patch 137, Dec 29; owner, on cruising: "you can feel the gas and brakes ... smooth, but not smooth enough";
-    "Yes build it"). 114 minutes of logs: the van does what it is asked; the ask goes up and down - the car ahead's every small
+80. Steady foot (patch 137, Dec 29; cruising felt like gas, brakes, gas). 114 minutes of logs: the van does what it is
+    asked; the ask goes up and down - the car ahead's every small
     change, on an empty road the model's own speed drifting 1 - 2 mph every ~12 s. `starview/steady_foot.py`: the published
     aTarget goes through an 8 s filter at most 0.22 m/s2 away from the planner's; the band closes for a small gap, closing in,
     the car ahead braking, real braking or a push wanted, low speed, the blinker, a stop, a slowdown or curve in the model's
@@ -1910,8 +1900,8 @@ Paths are under `openpilot/` unless noted.
     authority, changeable while driving), default Off; On = /data/starview/steady_foot_on. Tests:
     `starview/tests/test_steady_foot.py` (36, some with the real planner). Not yet driven.
 
-81. Stop first, then turn (patch 138, Dec 29; owner at a red light before a left turn: "It never passed a red light on its own.
-    It must be something in the code you changed"). At 8 mph the model planned to stop 11 m ahead, 30 m before the corner; the
+81. Stop first, then turn (patch 138, Dec 29; it dropped its stop at a red light before a left turn). At 8 mph the model
+    planned to stop 11 m ahead, 30 m before the corner; the
     blinker gave it the turn and 0.2 s later its plan went on through at 13 mph (6 of 7 logged times since Dec 17: the model takes
     a turn as "go"). Upstream holds a turn back only on shouldStop, the last moment of a stop. `starview/stop_first.py`: with
     openpilot on the pedals the turn waits while the model's own plan stops 6 m or more before the route's corner (within 30 m;
@@ -1922,9 +1912,8 @@ Paths are under `openpilot/` unless noted.
     the ones with a real stop before them are held. With it fork fix 11 (patch 139). Logs `starview.stop_first`. Tests:
     `starview/tests/test_stop_first.py`, `test_keep_stop.py`. Not yet driven.
 
-82. Goes by itself after a stop sign (patch 141, Dec 29; owner on tapping the gas there: "No way! It's supposed to be
-    automatically"; told that the tap is the only check for cars from the sides: "Yes. I'll keep watching stop signs like I
-    always do"). Upstream's Enhanced Stops lets a red light go by itself but holds at a sign until the gas or RES; with fork
+82. Goes by itself after a stop sign (patch 141, Dec 29; no tap on the gas, the driver watches for cars from the sides).
+    Upstream's Enhanced Stops lets a red light go by itself but holds at a sign until the gas or RES; with fork
     fix 11 he would meet that hold every time. `starview/sign_go.py`: after 2 s standing, once the driving model itself wants to
     go for 0.3 s (no stop asked, 0.05 m/s2 or more, a plan of 30 m or more), the hold is let go like a tap does (the same sign
     isn't stopped for again for 10 s). It never pushes: a model that doesn't want to go keeps the van there and the tap works as
@@ -1940,8 +1929,8 @@ Paths are under `openpilot/` unless noted.
 18. A full update shows "failed" after its own reboot (patch 29): `system/updated/updated.py` `recover_fast_state`.
 31. The comma four restarts all night after a parked shutdown (patch 50): a marker in /data/starview from the parked
     shutdown makes a CAN wake with no drive since shut down again after 2 minutes instead of an hour; a drive clears it.
-48. Low Speed Smoothing (patch 81, Nov 19; fork fix 8): in stop-and-go the Sienna's wheel swung back and forth (owner:
-    "zigzag, wobble, back and forth ... only in stop and go"). The model asks for the same small sideways push at every
+48. Low Speed Smoothing (patch 81, Nov 19; fork fix 8): in stop-and-go the Sienna's wheel swung back and forth
+    (stop-and-go only). The model asks for the same small sideways push at every
     speed (about 0.01 m/s2 when calm) and the curvature for it grows as 1 / speed squared, so at a crawl it needs big
     wheel angles; the Sienna's torque may only grow 1500 units a second (panda), so the wheel came 0.6 s late, overshot,
     and the model answered the swing. 4th-gen Sienna only (torque steering, steering possible): from the model's
@@ -1961,8 +1950,7 @@ Paths are under `openpilot/` unless noted.
   phone companion apps (the age 2.5 s; the RTK handoff is fresh 5x a second). `starview/tests/test_phone_gps_limits.py`
   stays and checks the RTK handoff with upstream's lines.
 - The map speed limit beside service roads and at stops on the RTK fix (patch 79, fork fix 7, fork history 46; dropped
-  Dec 9 at the sync, owner: "our speed limits is not good, I have a lot of times on the highway it shows me 20 speed
-  limit when it's 50 so let's try upstream"): `clearlyNearestWay` in mapd_repo/way.go (on a fix within 10 m the
+Dec 9 at the sync: wrong limits on the highway): `clearlyNearestWay` in mapd_repo/way.go (on a fix within 10 m the
   nearest road won when every other one was at least max(6 m, 3 x accuracy) farther - a boulevard and its service road
   were ambiguous otherwise), `unknownBearing` / `holdStoppedRoad` in state.go (a phone-handoff fix without heading under
   1 m/s kept the matched road), `fork_road_test.go`, and our own mapd provider build. Upstream's `1979ee9b58` ("Tighten

@@ -1,5 +1,4 @@
-"""Finish turns (patch 109, Dec 16; owner's bookmark, a left turn from a red light: "Why didn't it finish the turn";
-part 2 of the fix, the owner: "build it but it should be default off").
+"""Finish turns (patch 109, Dec 16; a left turn from a red light it didn't finish; default off).
 
 In that turn the driving model began straightening the wheel 52 degrees into a 90-degree corner (225 -> 105 degrees of
 wheel in half a second, its own curve, with its turn desire on and the torque fine) and the owner finished the turn.
@@ -28,9 +27,9 @@ is making, this keeps the curve the van was turning on until the van points down
   the model finishes the rest). Logged with source "route" / "signal".
 - Never with the switch off.
 
-Patch 115 (Dec 17 evening; the owner's 19:01 left turn from a red light, him on the pedals, Always On Lateral steering:
-"It gave up two times in the middle of a turn"; "anything that can make it work ... it shouldn't be related to the
-tablet"). Three things held it back, and one runs through every logged turn:
+Patch 115 (Dec 17 evening; the owner's 19:01 left turn from a red light, him on the pedals, Always On Lateral
+steering: it gave up twice in the middle of the turn; the fix mustn't need the tablet). Three things held it back, and
+one runs through every logged turn:
 - The model's own plan (where it means the van to go, modelV2.position) turned much tighter than its steering ask: at the
   first give-up the plan's curve was 0.115 / m and the ask 0.028, at the second 0.147 and 0.086; the same in that
   day's 12:31 and 12:34 turns (0.109 against 0.042, 0.118 against 0.027). So the floor now also follows the plan: the
@@ -47,8 +46,8 @@ tablet"). Three things held it back, and one runs through every logged turn:
 And it is applied to the message modeld sends, after upstream's creep-turn correction, instead of the model's own
 action: the model's prev_action input stays its own (upstream's own turn helpers never feed back either).
 
-Patch 116 (Dec 17 night; the owner's first drive with Finish turns on, 20:51 and 20:53, both near misses: "it almost
-drove onto the sidewalk into the pole", "almost drove me into a car. Parked car"). Both came from the floor of the curve
+Patch 116 (Dec 17 night; the owner's first drive with Finish turns on, 20:51 and 20:53, both near misses, a pole and a
+parked car). Both came from the floor of the curve
 followed (patch 109): it held the tightest curve the van had reached even after the model's own plan had left it.
 20:51: the model turned right about 23 m before the route's corner (the route said so at the driver's take-over), the
 wheel reached 96 degrees (the turn "begun" by patch 115's wheel rule), then the model's plan went straight (0.000 /

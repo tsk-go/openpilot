@@ -1,5 +1,4 @@
-"""The comma four's model confidence on the tablet (patch 92, Dec 9; owner: "under device something that it's not on
-the tablet ... confidence ball").
+"""The comma four's model confidence on the tablet (patch 92, Dec 9).
 
 The comma four shows how sure the driving model is as a ball on its side rail (StarPilot's rail widget,
 onroad_compact_widgets.MiciSidebarWidgets._confidence_ball; comma's own moving ball is mici's confidence_ball.py, same

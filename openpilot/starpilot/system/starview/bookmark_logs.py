@@ -1,5 +1,4 @@
-"""The comma's drive logs for StarView's bookmarks (patch 113, Dec 17; owner: "the same zip file as we had till now for
-each bookmark but that folder should also contain the logs", "the less clicking I have to do the better").
+"""The comma's drive logs for StarView's bookmarks (patch 113, Dec 17).
 
 StarView's bookmark export asks (starviewd action `bookmark_logs` {times: [unix ms]}) which one-minute log pieces
 cover each bookmark - from BEFORE_S before it (a bookmark is pressed after what it is about) to AFTER_S after - and

@@ -1,5 +1,4 @@
-"""Steady foot (patch 137, Dec 29; the owner on cruising: "It goes like you can feel the gas and brakes ... although it's
-smooth, but not smooth enough"; "Yes build it").
+"""Steady foot (patch 137, Dec 29; cruising felt like gas, brakes, gas).
 
 What 114 minutes of his logs showed (13 of them above 45 mph with openpilot on the pedals):
 - The van does what it is asked (0.2 - 0.3 s late, 0.14 - 0.18 m/s2 off); what it is asked is what goes up and down.
