@@ -64,6 +64,16 @@ m it had reached, too tight toward the parked cars, until the owner braked. Now:
   maneuver, its distance jumping up, or no fresh route) the corner is behind and the floor may follow the plan.
 The rest is as before (the ends, the driver's steering, the corner's angle for "done", the 12 s fade).
 
+Patch 136 (Dec 28; a right turn at the corner of 20:51 above: "it didn't slow down enough. And almost crashed into a
+pole"). This time it turned too late: 16 - 9 m before the corner the model's plan already turned 0.04 - 0.09 / m and its
+ask was 0.013 - 0.037; the floor waited for the wheel's 90 degrees (9 m) and the van ran 2 - 2.6 m outside the model's
+own path. With the switch "Slower, sooner turns" on too (turn_speed.py), a route turn counts as begun as soon as its
+corner is within `EARLY_M` 17 m and for 0.2 s the plan has turned at least `EARLY_PLAN` 0.035 / m while the model
+already steers that way (`EARLY_ASK` 0.01 / m); its floor is `EARLY_SCALE` 0.6 of the plan until the van has really
+turned in, then 0.85 as before (simulated on that turn, slower and sooner: 1.0 -> 0.6 m outside the plan, 0.2 m inside at
+the most; 0.85 from the start put it up to 1.6 m inside). On Dec 17 the same corner's plan had gone straight again long before
+that (at 25 m), so nothing would have been added there; a turn without a route never starts early.
+
 openpilot's curvature is positive to the right (turn_curve.SIDES). Galaxy's switch "Finish turns" (was "Finish route turns") (Driving
 controls, under "Start the turn when pulling away"), default OFF: On is the file /data/starview/turn_finish_on, looked
 at once a second. Logs `starview.turn_finish` start / hold / end in the rlog.
@@ -85,6 +95,7 @@ REASON = ("Once openpilot is in a turn (on your route, at the corner itself), st
           "path the driving model itself plans - it often asks for less - and never more than that path: it eases out " +
           "with the plan. Braking doesn't stop it; holding the wheel does. Takes effect within a second.")
 ON_FILE = "/data/starview/turn_finish_on"
+EARLY_ON_FILE = "/data/starview/turn_speed_on"   # the switch of turn_speed.py ("Slower, sooner turns")
 ROUTE_FILE = "/dev/shm/starview_route_turn.json"
 
 DT = 0.05                     # modeld's frame
@@ -100,6 +111,10 @@ TURN_MODIFIERS = ("left", "right", "sharpLeft", "sharpRight")
 START_DEG = 20.0              # turned this far: the floor begins
 DONE_DEG = 5.0                # this far from the corner's angle and the plan asks no more: done
 CORNER_NEAR_M = 20.0          # a route turn: no floor while its corner is farther ahead than this (patch 116)
+EARLY_M = 17.0                # patch 136: the route's corner this near, the plan turning and the ask with it ...
+EARLY_PLAN, EARLY_ASK = 0.035, 0.01   # ... at least this much (1/m) ...
+EARLY_S = 0.2                 # ... for this long: the turn has begun
+EARLY_SCALE = 0.6             # ... with this share of the plan until the van has really turned in (then PLAN_SCALE)
 NEW_MANEUVER_M = 15.0         # the route's distance jumping up this much: the next maneuver, this corner is behind
 MAX_TURNING_S = 12.0
 FADE_S = 0.5
@@ -161,10 +176,11 @@ class _Writer:
 _writer = _Writer()
 
 
-def route_turn(route, progress, now_ns: int, *, path: str | None = None, on_path: str | None = None) -> None:
+def route_turn(route, progress, now_ns: int, *, path: str | None = None, on_path: str | None = None,
+               early_path: str | None = None) -> None:
   """navigation/runtime.py's hook after upstream's progress: the instruction's maneuver and its angle for modeld."""
   try:
-    if not switched_on(on_path) or route is None or progress is None:
+    if route is None or progress is None or not (switched_on(on_path) or switched_on(early_path or EARLY_ON_FILE)):
       return
     if now_ns - _writer.written < WRITE_NS:
       return
@@ -205,15 +221,30 @@ def read_route_turn(now_ns: int, path: str | None = None):
     return None
 
 
+def read_route_angle(now_ns: int, path: str | None = None):
+  """(angle, modifier) of the route's next maneuver, whatever the angle is, if it is fresh and known; else None."""
+  try:
+    with open(path or ROUTE_FILE) as f:
+      value = json.load(f)
+    angle, modifier = value["angle"], str(value["mod"])
+    if angle is None or not 0 <= now_ns - int(value["t"]) <= ROUTE_FRESH_NS or not math.isfinite(float(angle)):
+      return None
+    return float(angle), modifier
+  except (OSError, ValueError, KeyError, TypeError):
+    return None
+
+
 # --- modeld's side ---
 
 class TurnFinish:
   def __init__(self, cp, *, live: bool = True, on_path: str | None = None, route_path: str | None = None,
-               log_event=None, clock=time.monotonic_ns):
+               log_event=None, clock=time.monotonic_ns, early_path: str | None = None):
     self.supported = turn_curve.supported(cp)
     self.on_path = on_path or ON_FILE
     self.route_path = route_path or ROUTE_FILE
     self.on = self.supported and switched_on(self.on_path)
+    self.early_path = early_path or EARLY_ON_FILE
+    self.early = self.supported and switched_on(self.early_path)
     self._clock = clock
     self._log = log_event
     self._read_at = 0
@@ -237,6 +268,8 @@ class TurnFinish:
     self.holding = False
     self.press_s = 0.0
     self.begun = False
+    self.early_s = 0.0
+    self.turned_in = False            # 20 degrees turned or the wheel 90 degrees in (an early start isn't)
     self.plan = 0.0                   # the plan's curve toward the turn, smoothed
     self.route = False                # a route turn (its corner's distance is known)
     self.corner_m = 0.0               # the route's corner this far ahead (counted down between reads)
@@ -249,6 +282,7 @@ class TurnFinish:
     while not self._stop.wait(INTERVAL_S):
       try:
         self.on = switched_on(self.on_path)
+        self.early = switched_on(self.early_path)
       except OSError:
         pass
 
@@ -351,16 +385,23 @@ class TurnFinish:
       near = self._corner_near(now, v, dt)
       plan = self._plan_curve(model, v) if (desire in SIDES or self.begun) else 0.0
       self.plan += min(dt / PLAN_SMOOTH_S, 1.0) * (plan - self.plan)
-      if not self.begun:
-        if self.heading >= START_DEG or wheel >= WHEEL_START_DEG:
-          self.begun = True
-        else:
-          self.no_desire_s = 0.0 if desire in SIDES else self.no_desire_s + dt
-          if self.no_desire_s >= NO_TURN_S:
-            return self._end("no turn")
+      model_k = float(action.desiredCurvature) * self.side
+      if not self.turned_in and (self.heading >= START_DEG or wheel >= WHEEL_START_DEG):
+        self.turned_in = self.begun = True
+      if not self.turned_in:
+        if not self.begun:
+          early = (self.early and self.route and not self.passed and self.corner_m <= EARLY_M and desire in SIDES and
+                   self.plan >= EARLY_PLAN and model_k >= EARLY_ASK)
+          self.early_s = self.early_s + dt if early else 0.0
+          if self.early_s >= EARLY_S:
+            self.begun = True
+            self._event("early", corner_m=round(self.corner_m, 1), plan=round(self.plan, 4), model=round(model_k, 4), v=round(v, 2))
+        self.no_desire_s = 0.0 if desire in SIDES else self.no_desire_s + dt
+        if self.no_desire_s >= NO_TURN_S:
+          return self._end("no turn")
       if self.heading >= MAX_TURN_DEG:
         return self._end("done")
-      if self.begun:
+      if self.turned_in:
         self.turning_s += dt
         if self.turning_s >= MAX_TURNING_S and not self.fading:
           self.fading = True
@@ -368,12 +409,12 @@ class TurnFinish:
         self.fade -= dt / FADE_S
         if self.fade <= 0.0:
           return self._end("time")
-      model_k = float(action.desiredCurvature) * self.side
       if not math.isfinite(model_k):
         return
       remaining = self.target - self.heading
       # patch 116: only the plan's floor, only once the turn has begun, on a route only at its corner
-      plan_floor = min(PLAN_SCALE * self.plan, PLAN_CAP) if (v >= MIN_SPEED and self.begun and near) else 0.0
+      scale = PLAN_SCALE if self.turned_in else EARLY_SCALE
+      plan_floor = min(scale * self.plan, PLAN_CAP) if (v >= MIN_SPEED and self.begun and near) else 0.0
       if self.begun and remaining <= DONE_DEG and plan_floor <= max(model_k, 0.0):
         return self._end("done")                          # the corner's angle reached and the plan asks no more
       floor = plan_floor * self.fade

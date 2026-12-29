@@ -80,7 +80,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -1862,6 +1862,28 @@ Paths are under `openpilot/` unless noted.
     RouteRuntime; one shows upstream alone still keeps the turn: when that fails, drop it). Not yet driven.
     Same drive, the 2:45 pm right turn he had to finish himself: the model let go halfway (its ask 0.05 - 0.07 / m, its own
     plan 0.16 - 0.18); replayed open loop, "Finish turns" (64) asks 0.10 - 0.15 there and adds nothing in the near miss.
+
+79. Slower, sooner turns (patch 136, Dec 28; the owner's evening drive, a right turn: "Started very nicely. But it didn't slow
+    down enough. And almost crashed into a pole"; "Yes"). Upstream slows to 14 mph for every plain left / right of a route,
+    whatever "Turn slowdown distance" says (that only moves where the braking starts), and the limit is the instruction's: it
+    moved on 32 degrees into that 90-degree corner and the van went from 8 to 10 mph at full force, 2 - 2.6 m outside the
+    model's own plan (0.5 m in that evening's good turn). He drives such corners himself at a median 6.4 mph, out of them at
+    7.4 - 8.4 (32 turns in his logs); openpilot did 8 (right) and 10 - 11 (left). `starview/turn_speed.py` (planner, one line
+    after upstream's navigation ceiling, as part of that target - so its gentle braking of at most 1 m/s2 - an import and the
+    object): upstream's slowdown done 15 m earlier, then with the blinker on for that turn 8 mph at the corner (7 from 110
+    degrees, up to 12 at 45), and with the blinker on, below 25 mph, the speed for 1.2 m/s2 sideways on the tightest of the
+    van's curve, the ask and the plan 1.3 s ahead, let go slowly: no speeding up until the van is around. Without the blinker
+    never below 14 (the tablet holds it back when the van isn't in a turning lane). The same switch lets Finish turns (64),
+    if on, begin at a route's corner within 17 m once the plan turns 0.035 / m and the ask 0.01 / m for 0.2 s, at 0.6 of the
+    plan until really turned in. Galaxy: "Slower, sooner turns" under "Finish turns" (`torque` authority, changeable while
+    driving), default Off; On = /data/starview/turn_speed_on. Logs `starview.turn_speed` start / end, `starview.turn_finish`
+    "early". Replayed on 74 minutes: acts only in turns; the early start changes only that turn, neither Dec 17 near miss.
+    The real planner on that corner: 14 mph off, 7.4 - 7.9 on. Tests: `starview/tests/test_turn_speed.py` (27, one with the
+    real planner). Not yet driven.
+    Also new: the longitudinal planner runs on an x86 box: `pip install --target DIR comma-deps-acados` (its casadi and acados
+    on PYTHONPATH, not its numpy), compile c_generated_code's C files against its include / lib into
+    libacados_ocp_solver_long.so and acados_ocp_solver_pyx.so (rpath $ORIGIN), put those over the tracked aarch64 files for
+    the test run only, `git checkout` them after. Upstream's planner tests run here with it.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

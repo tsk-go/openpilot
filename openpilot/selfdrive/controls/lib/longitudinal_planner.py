@@ -31,6 +31,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.navigation.intent import NAVIGATION_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
 from openpilot.starpilot.system.starview.advice import Advice  # fork patch 39
+from openpilot.starpilot.system.starview.turn_speed import TurnSpeed  # fork: slower, sooner turns
 from openpilot.starpilot.car.tesla.preap_adaptive import startup_owner as preap_adaptive_owner
 from openpilot.starpilot.longitudinal.vehicle_policy import forecast_should_stop, planner_cost_owner, far_follow_owner
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling, CurveCeiling, select_cruise_ceiling, select_curve_ceiling
@@ -157,6 +158,7 @@ class LongitudinalPlanner:
     self.stop_speed = tuning.get("stop_speed", .3)
     self.max_accel_override = tuning.get("max_accel")
     self.starview_advice = Advice()   # fork patch 39: the tablet's advice (only ever gentler; starview/advice.py)
+    self.starview_turn_speed = TurnSpeed(CP, navigation_slowdown_percent, log_event=cloudlog.event)  # fork
     self.mpc = LongitudinalMpc(dt=dt)
     self.model_lead_history = ModelLeadHistory()
     self.fcw = False
@@ -414,6 +416,7 @@ class LongitudinalPlanner:
       v_cruise = curve.effective_mps
     navigation_target = (navigation_ceiling(sm, self.CP, sample_now_ns, v_cruise, slowdown_percent=self.navigation_slowdown_percent)
                          if profile_eligible else None)
+    navigation_target = self.starview_turn_speed.target(navigation_target, sm, v_cruise, profile_eligible, sample_now_ns)  # fork: slower turns
     if navigation_target is not None:
       v_cruise = min(v_cruise, navigation_target)
     v_cruise = self.starview_advice.cruise(v_cruise, profile_eligible)  # fork patch 39: a lower set speed from the tablet

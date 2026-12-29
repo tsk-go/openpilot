@@ -1086,6 +1086,8 @@ class FeatureSettingsOwner:
       rows.extend(turn_pullaway.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_finish  # fork: finish route turns
       rows.extend(turn_finish.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import turn_speed  # fork: slower, sooner turns
+      rows.extend(turn_speed.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_lead  # fork: start turns sooner
       rows.extend(turn_lead.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
@@ -1509,6 +1511,9 @@ class FeatureSettingsOwner:
     if key == "starview:turn_finish":  # fork: finish route turns
       from openpilot.starpilot.system.starview import turn_finish  # fork
       return turn_finish.apply(self, request)  # fork
+    if key == "starview:turn_speed":  # fork: slower, sooner turns
+      from openpilot.starpilot.system.starview import turn_speed  # fork
+      return turn_speed.apply(self, request)  # fork
     if key == "starview:turn_lead":  # fork: start turns sooner
       from openpilot.starpilot.system.starview import turn_lead  # fork
       return turn_lead.apply(self, request)  # fork
