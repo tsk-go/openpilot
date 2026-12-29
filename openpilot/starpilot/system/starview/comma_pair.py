@@ -15,7 +15,13 @@ screen and grey info buttons). Upstream's UI modules are imported only when the 
 The comma four's own menu (StarPilot's "umbra" settings) shows that Device page only as Settings › Device › System ›
 Device tools, its button on the last card; the owner looked in Settings › Device (Connections, Galaxy, Visuals,
 System) and didn't find it. So `umbra` (one hook line in umbra/settings.py's install) adds a "StarView & StarLock" card
-to that Device menu, after System, that opens the same page. Both show it parked or standing still."""
+to that Device menu, after System, that opens the same page. Both show it parked or standing still.
+
+The comma 3X (Ford patch F3, Dec 29; owner, with StarPilot on his 3X: "how to I pair it with starview?"): its big screen
+has none of those pages, so there the code still came only from SSH. `add_large` (one hook line in the big UI's
+DeviceLayout) puts a "StarView & StarLock" row after "Pair Device" in Settings › Device, and `large_page` is upstream's own
+pairing window (PairingDialog: its close button, its QR drawing and refresh) with our link and our three lines. It also
+closes by itself when the car drives off, since the link holds the key."""
 import time
 
 LABEL = "starview\n& starlock"
@@ -74,6 +80,38 @@ def add(controls: list, after) -> object | None:
     from openpilot.common.swaglog import cloudlog
     cloudlog.warning(f"starview: pairing button left out: {e}")
     return None
+
+
+LARGE_BUTTON = "SHOW CODE"
+LARGE_DESCRIPTION = "Shows the code that pairs StarView on a tablet or phone, and StarLock."
+LARGE_TITLE = "Pair StarView & StarLock"
+LARGE_STEPS = (
+  "Put the tablet or phone on the same Wi-Fi as this comma",
+  "In StarView, open Settings, then Device, then \"Pair this tablet\"",
+  "Scan the code on the right. StarLock scans the same code",
+)
+
+
+def add_large(items: list, after) -> object | None:
+  """The big UI's DeviceLayout._initialize_items: the StarView & StarLock row right after `after` ("Pair Device")."""
+  try:
+    from openpilot.system.ui.widgets.list_view import button_item
+    row = button_item(UMBRA_NAME, LARGE_BUTTON, LARGE_DESCRIPTION, callback=open_large)
+    items.insert(items.index(after) + 1 if after in items else len(items), row)
+    return row
+  except Exception as e:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.warning(f"starview: pairing row left out: {e}")
+    return None
+
+
+def open_large() -> None:
+  from openpilot.system.ui.lib.application import gui_app
+  if parked():
+    gui_app.push_widget(large_page())
+    return
+  from openpilot.system.ui.widgets.confirm_dialog import alert_dialog
+  gui_app.push_widget(alert_dialog(NOTICE))
 
 
 def umbra(cls, groups: dict, source: dict) -> bool:
@@ -197,3 +235,63 @@ def _make_page_class():
       super()._render(rect)
 
   return StarViewPairScroller
+
+
+_large_class = None
+
+
+def large_page():
+  """A new pairing window for the big screen (the class is made on first use)."""
+  global _large_class
+  if _large_class is None:
+    _large_class = _make_large_class()
+  return _large_class()
+
+
+def _make_large_class():
+  from openpilot.selfdrive.ui.widgets.pairing_dialog import PairingDialog
+  from openpilot.starpilot.ui.raylib import rl
+  from openpilot.system.ui.lib.application import FontWeight, gui_app
+  from openpilot.system.ui.lib.text_measure import measure_text_cached
+  from openpilot.system.ui.lib.wrap_text import wrap_text
+
+  class StarViewPairDialog(PairingDialog):
+    """Upstream's pairing window with StarView's link; its own text, since upstream's names comma connect."""
+    QR_REFRESH_INTERVAL = REFRESH_S
+
+    def _get_pairing_url(self) -> str:
+      return uri(self.params)
+
+    def _update_state(self):     # not upstream's: that one closes once comma connect is paired
+      if not parked() and gui_app.get_active_widget() is self:
+        gui_app.pop_widget()
+
+    def _render(self, rect) -> int:
+      rl.clear_background(rl.Color(224, 224, 224, 255))
+      self._check_qr_refresh()
+      left, top = rect.x + 70, rect.y + 70
+      width, height = rect.width - 140, rect.height - 140
+      self._close_btn.render(rl.Rectangle(left - 20, top - 20, 120, 120))
+      column = int(width * 0.5 - 15)
+      y = top + 120
+      title_font = gui_app.font(FontWeight.NORMAL)
+      title = wrap_text(title_font, LARGE_TITLE, 75, column)
+      rl.draw_text_ex(title_font, "\n".join(title), rl.Vector2(left, y), 75, 0.0, rl.BLACK)
+      self._render_instructions(rl.Rectangle(left, y + len(title) * 75 + 60, column, height))
+      size = min(width // 2 - 20, height) - 40
+      self._render_qr_code(rl.Rectangle(left + column + 40 + (width // 2 - 20 - size) // 2, top, size, size))
+      return -1
+
+    def _render_instructions(self, rect) -> None:
+      font = gui_app.font(FontWeight.BOLD)
+      y = rect.y
+      for number, step in enumerate(LARGE_STEPS, 1):
+        lines = wrap_text(font, step, 47, int(rect.width - 90))
+        middle = y + len(lines) * 47 // 2
+        rl.draw_circle(int(rect.x + 40), int(middle), 25, rl.Color(70, 70, 70, 255))
+        size = measure_text_cached(font, str(number), 30)
+        rl.draw_text_ex(font, str(number), rl.Vector2(int(rect.x + 40 - size.x // 2), int(middle - size.y // 2)), 30, 0, rl.WHITE)
+        rl.draw_text_ex(font, "\n".join(lines), rl.Vector2(rect.x + 90, y), 47, 0.0, rl.BLACK)
+        y += len(lines) * 47 + 50
+
+  return StarViewPairDialog

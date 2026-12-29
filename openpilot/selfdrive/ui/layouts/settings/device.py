@@ -8,6 +8,7 @@ from openpilot.common.params import Params
 from openpilot.starpilot.schema_cache import get_cache
 from openpilot.starpilot.ui.calibration_reset import calibration_reset
 from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.system.starview import comma_pair  # fork: StarView & StarLock pairing QR
 from openpilot.selfdrive.ui.onroad.cabin_camera_dialog import CabinCameraDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.layouts.training_guide import TrainingGuide
@@ -74,6 +75,7 @@ class DeviceLayout(Widget):
       button_item(lambda: tr("Change Language"), lambda: tr("CHANGE"), callback=self._show_language_dialog),
       self._power_off_btn,
     ]
+    comma_pair.add_large(items, self._pair_device_btn)  # fork: StarView & StarLock pairing QR (comma_pair.py)
     return items
 
   def _offroad_transition(self):

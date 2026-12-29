@@ -1832,6 +1832,18 @@ F2. TechStream only in a Toyota (Dec 25; owner: "Check on my comments if it does
     CarParams yet: "Turn the car on once" -, and not with a Toyota picked by hand while a firmware answer has Ford's part
     number form. So after a restart with the car off TechStream waits for the car to have been on once, in the Sienna too.
     No app change (the page shows the reason). Tests: `techstream/tests/test_car_gate.py` (11).
+F3. The StarView & StarLock pairing code on the comma 3X's screen (Dec 29; owner, with this branch on his 3X: "how to I
+    pair it with starview?", then "Yes please"). Fork history 68 put the code on the comma four's pages only; the big
+    screen (3X) had none, so there it still came from `pair.py` over SSH. `comma_pair.add_large` (one hook line and an
+    import in `selfdrive/ui/layouts/settings/device.py`, at the end of `_initialize_items`): a row "StarView & StarLock" /
+    "SHOW CODE" after "Pair Device" in Settings › Device. It opens `large_page`: upstream's PairingDialog (its X, QR
+    drawing and refresh) with our link, three lines of our own, made again every 30 s; upstream's closes once comma
+    connect is paired, ours when the car drives off. Parked or standing still, else the note "Stop the car to show the
+    pairing code". Not Ford-specific: `testing` can take it as it is. Tests: `test_comma_pair.py` (4 more; one checks
+    upstream's window still has the parts we use). Drawn here on an x86 box with the real big UI code: `pip install
+    comma-deps-raylib nanobind jeepney` in a venv, `_raylib_extra.so` built from raylib_extra.cc with SConscript's flags
+    (nanobind 3.1.0 matches), Xvfb 2160x1080, SCALE=1 BIG=1, and stand-ins for Params, ui_state and messaging - the QR in
+    the picture scans. Not yet seen on the 3X.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

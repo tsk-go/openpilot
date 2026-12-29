@@ -223,3 +223,91 @@ def test_menu_hook_in_place():
   release = "cls._render, cls._handle_mouse_press, cls._handle_mouse_release = render, press, release"
   hook = "comma_pair.umbra(cls, GROUPS, SOURCE)  # fork"
   assert release in src and hook in src and src.index(release) < src.index(hook)
+
+
+# ---- the comma 3X's big screen (Ford patch F3) ----
+
+class PairingDialog:
+  """Upstream's big pairing window, as far as ours leans on it."""
+  QR_REFRESH_INTERVAL = 300
+
+  def __init__(self):
+    self.params = "params"
+
+  def _update_state(self):
+    raise AssertionError("upstream's: closes once comma connect is paired")
+
+
+@pytest.fixture
+def big(ui, monkeypatch):
+  pushed, offroad = ui
+  app = sys.modules["openpilot.system.ui.lib.application"].gui_app
+  app.get_active_widget = lambda: pushed[-1] if pushed else None
+  app.pop_widget = lambda: pushed.pop()
+  sys.modules["openpilot.system.ui.lib.application"].FontWeight = object()
+  for name, members in {
+    "openpilot.system.ui.widgets.list_view": {"button_item": lambda title, text, description, callback: types.SimpleNamespace(
+      title=title, text=text, description=description, callback=callback)},
+    "openpilot.system.ui.widgets.confirm_dialog": {"alert_dialog": lambda message: ("alert", message)},
+    "openpilot.selfdrive.ui.widgets.pairing_dialog": {"PairingDialog": PairingDialog},
+    "openpilot.system.ui.lib.text_measure": {"measure_text_cached": None},
+    "openpilot.system.ui.lib.wrap_text": {"wrap_text": None},
+  }.items():
+    monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    vars(sys.modules[name]).update(members)
+  monkeypatch.setattr(comma_pair, "_large_class", None)
+  return pushed, offroad
+
+
+def test_the_3x_row_sits_after_pair_device_and_opens_the_code(big):
+  pushed, offroad = big
+  pair, other = object(), object()
+  items = ["dongle", pair, other]
+  row = comma_pair.add_large(items, pair)
+  assert items == ["dongle", pair, row, other] and row.title == "StarView & StarLock" and row.text == "SHOW CODE"
+  row.callback()
+  assert len(pushed) == 1 and isinstance(pushed[0], PairingDialog)
+  assert pushed[0]._get_pairing_url() == "starview://pair?k=x" and pushed[0].QR_REFRESH_INTERVAL == comma_pair.REFRESH_S
+  assert comma_pair.add_large(items2 := ["a"], pair) is items2[-1]          # no "Pair Device": at the end
+
+
+def test_the_3x_shows_the_code_only_parked_or_standing_and_closes_driving_off(big):
+  pushed, offroad = big
+  offroad["v"] = False
+  comma_pair.open_large()
+  assert pushed == [("alert", comma_pair.NOTICE)]                           # driving: a note, no code
+  pushed.clear()
+  offroad["still"] = True
+  comma_pair.open_large()                                                   # the car on, standing still
+  window = pushed[0]
+  window._update_state()
+  assert pushed == [window]
+  offroad["still"] = False
+  pushed.append("something on top")
+  window._update_state()
+  assert pushed == [window, "something on top"]                             # never closes another window
+  pushed.pop()
+  window._update_state()
+  assert pushed == []
+
+
+def test_a_missing_big_ui_never_breaks_the_3x_page(monkeypatch):
+  monkeypatch.setitem(sys.modules, "openpilot.system.ui.widgets.list_view", None)
+  items = ["a"]
+  assert comma_pair.add_large(items, "a") is None and items == ["a"]
+
+
+def test_3x_hook_in_place_and_upstreams_window_is_as_we_use_it():
+  src = (REPO / "openpilot/selfdrive/ui/layouts/settings/device.py").read_text()
+  assert "from openpilot.starpilot.system.starview import comma_pair  # fork" in src
+  init = next(n for c in ast.walk(ast.parse(src)) if isinstance(c, ast.ClassDef) and c.name == "DeviceLayout"
+              for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "_initialize_items")
+  body = ast.unparse(init)
+  assert body.index("items = [") < body.index("comma_pair.add_large(items, self._pair_device_btn)") < body.index("return items")
+  src = (REPO / "openpilot/selfdrive/ui/widgets/pairing_dialog.py").read_text()
+  window = next(c for c in ast.walk(ast.parse(src)) if isinstance(c, ast.ClassDef) and c.name == "PairingDialog")
+  methods = {n.name: ast.unparse(n) for n in window.body if isinstance(n, ast.FunctionDef)}
+  assert {"_get_pairing_url", "_check_qr_refresh", "_render_qr_code", "_render_instructions", "_update_state", "_render"} <= set(methods)
+  assert "make_texture(self._get_pairing_url())" in methods["_generate_qr_code"]
+  assert "self.QR_REFRESH_INTERVAL" in methods["_check_qr_refresh"]
+  assert "self._close_btn" in methods["__init__"] and "self.params = Params()" in methods["__init__"]
