@@ -9,6 +9,7 @@ from openpilot.starpilot.navigation.wire import PHONE_CONTROL_AGE_NS, PHONE_PASS
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT, valid_slowdown_percent
 from openpilot.starpilot.lateral.model_turn_assist import STOP_HOLD_MAX_SPEED
 from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
+from openpilot.starpilot.system.starview import stop_first  # fork: a stop before the turn comes first
 from openpilot.starpilot.system.starview import turn_pullaway  # fork: the route's turn when pulling away
 
 SERVICE = 'starpilotNavigation'
@@ -243,7 +244,8 @@ class TurnIntent:
       self.stop_hold = False
     if self.stop_completed and not self.stop_hold and not cs.standstill and cs.vEgo > STOP_LEFT_MPS:
       self.stop_completed = False
-    turn_pullaway.after_latch(self, cs, now_ns, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 111
+    stopping = stop_first.route(self, sm, now_ns, nav, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 138
+    turn_pullaway.after_latch(self, cs, now_ns, stopping)  # fork: patch 111
     if self.stop_hold or not plan_valid:
       return current_desire
     if waiting_for_lane and matching_turn_signal(sm, now_ns, supported=supported):
@@ -302,7 +304,8 @@ class TurnIntent:
       elif self.signal_stop_completed:
         # A completed stop may release after its final planner sample clears.
         self.signal_stop_hold = self.signal_stop_completed = False
-      turn_pullaway.after_signal_latch(self, cs, now_ns, bool(model_stop or plan.shouldStop))  # fork: patch 111
+      stopping = stop_first.signal(self, sm, now_ns, bool(model_stop or plan.shouldStop))  # fork: patch 138
+      turn_pullaway.after_signal_latch(self, cs, now_ns, stopping)  # fork: patch 111
       if self.signal_stop_hold or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
       if getattr(self, 'starview_no_turn', False):  # fork: StarView's map has no street to turn into there (lanes.py)

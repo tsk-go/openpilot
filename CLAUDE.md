@@ -80,7 +80,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -754,6 +754,12 @@ normal commit (no revert of history, no force-push) and tell the owner which one
    lost and it steered 14 % too much (17.8 instead of its own 15.6) until they were learned again. Upstream fixed = the
    learners compare a car's name kept apart from CarParams, or the record is converted instead of retired. The Sienna's
    starting ratio of 15.6 stays ours either way (upstream's CarParams says 17.8).
+
+11. **One frame of a car cancels a stop** (patch 139): `openpilot/starpilot/system/starview/fixes/keep_stop.py`; in
+   `openpilot/starpilot/longitudinal/enhanced_stop_runtime.py` its import and the `keep_stop.through(...)` line before
+   `self.policy.step(...)`; `starview/tests/test_keep_stop.py`. Enhanced Stops drops its whole stop when radarState shows any
+   car within 75 m, even for one frame and far behind the stop line (Dec 29, two bookmarks: a red light and a stop sign).
+   Upstream fixed = `test_upstream_alone_drops_the_stop` fails.
 
 # Fork history
 
@@ -1884,6 +1890,18 @@ Paths are under `openpilot/` unless noted.
     on PYTHONPATH, not its numpy), compile c_generated_code's C files against its include / lib into
     libacados_ocp_solver_long.so and acados_ocp_solver_pyx.so (rpath $ORIGIN), put those over the tracked aarch64 files for
     the test run only, `git checkout` them after. Upstream's planner tests run here with it.
+
+81. Stop first, then turn (patch 138, Dec 29; owner at a red light before a left turn: "It never passed a red light on its own.
+    It must be something in the code you changed"). At 8 mph the model planned to stop 11 m ahead, 30 m before the corner; the
+    blinker gave it the turn and 0.2 s later its plan went on through at 13 mph (6 of 7 logged times since Dec 17: the model takes
+    a turn as "go"). Upstream holds a turn back only on shouldStop, the last moment of a stop. `starview/stop_first.py`: with
+    openpilot on the pedals the turn waits while the model's own plan stops 6 m or more before the route's corner (within 30 m;
+    25 m without a route), or while Enhanced Stops is stopping (starpilotLongitudinalPlan's episode), through upstream's own
+    latches: given as the van pulls away, or a second after the stop clears while rolling (turn_pullaway). Not with the wheel 45
+    degrees in, the driver on the pedals, his gas. Always on, no switch. Hooks: modeld.py (import, object, `saw` on the plan
+    sent), navigation/intent.py (`stop_first.route` / `.signal` feed the turn_pullaway lines). Replayed on every logged turn: only
+    the ones with a real stop before them are held. With it fork fix 11 (patch 139). Logs `starview.stop_first`. Tests:
+    `starview/tests/test_stop_first.py`, `test_keep_stop.py`. Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

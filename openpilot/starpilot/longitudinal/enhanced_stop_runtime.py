@@ -22,6 +22,7 @@ from openpilot.starpilot.longitudinal.stop_resume import StopResume
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS, StopConfirmation
+from openpilot.starpilot.system.starview.fixes import keep_stop  # fork: a flash of a car doesn't cancel a stop
 
 
 KEY = 'ForceStops'
@@ -339,6 +340,7 @@ class EnhancedStopRuntime:
           offset_ft = 8
         elif model_stop and not (frame.sign or self.policy.sign_confirmed):
           offset_ft = 4
+      frame = keep_stop.through(self, cp, frame, float(model.action.desiredAcceleration))  # fork: a flash of a car doesn't cancel a stop
       self.plan = self.policy.step(frame, tune, offset_ft)
       if takeoff_enabled or monitor_queue:
         self._takeoff_plan(car, model, takeoff_observed, takeoff_light, frame.sign)

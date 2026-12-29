@@ -175,7 +175,8 @@ def test_upstreams_premises():
   signal = intent[intent.index("  def signal_desire("):]
   assert ("      elif self.signal_stop_completed:\n        # A completed stop may release after its final planner sample " +
           "clears.\n        self.signal_stop_hold = self.signal_stop_completed = False\n" +
-          "      turn_pullaway.after_signal_latch(self, cs, now_ns, bool(model_stop or plan.shouldStop))  # fork") in signal
+          "      stopping = stop_first.signal(self, sm, now_ns, bool(model_stop or plan.shouldStop))  # fork: patch 138\n" +
+          "      turn_pullaway.after_signal_latch(self, cs, now_ns, stopping)  # fork") in signal
   assert "      if not signaling or cs.standstill:\n        self.signal_hint = None\n" in signal
   assert "      if self.signal_hint == key and not continuing:\n        return current_desire\n" in signal
 
@@ -218,7 +219,8 @@ def test_the_hooks_are_in_place():
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
   assert "from openpilot.starpilot.system.starview import turn_pullaway  # fork" in intent
   assert ("      self.stop_completed = False\n" +
-          "    turn_pullaway.after_latch(self, cs, now_ns, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 111\n" +
+          "    stopping = stop_first.route(self, sm, now_ns, nav, bool(model_stop or (plan_valid and plan.shouldStop)))  # fork: patch 138\n" +
+          "    turn_pullaway.after_latch(self, cs, now_ns, stopping)  # fork: patch 111\n" +
           "    if self.stop_hold or not plan_valid:\n") in intent
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_pullaway.rows(self, configurable))  # fork\n" in owner
