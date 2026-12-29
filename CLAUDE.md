@@ -1956,6 +1956,15 @@ Paths are under `openpilot/` unless noted.
     (navigation/nav_maps.py) go through offline mode's download door like the models' (one import, two decorators). Tests:
     `starview/tests/test_wifi.py`, `test_offline_downloads.py`.
 
+85. Follow StarPilot's prompts (patch 144, Dec 29): `starview/route_prompts.py`, off by default, switched from the tablet
+    (starviewd action `route_prompts`, /data/starview/route_prompts_on). Upstream's own `turn_cue` says what its navigation
+    asks for. A lane prompt ("Move left for route"): a short nudge of the wheel that way puts the blinker on as "lane" (a lane
+    change confirmed on the tablet) until the change is over; no nudge, nothing. A turn: the blinker by itself 105 ft before the
+    corner until the van is around. Never toward a car in the blind spot, and lane prompts to the oncoming side only where the map says
+    one-way (upstream's own condition). The other blinker or steering away calls it off. While it holds the blinker the tablet's
+    automatic ones wait; a held button wins. The tablet draws the prompt from the "i" block's `rp`. Tests:
+    `starview/tests/test_route_prompts.py`. Not yet driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

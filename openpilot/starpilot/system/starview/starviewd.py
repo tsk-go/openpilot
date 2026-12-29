@@ -65,6 +65,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.system.starview import border_cues, compat, confidence, doorbelt, encoder_restart, live_hold, offline as offline_mode, pairing, replay
 from openpilot.starpilot.system.starview import bookmark_logs, comma_pair, torque_scale, ui_export
 from openpilot.starpilot.system.starview.hub_power import HubPower, STALE_S as HUB_STALE_S
+from openpilot.starpilot.system.starview.route_prompts import RoutePrompts
 from openpilot.starpilot.system.starview.tether import TetherWatch
 from openpilot.starpilot.system.starview.wifi import Wifi
 
@@ -722,6 +723,8 @@ class Hub:
     self.ops = DeviceOps(self.params, self.params_mem)
     self.tablet_mode = True   # tablet asks to turn the comma screen off while connected (control action "tablet_mode")
     self.blinker = PicoBlinker()
+    # StarPilot's own lane and turn prompts, followed with the blinker (route_prompts.py, patch 144)
+    self.route_prompts = RoutePrompts(self.blinker, self.ops.car_params, self._prompts_ready, self.params, cloudlog.event)
     from openpilot.starpilot.system.starview.tablet_saver import TabletSaver
     self.saver = TabletSaver(lambda *a, timeout=10: _adb(*a, timeout=timeout))
     # the RTK receiver on the hub (rtk.py): its fix goes to the tablet ("k"), the tablet's NTRIP corrections come back
@@ -1509,7 +1512,14 @@ class Hub:
     out at once without the whole snapshot (~150 param reads) being built again."""
     lv, value = getattr(self, "conf", (confidence.NONE, None))
     return {"edge": getattr(self, "edge_cue", border_cues.NONE), "edgeC": getattr(self, "edge_color", ""),
-            "confLv": lv, "conf": value, "wip": getattr(self, "wipers", None)}
+            "confLv": lv, "conf": value, "wip": getattr(self, "wipers", None), "rp": self._prompts_status()}
+
+  def _prompts_ready(self) -> bool:
+    return bool(self.started and self.data_clients and not self._replaying())
+
+  def _prompts_status(self):
+    prompts = getattr(self, "route_prompts", None)
+    return prompts.status() if prompts is not None else None
 
   def _auto_wipers(self, req: dict) -> dict:
     """The tablet's wipers widget (fork patch 99): op "status" - its settings and what the watcher is doing; op "set" -
@@ -2248,7 +2258,15 @@ class Hub:
             self._blink_held_t = now
             return {"ok": True, "signal": False, "replay": True, "side": side}
           self._blink_held_t = None
-        return self.blinker.set(side, str(req.get("why") or ""))
+        why = str(req.get("why") or "")
+        prompts = getattr(self, "route_prompts", None)
+        if prompts is not None and not prompts.tablet(side, why):   # StarPilot's prompt has the blinker, or asks for this lane
+          return {"ok": True, "signal": True, "side": side, "whys": list(self.blinker.WHYS), "prompt": True}
+        return self.blinker.set(side, why)
+      if act == "route_prompts":   # {"op": "status" | "set", on?}: the tablet's switch "Follow StarPilot's prompts"
+        if req.get("op") == "set":
+          return self.route_prompts.set(bool(req.get("on")))
+        return {"ok": True, **self.route_prompts.status(), "error": self.route_prompts.error}
       if act in ("replay_list", "replay_start", "replay_control"):
         return self.replay_action(act, req)
       if act == "drive_state":  # "default" | "onroad" | "offroad"  (same as Galaxy / settings Force drive state)
@@ -2398,10 +2416,10 @@ async def ws_data(request):
       try:
         now = time.monotonic()
         live = hub.live_info() if hasattr(hub, "live_info") else {"edge": border_cues.NONE, "confLv": confidence.NONE, "conf": None}
-        key = (live["edge"], live["confLv"], _wip_key(live.get("wip")))
+        key = (live["edge"], live["confLv"], _wip_key(live.get("wip")), _rp_key(live.get("rp")))
         a, b = live["conf"], shown["conf"] if shown is not None else None
         moved = (a != b and (a is None or b is None or abs(a - b) >= 0.02)) and now - conf_t >= 0.5
-        if (shown is None or key != (shown["edge"], shown["confLv"], _wip_key(shown.get("wip"))) or moved or
+        if (shown is None or key != (shown["edge"], shown["confLv"], _wip_key(shown.get("wip")), _rp_key(shown.get("rp"))) or moved or
             c.force_params or now - last_t >= 1.0):
           if now - last_t >= 1.0 or c.force_params:
             last_t = now
@@ -3595,6 +3613,11 @@ def _wip_key(wip):
   return None if not wip else (wip.get("m"), wip.get("st"), wip.get("lv"), wip.get("iv"))
 
 
+def _rp_key(rp):
+  """StarPilot's prompt (route_prompts.py): shown at once; its distance comes with the once-a-second push."""
+  return None if not rp else (rp.get("on"), rp.get("k"), rp.get("s"), rp.get("st"))
+
+
 def auto_wipers_thread(hub, period: float = 2.0, rounds=None):
   """Automatic wipers (auto_wipers.py, fork patches 98 - 100): the watcher runs as its own process while openpilot is
   started (not a drive replay) and its mode isn't "off"; stopped as the car turns off. It reads the road camera, logs
@@ -3639,6 +3662,7 @@ def main():
   start_autolock(app["hub"])
   start_fob(app["hub"])
   threading.Thread(target=auto_wipers_thread, args=(app["hub"],), name="starview-autowipers", daemon=True).start()
+  threading.Thread(target=app["hub"].route_prompts.run, name="starview-routeprompts", daemon=True).start()
   app.add_routes([
     web.get("/", http_index),
     web.get("/status", http_status),
