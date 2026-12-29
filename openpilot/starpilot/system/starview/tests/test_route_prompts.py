@@ -319,6 +319,15 @@ def test_a_button_gets_the_box_without_an_off_in_between(owner):
   assert ("off", "") not in box.calls
 
 
+def test_cancel_on_the_card(owner):
+  own, p, box = owner
+  own.set(True)
+  own.look(1.)
+  p.kind, p.side, p.key = "turn", "left", "corner"
+  own.look(1.05)
+  assert own.cancel() == {"ok": True} and p.kind == "" and "corner" in p.done and box.calls[-1] == ("off", "")
+
+
 def test_no_relay_box(owner):
   own, p, box = owner
   own.set(True)

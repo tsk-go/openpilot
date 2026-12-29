@@ -2263,7 +2263,9 @@ class Hub:
         if prompts is not None and not prompts.tablet(side, why):   # StarPilot's prompt has the blinker, or asks for this lane
           return {"ok": True, "signal": True, "side": side, "whys": list(self.blinker.WHYS), "prompt": True}
         return self.blinker.set(side, why)
-      if act == "route_prompts":   # {"op": "status" | "set", on?}: the tablet's switch "Follow StarPilot's prompts"
+      if act == "route_prompts":   # {"op": "status" | "set" | "cancel", on?}: the tablet's switch "Follow StarPilot's prompts"
+        if req.get("op") == "cancel":
+          return self.route_prompts.cancel()
         if req.get("op") == "set":
           return self.route_prompts.set(bool(req.get("on")))
         return {"ok": True, **self.route_prompts.status(), "error": self.route_prompts.error}

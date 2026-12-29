@@ -285,6 +285,14 @@ class RoutePrompts:
     self.on = switch(bool(on), self.path)
     return {"ok": self.on == bool(on), "on": self.on}
 
+  def cancel(self) -> dict:
+    """The card's Cancel button: this turn's or lane change's blinker off."""
+    with self.lock:
+      if self.prompts is not None:
+        self.prompts.let_go("cancelled on the tablet", time.monotonic(), over=True)
+        self._blink()
+    return {"ok": True}
+
   def tablet(self, side: str, why: str) -> bool:
     with self.lock:
       if self.prompts is None:
