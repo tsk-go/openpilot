@@ -31,6 +31,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.navigation.intent import NAVIGATION_BRAKE_MAGNITUDE, cruise_ceiling as navigation_ceiling
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
 from openpilot.starpilot.system.starview.advice import Advice  # fork patch 39
+from openpilot.starpilot.system.starview.steady_foot import SteadyFoot  # fork: small ups and downs ridden out
 from openpilot.starpilot.system.starview.turn_speed import TurnSpeed  # fork: slower, sooner turns
 from openpilot.starpilot.car.tesla.preap_adaptive import startup_owner as preap_adaptive_owner
 from openpilot.starpilot.longitudinal.vehicle_policy import forecast_should_stop, planner_cost_owner, far_follow_owner
@@ -159,6 +160,7 @@ class LongitudinalPlanner:
     self.max_accel_override = tuning.get("max_accel")
     self.starview_advice = Advice()   # fork patch 39: the tablet's advice (only ever gentler; starview/advice.py)
     self.starview_turn_speed = TurnSpeed(CP, navigation_slowdown_percent, log_event=cloudlog.event)  # fork
+    self.starview_steady_foot = SteadyFoot(CP, dt)  # fork
     self.mpc = LongitudinalMpc(dt=dt)
     self.model_lead_history = ModelLeadHistory()
     self.fcw = False
@@ -784,6 +786,7 @@ class LongitudinalPlanner:
     longitudinalPlan.fcw = self.fcw
 
     longitudinalPlan.aTarget = float(self.output_a_target)
+    longitudinalPlan.aTarget = self.starview_steady_foot.hold(self, sm)  # fork: small ups and downs ridden out
     longitudinalPlan.accelBoost = float(self.accel_boost.total_boost)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True

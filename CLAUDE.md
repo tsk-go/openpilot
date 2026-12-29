@@ -80,7 +80,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -1897,6 +1897,18 @@ Paths are under `openpilot/` unless noted.
     2.0 m/s2 sideways instead of 1.2. Right turns: 12 mph where the blinker comes on (one that came at 14 began 10 m before the
     corner and missed it, the good one 14 m), and within 13 m a plan of 0.022 / m alone starts it (11.4 m instead of 8.7 m
     before the corner there; the other logged turns unchanged). Not yet driven.
+
+80. Steady foot (patch 137, Dec 29; owner, on cruising: "you can feel the gas and brakes ... smooth, but not smooth enough";
+    "Yes build it"). 114 minutes of logs: the van does what it is asked; the ask goes up and down - the car ahead's every small
+    change, on an empty road the model's own speed drifting 1 - 2 mph every ~12 s. `starview/steady_foot.py`: the published
+    aTarget goes through an 8 s filter at most 0.22 m/s2 away from the planner's; the band closes for a small gap, closing in,
+    the car ahead braking, real braking or a push wanted, low speed, the blinker, a stop, a slowdown or curve in the model's
+    plan; off at once for the pedals, a stop, FCW. The planner's own state never sees it. Hook: one line in publish after
+    upstream's aTarget, the import, the object. The real planner in a loop behind the cars he followed: 3.7 -> 1.3 swings a
+    minute; a car ahead braking 1 - 4 m/s2 or stopping: same closest distance, same hardest brake; at 0.5 m/s2 the gap 1.75 s
+    instead of 1.86, creeping at 0.15 1.6 s instead of 2.0. Galaxy: Long Planner, "Steady foot" under "Add Extra Boost" (`long`
+    authority, changeable while driving), default Off; On = /data/starview/steady_foot_on. Tests:
+    `starview/tests/test_steady_foot.py` (36, some with the real planner). Not yet driven.
 
 81. Stop first, then turn (patch 138, Dec 29; owner at a red light before a left turn: "It never passed a red light on its own.
     It must be something in the code you changed"). At 8 mph the model planned to stop 11 m ahead, 30 m before the corner; the

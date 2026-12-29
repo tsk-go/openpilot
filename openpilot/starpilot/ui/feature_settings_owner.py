@@ -1267,6 +1267,8 @@ class FeatureSettingsOwner:
                                 reason="Improves launches from a stop and responds sooner when a lead starts moving. " +
                                        "Selected acceleration profiles, stop detection and vehicle limits still apply."))
       rows.append(self._bool_row(NUDGE_KEY, "Add Extra Boost", self.authority("preferences")))
+      from openpilot.starpilot.system.starview import steady_foot  # fork: small ups and downs ridden out
+      rows.extend(steady_foot.rows(self, allowed))  # fork
       downhill_allowed = allowed and self.authority("long") and self._value(PLANNER_SELECTION_KEY)[0] == "1"
       downhill = self._bool_row(DOWNHILL_KEY, "Coast Downhills", downhill_allowed,
                                 "Lets gravity carry the car above set speed without targeting a higher speed. Changes apply while driving.")
@@ -1514,6 +1516,9 @@ class FeatureSettingsOwner:
     if key == "starview:turn_speed":  # fork: slower, sooner turns
       from openpilot.starpilot.system.starview import turn_speed  # fork
       return turn_speed.apply(self, request)  # fork
+    if key == "starview:steady_foot":  # fork: small ups and downs ridden out
+      from openpilot.starpilot.system.starview import steady_foot  # fork
+      return steady_foot.apply(self, request)  # fork
     if key == "starview:turn_lead":  # fork: start turns sooner
       from openpilot.starpilot.system.starview import turn_lead  # fork
       return turn_lead.apply(self, request)  # fork
