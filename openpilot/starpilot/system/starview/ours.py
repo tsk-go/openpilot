@@ -27,6 +27,8 @@ CHANGED = {
   "LaneCenterOffset": _LANE,
   # each driving personality's following distance
   **{f"{name}{part}": _FOLLOW for name in ("Traffic", "Aggressive", "Standard", "Relaxed") for part in ("Follow", "FollowHigh")},
+  # stops
+  "ForceStops": "After a full stop at a stop sign the van goes by itself when the driving model wants to. Watch for cars.",
   # the comma itself
   "TurnOffCommaScreen": "The comma's screen also stays off by itself while the tablet shows the drive.",
   "power:enabled": "After a parked shutdown, the comma goes back off in 2 minutes if the car wakes it, not an hour.",

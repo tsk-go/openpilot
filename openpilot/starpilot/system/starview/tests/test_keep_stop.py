@@ -86,4 +86,5 @@ def test_the_hook_is_in_place():
   runtime = (OPENPILOT / "starpilot/longitudinal/enhanced_stop_runtime.py").read_text()
   assert "from openpilot.starpilot.system.starview.fixes import keep_stop  # fork" in runtime
   assert ("      frame = keep_stop.through(self, cp, frame, float(model.action.desiredAcceleration))  # fork: a flash of a car doesn't cancel a stop\n" +
+          "      frame = sign_go.through(self, cp, frame, float(model.action.desiredAcceleration))  # fork: goes by itself again after a stop sign\n" +
           "      self.plan = self.policy.step(frame, tune, offset_ft)\n") in runtime

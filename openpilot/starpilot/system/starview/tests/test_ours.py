@@ -26,7 +26,7 @@ def test_starpilots_switches_we_changed_get_the_hollow_star_and_say_how():
 
 
 def test_starpilots_own_rows_carry_nothing():
-  for key in ("HighwaySmoothing", "ForceStops", "lane_change:delay", "", "heading:x", "StandardJerkSpeed"):
+  for key in ("HighwaySmoothing", "ExperimentalMode", "lane_change:delay", "", "heading:x", "StandardJerkSpeed"):
     assert "ours" not in row(key)
 
 

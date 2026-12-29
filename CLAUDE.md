@@ -80,7 +80,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model and sound downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -1921,6 +1921,16 @@ Paths are under `openpilot/` unless noted.
     sent), navigation/intent.py (`stop_first.route` / `.signal` feed the turn_pullaway lines). Replayed on every logged turn: only
     the ones with a real stop before them are held. With it fork fix 11 (patch 139). Logs `starview.stop_first`. Tests:
     `starview/tests/test_stop_first.py`, `test_keep_stop.py`. Not yet driven.
+
+82. Goes by itself after a stop sign (patch 141, Dec 29; owner on tapping the gas there: "No way! It's supposed to be
+    automatically"; told that the tap is the only check for cars from the sides: "Yes. I'll keep watching stop signs like I
+    always do"). Upstream's Enhanced Stops lets a red light go by itself but holds at a sign until the gas or RES; with fork
+    fix 11 he would meet that hold every time. `starview/sign_go.py`: after 2 s standing, once the driving model itself wants to
+    go for 0.3 s (no stop asked, 0.05 m/s2 or more, a plan of 30 m or more), the hold is let go like a tap does (the same sign
+    isn't stopped for again for 10 s). It never pushes: a model that doesn't want to go keeps the van there and the tap works as
+    before. Not with "Always Hold Enhanced Stops" on; red lights stay upstream's. Hook: `longitudinal/enhanced_stop_runtime.py`,
+    an import and one line after keep_stop's. No switch; the Enhanced Stops row has our star's note (`ours.py`). Logs
+    `starview.sign_go` hold / go / driver with the seconds stood. Tests: `starview/tests/test_sign_go.py`. Not yet driven.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
