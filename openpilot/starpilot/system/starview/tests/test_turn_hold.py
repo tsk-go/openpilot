@@ -432,7 +432,7 @@ def test_galaxy_row(tmp_path, monkeypatch):
 def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_hold import TurnHold  # fork" in modeld
-  assert "  turn_hold = TurnHold(turn_cp, log_event=cloudlog.event)  # fork\n" in modeld
+  assert "  turn_hold = TurnHold(CP, log_event=cloudlog.event)  # fork\n" in modeld
   assert ("    desire = starview.after_turn(desire, DH)  # fork\n" +
           "    desire = turn_hold.update(desire, sm, turn_models, starview.why)  # fork: keep turning through a stop\n"
           ) in modeld

@@ -655,12 +655,12 @@ def main(demo=False):
   turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if experimental_nav else None
   turn_probs = (0.0, 0.0)
   starview = DH.starview = StarViewLanes(CP.brand, navigation_turn)  # fork: the tablet's lane changes and turns
-  turn_cp = nav_drive.turns(CP, experimental_nav)  # fork: with Experimental Navigation on, our turn helpers stay out
-  stop_first = navigation_turn.starview_stop = StopFirst(turn_cp, log_event=cloudlog.event)  # fork
-  turn_curve = TurnCurve(turn_cp)  # fork
-  turn_hold = TurnHold(turn_cp, log_event=cloudlog.event)  # fork
-  turn_finish = TurnFinish(turn_cp, log_event=cloudlog.event)  # fork
-  turn_lead = TurnLead(turn_cp, log_event=cloudlog.event)  # fork
+  stop_first = navigation_turn.starview_stop = StopFirst(CP, log_event=cloudlog.event)  # fork
+  turn_curve = TurnCurve(CP)  # fork
+  turn_hold = TurnHold(CP, log_event=cloudlog.event)  # fork
+  turn_finish = TurnFinish(CP, log_event=cloudlog.event)  # fork
+  turn_lead = TurnLead(CP, log_event=cloudlog.event)  # fork
+  turn_helpers = nav_drive.TurnHelpers(experimental_nav, stop_first, turn_curve, turn_hold, turn_finish, turn_lead, log_event=cloudlog.event)  # fork
   live_personality_inputs = LivePersonalityInputs(params)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
@@ -710,6 +710,7 @@ def main(demo=False):
     sm.update(0)
     turn_models = (model.lateral, model.longitudinal) if isinstance(model, LaboratoryPair) else (model,)
     turn_supported = all(state.npy.get('desire') is not None and state.npy['desire'].shape[-1] == 8 for state in turn_models)
+    turn_helpers.update(sm, time.monotonic_ns())  # fork: with Experimental Navigation on they rest while a destination is set
     starview.before_turn(sm)  # fork
     desire = select_desire(sm, navigation_turn, DH, time.monotonic_ns(), supported=turn_supported,
                            model_stop=bool(prev_action.shouldStop), stop_ahead=stop_ahead, side_turn=side_turn)

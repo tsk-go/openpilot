@@ -379,9 +379,10 @@ def test_galaxys_row(tmp_path, monkeypatch):
 def test_the_hooks_are_in_place():
   planner = (OPENPILOT / "selfdrive/controls/lib/longitudinal_planner.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_speed import TurnSpeed  # fork" in planner
-  assert "    self.starview_turn_speed = TurnSpeed(nav_drive.turns(CP, navigation_auto_drive), navigation_slowdown_percent,  # fork\n" in planner
+  assert "    self.starview_turn_speed = TurnSpeed(CP, navigation_slowdown_percent, log_event=cloudlog.event)  # fork\n" in planner
   # part of upstream's navigation target: right after it, before it lowers the set speed
   assert ("                         if profile_eligible else None)\n" +
+          "    self.starview_turn_helpers.update(sm, sample_now_ns)  # fork: rests while Experimental Navigation drives a route\n" +
           "    navigation_target = self.starview_turn_speed.target(navigation_target, sm, v_cruise, profile_eligible, sample_now_ns)  # fork: slower turns\n" +
           "    if navigation_target is not None:\n      v_cruise = min(v_cruise, navigation_target)\n") in planner
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()

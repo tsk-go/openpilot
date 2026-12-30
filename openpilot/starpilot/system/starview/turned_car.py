@@ -3,7 +3,7 @@
 What the logs of that turn showed: the van followed a car that turned right ahead of it. The radar sees about 18 degrees
 to each side, so it lost that car 15 m ahead; it was very dark and the camera lost it too, for a second. The van went on
 at 9 mph with nothing ahead. Then the camera found the car again, 9 m ahead and standing - but said it was driving as fast
-as the van itself. In a turn it often does: over the logged slow turns it made standing cars 3.6 m/s too fast. So the
+as the van itself (a standing car's speed from the camera can't be trusted there). So the
 planner kept its speed until the radar saw the car again, 3 m away.
 
 So radard remembers such a car on the ground (its place and speed, moved with the van's own speed and turn rate):

@@ -86,7 +86,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model, sound and state map downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: which of our turn helpers run), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed), `smooth_wheel.py` (controlsd, after hold_force: the wheel's own movement damped), `turned_car.py` (radard's main, between its update and publish: a car that turned ahead of us); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: our turn helpers rest while a route is driven), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed), `smooth_wheel.py` (controlsd, after hold_force: the wheel's own movement damped), `turned_car.py` (radard's main, between its update and publish: a car that turned ahead of us); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -657,7 +657,7 @@ fix far from an accurate phone / RTK fix no longer wins (`phone_overrules`), str
 changes, and a tinygrad bump for the bundled small models only: a big model still runs on the pinned older runtime, so our
 program cache (fork fix 1) stays valid and fork fixes 1 and 2 stay. Galaxy parity: the new stop sign row in setting-groups.js
 and numbers compared as numbers in galaxy-setting-row.js, both mirrored in StarView. No fork fix is fixed upstream. With
-Experimental Navigation on and no route, a blinker alone doesn't make a turn (upstream's rule). Tests here: the protected set
+Experimental Navigation on and no route, a blinker alone doesn't make a turn (upstream's rule until Dec 30). Tests here: the protected set
 passes, StarView passes but the known environment failures, everything else fails exactly as pure upstream does here; the
 x86 params library rebuilt for the new keys.
 
@@ -1958,12 +1958,15 @@ Paths are under `openpilot/` unless noted.
     an import and one line after keep_stop's. No switch; the Enhanced Stops row has our star's note (`ours.py`). Logs
     `starview.sign_go` hold / go / driver with the seconds stood. Tests: `starview/tests/test_sign_go.py`. Not yet driven.
 
-83. Our turn helpers rest with Experimental Navigation on (patch 142, Dec 29): that drives the route's turns itself, and two
-    systems on one turn would add up. `starview/nav_drive.py` `turns(cp, on)` gives Full curve in slow turns, Keep turning
-    through a stop, Finish turns, Start turns sooner, Slower, sooner turns and Stop first, then turn a car they don't know
-    while it is on; their Galaxy rows say so. Off: as before. The RTK and away-from-the-route fixes, the pull-away latch, the
-    steering force, Steady foot and the stop fixes stay on in both. Hooks: modeld.py `turn_cp`, the planner's TurnSpeed. Tests:
-    `starview/tests/test_nav_drive.py`.
+83. Our turn helpers rest with Experimental Navigation on and a destination set (patch 142, Dec 29; by the destination since
+    patch 147, Dec 30): that drives the route's turns itself, and two systems on one turn would add up. Without a destination
+    upstream gives the model the blinker's turn again, so the helpers work again too: Full curve in slow turns, Keep turning
+    through a stop, Finish turns, Start turns sooner, Slower, sooner turns and Stop first, then turn, each by its own switch.
+    `starview/nav_drive.py` `TurnHelpers` asks upstream's `intent.navigation_idle` every frame and changes only a second after
+    it changed and never in a turn (no blinker and the wheel within 20 degrees for 3 s); a route that is loading, lost or late is
+    a destination. Experimental Navigation off: as before. The RTK and away-from-the-route fixes, the pull-away latch, the
+    steering force, Steady foot and the stop fixes stay on in both. Logs `starview.turn_helpers`. Hooks: modeld.py and the
+    longitudinal planner, one line after the helpers are made and one before they are used. Tests: `starview/tests/test_nav_drive.py`.
 
 84. The tablet's Wi-Fi page on networkd (patch 143, Dec 29): upstream took NetworkManager off (#39719), so starviewd's nmcli
     calls all failed. `starview/wifi.py` answers the same actions the same way (no app change) through upstream's
@@ -1997,8 +2000,8 @@ Paths are under `openpilot/` unless noted.
 
 87. The car ahead that turned first (patch 146, Dec 30; a right turn in the dark that came within 2 m of a standing car). The
     van followed a car that turned ahead of it; the radar (18 degrees to each side) and then the camera lost it, and the van went
-    on at 9 mph. When the camera found it again, 9 m ahead and standing, it said the car drove as fast as the van: over the
-    logged slow turns the camera makes standing cars 3.6 m/s too fast. `starview/turned_car.py` (radard's main, two lines between
+    on at 9 mph. When the camera found it again, 9 m ahead and standing, it said the car drove as fast as the van: the
+    camera can't be trusted with a standing car's speed there. `starview/turned_car.py` (radard's main, two lines between
     its update and publish, and the import; 4th-gen Sienna; no switch, off with /data/starview/no_turned_car) keeps a car the radar
     saw driving ahead of us for 1 s on the ground, through the turn: first by the radar, then by where the camera sees it (never by
     the camera's speed), else as a guess on the van's own path for 2.5 s, for which the van only eases off (1 m/s2). It goes into

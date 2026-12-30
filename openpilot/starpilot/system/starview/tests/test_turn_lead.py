@@ -284,7 +284,7 @@ def test_always_on_lateral_still_qualifies_with_the_ramp_on(tmp_path, monkeypatc
 def test_the_hooks_are_in_place():
   modeld = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "from openpilot.starpilot.system.starview.turn_lead import TurnLead  # fork" in modeld
-  assert "  turn_lead = TurnLead(turn_cp, log_event=cloudlog.event)  # fork\n" in modeld
+  assert "  turn_lead = TurnLead(CP, log_event=cloudlog.event)  # fork\n" in modeld
   # after prev_action is taken and the creep correction, right before Finish turns' floor (they don't add up)
   assert ("      turn_lead.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: start turns sooner (after the creep correction)\n" +
           "      turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork") in modeld

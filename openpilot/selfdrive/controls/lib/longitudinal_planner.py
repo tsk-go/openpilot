@@ -164,8 +164,8 @@ class LongitudinalPlanner:
     self.stop_speed = tuning.get("stop_speed", .3)
     self.max_accel_override = tuning.get("max_accel")
     self.starview_advice = Advice()   # fork patch 39: the tablet's advice (only ever gentler; starview/advice.py)
-    self.starview_turn_speed = TurnSpeed(nav_drive.turns(CP, navigation_auto_drive), navigation_slowdown_percent,  # fork
-                                         log_event=cloudlog.event)
+    self.starview_turn_speed = TurnSpeed(CP, navigation_slowdown_percent, log_event=cloudlog.event)  # fork
+    self.starview_turn_helpers = nav_drive.TurnHelpers(navigation_auto_drive, self.starview_turn_speed)  # fork
     self.starview_steady_foot = SteadyFoot(CP, dt)  # fork
     self.mpc = LongitudinalMpc(dt=dt)
     self.model_lead_history = ModelLeadHistory()
@@ -431,6 +431,7 @@ class LongitudinalPlanner:
     navigation_target = (navigation_ceiling(sm, self.CP, sample_now_ns, v_cruise, slowdown_percent=self.navigation_slowdown_percent,
                                          auto_drive=self.navigation_auto_drive, model_guided=model_guided)
                          if profile_eligible else None)
+    self.starview_turn_helpers.update(sm, sample_now_ns)  # fork: rests while Experimental Navigation drives a route
     navigation_target = self.starview_turn_speed.target(navigation_target, sm, v_cruise, profile_eligible, sample_now_ns)  # fork: slower turns
     if navigation_target is not None:
       v_cruise = min(v_cruise, navigation_target)
