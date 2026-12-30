@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 from openpilot.starpilot.zerog import ROOT, read_state
+from openpilot.starpilot.software import zerog_plan
 
 API = "openpilot/starpilot/zerog_api.json"
 BRAND = "openpilot/starpilot/ui/brand.py"
@@ -79,7 +80,7 @@ def relationship_issues(installed, excluded=()):
     item = active[key]
     for name, version in item.get("depends", {}).items():
       dep = (key[0], name)
-      if dep not in active or dep in rejected or active[dep]["version"] != version or not check(dep):
+      if dep not in active or dep in rejected or not zerog_plan.matches(active[dep]["version"], version) or not check(dep):
         problems.setdefault(key, f'Requires {name} {version} from the same source. Install and enable it first.')
         break
     for alias, pin in item.get("port", {}).get("extension", {}).get("imports", {}).items():
@@ -184,10 +185,16 @@ def check_revision(git, target, root=None):
   for item in enabled:
     if api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
+    elif zerog_plan.advanced(item) and api.get("Studio") != 1:
+      reason, paths = "This module needs a newer ZeroG runtime", []
     elif (item.get("depends") or item.get("conflicts")) and api.get("Relationships") != 1:
       reason, paths = "This release cannot check package dependencies", []
     elif item.get("port", {}).get("extension") and api.get("Extensions") != 1:
       reason, paths = "This release does not support ZeroG extensions", []
+    elif zerog_plan.workers(item) and api.get("Workers") != 1:
+      reason, paths = "This release cannot supervise the module’s background workers", []
+    elif zerog_plan.head_pose(item) and api.get("HeadPose") != 1:
+      reason, paths = "This release cannot provide head position to display hooks", []
     elif item.get("starboard") and api.get("StarBoard") != 1:
       reason, paths = "This release does not support StarBoard layers", []
     elif (item.get("requiredProvider") or policy.isolated(item)) and item["kind"] != "Source" and api.get("RequiredProvider") != 1:
@@ -197,7 +204,7 @@ def check_revision(git, target, root=None):
     elif item["kind"] == "Port" and "port" in item:
       if item["port"].get("hooks") and api.get("Hooks" if item["port"]["hooks"] == 1 else "Hooks2") != 1:
         reason, paths = "This release does not support runtime hooks", []
-      elif item["port"].get("radar") and api.get("Radar") != item["port"]["radar"]:
+      elif item["port"].get("radar") and api.get({1: "Radar", 2: "Radar2"}.get(item["port"]["radar"])) != 1:
         reason, paths = "This release does not support the radar plugin API", []
       elif item["port"].get("system") and api.get("System") != 1:
         reason, paths = "This release cannot boot a system package", []

@@ -11,6 +11,27 @@ function page() {
   return vm
 }
 
+test("Confirm adds the exact repository and branch shown during review", async () => {
+  const vm = page()
+  const source = { host: "github", project: "owner/custom-repo", branch: "release/one", commit: "a".repeat(40) }
+  vm.refText = " owner/custom-repo "
+  vm.requestState = async (action, args) => {
+    assert.equal(action, "inspect")
+    assert.equal(args.ref, source.project)
+    return { source }
+  }
+  await vm.find()
+  assert.equal(vm.pending.access.repo, "github.com/" + source.project)
+  assert.equal(vm.pending.trusted, false)
+  vm.pending.trusted = true
+  vm.run = (action, args) => {
+    assert.equal(action, "add")
+    assert.equal(args.ref, "owner/custom-repo@release/one")
+    assert.equal(args.trust, "github.com/owner/custom-repo@" + source.commit + "#")
+  }
+  vm.confirm()
+})
+
 test("Leaving the page stops a batch before the next source", async t => {
   const vm = page()
   let release
@@ -115,4 +136,96 @@ test("Catalog colors and Galaxy panels can arrive in either order", async t => {
   await late
   assert.equal(style["--starboard-accent"], undefined)
   assert.deepEqual(appearance.moduleSurfaces.value, [])
+})
+
+test("Last radar report belongs to the running version only", () => {
+  const vm = page()
+  const radarReport = { status: "blocked", reason: "CAN ID conflict" }
+  const pkg = { id: "receiver", source: "one", name: "Receiver", manifest: "v1", enabled: true, radarReport }
+  vm.state.installed.push(pkg)
+  vm.selected = vm.key(pkg)
+  vm.tab = "Installed"
+  assert.equal(vm.radarReport, radarReport)
+  vm.state.sources[0].packages.push({ ...pkg, manifest: "v2" })
+  vm.tab = "Browse"
+  assert.equal(vm.radarReport, null)
+  vm.tab = "Installed"
+  pkg.enabled = false
+  assert.equal(vm.radarReport, null)
+  vm.selected = null
+  assert.equal(vm.radarReport, null)
+})
+
+test("One review binds all owners and extra approvals to the exact plan", async () => {
+  const vm = page()
+  const source = vm.state.sources[0]
+  source.commit = "1".repeat(40)
+  source.packages = ["first", "second"].map((id, i) => ({ id, name: id, version: "1.0.0", changes: [], experimental: !!i,
+    manifest: String(i).repeat(64), port: i ? { extension: {} } : null }))
+  const packages = vm.packages
+  vm.toggleQueue(packages[1])
+  assert.equal(vm.queue.length, 1)
+  vm.requestState = async (action, { requests }) => {
+    assert.equal(action, "plan")
+    assert.deepEqual(requests, [{ source: "one", id: "second" }])
+    return { packages, signature: "reviewed", merge: [] }
+  }
+  await vm.reviewQueue()
+  assert.equal(vm.error, "")
+  const [first, second] = vm.pending.review
+  first.trusted = second.trusted = second.approved = true
+  let sent
+  vm.run = (action, args) => { sent = { action, args } }
+  vm.confirm()
+  assert.equal(sent, undefined)
+  second.risk = true
+  vm.confirm()
+  assert.equal(sent.action, "apply")
+  assert.equal(sent.args.signature, "reviewed")
+  assert.match(sent.args.approvals[0].trust, /#first$/)
+  assert.equal(sent.args.approvals[1].extension, packages[1].manifest)
+})
+
+test("Collections exclude private modules, uploads and settings and reject a changed package", () => {
+  const vm = page()
+  vm.state.sources.push({ id: "two", host: "github", project: "private/repo", private: true, packages: [] },
+    { id: "three", host: "local", project: "local/upload", packages: [] })
+  vm.state.installed = vm.state.sources.map(({ id }) => ({ id, source: id, enabled: true, manifest: "a".repeat(64), settingValues: { test: true } }))
+  vm.shareSetup()
+  assert.deepEqual(JSON.parse(vm.collection).packages, [["github.com/owner/ZeroG@main", "one", "a".repeat(64)]])
+  vm.state.sources[0].packages.push({ id: "one", manifest: "b".repeat(64) })
+  vm.openCollection(vm.collection)
+  assert.match(vm.error, /exact versions/)
+})
+
+test("Catalog refresh cannot silently drop or replace part of the queue", () => {
+  const vm = page()
+  vm.state.sources[0].packages = ["first", "second"].map(id => ({ id, name: id, manifest: id }))
+  for (const pkg of vm.packages) vm.toggleQueue(pkg)
+  vm.reviewChanges = () => assert.fail("A changed selection cannot be submitted")
+  vm.state.sources[0].packages[0].manifest = "other"
+  vm.reviewQueue()
+  assert.match(vm.error, /first changed/)
+  vm.toggleQueue(vm.queue[0])
+  vm.state.sources[0].packages.pop()
+  vm.reviewQueue()
+  assert.match(vm.error, /second changed/)
+})
+
+test("A partial catalog refresh identifies the unavailable repo on open and during Check all", async () => {
+  const vm = page()
+  vm.requestState = async action => action === "refreshStore"
+    ? { ...vm.state, featuredFailures: ["owner/other"], message: "Couldn’t check owner/other." }
+    : { ...vm.state, storeDue: true, featuredFailures: [], message: "" }
+  await vm.run()
+  assert.match(vm.message, /owner\/other/)
+  await vm.run("refreshAll")
+  assert.match(vm.message, /Checked 1 of 2/)
+  assert.match(vm.error, /owner\/other/)
+})
+
+test("Review spells out read-only head tracking access", () => {
+  const vm = page()
+  assert.equal(vm.accessLabel({ access: ["display", "head_pose"] }), "display, Head position and rotation (read-only)")
+  assert.equal(vm.accessLabel({ access: [] }), "No optional APIs")
 })

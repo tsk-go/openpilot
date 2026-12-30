@@ -141,9 +141,11 @@ SLC_ACTION_SOCKET = "/tmp/starpilot-projection-slc.sock"
 SLC_ACTION_KINDS = ("accept", "reject", "adopt")
 CONTROL_WRITE_MEMORY = {"OnroadDistanceButtonPressed", "SpeedLimitAccepted", "NavInstructionCollapsed"}
 # toggles that restart openpilot when changed while the car is on (toggles.py needs_restart / developer.py)
-RESTART_PARAMS = {"OpenpilotEnabledToggle", "SafeMode", "RecordFront", "RecordAudio", "AlphaLongitudinalEnabled"}
+RESTART_PARAMS = {"OpenpilotEnabledToggle", "RecordFront", "RecordAudio", "AlphaLongitudinalEnabled"}
 # toggles the on-device UI only allows offroad
 OFFROAD_ONLY_PARAMS = {"AdbEnabled", "JoystickDebugMode"}
+# upstream took the switch out of its own screens and clears it at every start (Dec 30 sync, settings_retirement.py)
+RETIRED_PARAMS = {"SafeMode"}
 
 
 # ------------------------------------------------------------------------------------------ device ops
@@ -235,6 +237,8 @@ class DeviceOps:
     return out
 
   def _locked(self, k):
+    if k in RETIRED_PARAMS:
+      return True
     try:
       return bool(self.params.get_bool(k + "Lock"))
     except Exception:
@@ -2032,9 +2036,6 @@ class Hub:
         if not mem:
           if key == "JoystickDebugMode":
             self.params.put_bool("LongitudinalManeuverMode", False)
-          if key == "SafeMode" and val:
-            self.params.put_bool("ExperimentalMode", False)
-            self.params.put_int("LongitudinalPersonality", 2)  # relaxed
           if key in RESTART_PARAMS:
             self.params.put_bool("OnroadCycleRequested", True)
           if key == "UpdaterTargetBranch":

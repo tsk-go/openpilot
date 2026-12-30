@@ -661,6 +661,21 @@ Experimental Navigation on and no route, a blinker alone doesn't make a turn (up
 passes, StarView passes but the known environment failures, everything else fails exactly as pure upstream does here; the
 x86 params library rebuilt for the new keys.
 
+Dec 30: synced `testing-nav` up to upstream `testing` `850d6cdef4` (113 commits, Dec 29 - 30) and then brought `testing` up to
+it (it was behind, nothing of its own; the state before Experimental Navigation was `6826e9a082`), so both branches are the
+same again. No source conflicts; only the panda images, rebuilt from the merged source (upstream's own source built here gives
+its committed images; ours are it + 424 bytes (F4) / + 896 (H7 and paired), the only source difference toyota_starview.h, its
+toyota.h lines and its test). Nothing of the Sienna's limit was touched (no Toyota car code, safety, toyota_aol.h or
+latcontrol.py); the protected set passes. Brings the blinker's turn back with Experimental Navigation on and no destination
+(`cc196c8fb1`, `intent.navigation_idle`; fork history 83 follows it), a drive recap on both displays after parking (Galaxy:
+"Disable post drive stats"), the comma's own name in Galaxy's System settings, a drive's distance kept when its recordings are
+deleted, cheaper UI and map drawing, Galaxy's bottom bar, small models run from compiled plans with the ordinary build as
+fallback, Jetlink 0.12, ZeroG previews / featured repositories / head pose, and Safe Mode retired (cleared at every start:
+starviewd's `RETIRED_PARAMS` keeps the tablet's old switch grey). Fork fix 1 stays: the compiled plans are for small models, a
+big one still runs on the older runtime. No fork fix is fixed upstream (updated.py, power_monitoring.py, hardwared.py,
+uploader.py, controlsd.py untouched). Galaxy parity: setting-groups.js gained the recap's row (starview-data branch
+`galaxy-dec30`). The x86 params library rebuilt for `JetlinkFetch`.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -703,7 +718,7 @@ lock-state or wiper frames stop getting through.
   `TOYOTA_STARVIEW_MAX_TORQUE(1500)` / `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` as `.max_torque` /
   `.max_rate_up` / `.max_rt_delta` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
-- Size, Dec 24 (Dec 29: + 424): ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
+- Size, Dec 24 (Dec 30: + 424 / + 896): ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
   300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.

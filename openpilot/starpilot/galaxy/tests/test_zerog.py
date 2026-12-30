@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
+from urllib.error import HTTPError
 import wave
 
 from openpilot.starpilot import zerog as runtime
@@ -34,12 +35,22 @@ class TestZeroG(TestCase):
 
   def run_action(self, action="", **kwargs):
     def get(url, *_):
+      if url == "https://api.github.com/repos/example/branch":
+        raise zg.NotFound("No such repo")
       return self.data[url.split("/")[-1]]
     if action in ("install", "enable", "add", "track"):
       kwargs.setdefault("trust", "github.com/example/ZeroG@" + "1" * 40 + "#" + kwargs.get("id", ""))
     p = dict(action=action, revision=kwargs.pop("revision", self.state["revision"]), **kwargs) if action else None
     self.state = zg.manage(p, lambda: self.parked, lambda: None, self.root, get)
     return self.state
+
+  def test_revision_only_never_writes_or_fetches(self):
+    path = self.root / "state.json"
+    original = path.read_bytes()
+    revision = zg.manage(None, lambda: True, lambda: None, self.root, self.fail, local=True, revision_only=True)
+    self.assertEqual(revision, {"revision": self.state["revision"]})
+    self.assertEqual(path.read_bytes(), original)
+    self.assertFalse(zg.LOCK.locked())
 
   def test_driving_models_are_experimental_data_that_need_no_matching_commit(self):
     repository = "https://huggingface.co/example/models/resolve/main"
@@ -244,8 +255,37 @@ class TestZeroG(TestCase):
     self.assertEqual(runtime.start_attempt(self.root), "")
     self.assertFalse(runtime.safe_mode(self.root))
 
+  def test_repo_shorthand_and_url_share_one_source(self):
+    project = "example/custom-repo"
+    self.data["custom-repo"] = zg.encode({"default_branch": "release"})
+    self.data["release"] = zg.encode({"commit": {"sha": "2" * 40}})
+    for ref in (project, "https://github.com/" + project, project + "@release"):
+      self.run_action("add", host="github", ref=ref, trust=f"github.com/{project}@" + "2" * 40 + "#")
+      rows = [s for s in self.state["sources"] if s["project"] == project]
+      self.assertEqual(len(rows), 1)
+      self.assertEqual(rows[0]["branch"], "release")
+      self.assertEqual(rows[0]["id"], zg.trust.key("github", project, "release"))
+    self.assertEqual(self.state["installed"], [])
+
+  def test_only_a_missing_public_repo_falls_back_to_a_legacy_branch(self):
+    api = "https://api.github.com/repos/me/beta"
+    def missing_repo(url, limit):
+      self.assertEqual(url, api)
+      return zg.download(url, limit, lambda: True, 0)
+    with mock.patch.object(zg, "build_opener") as opener:
+      opener.return_value.open.side_effect = HTTPError(api, 404, "", {}, None)
+      self.assertEqual(zg.public_ref("github", "me/beta", missing_repo), ("github", "me/ZeroG", "beta"))
+    get = mock.Mock(side_effect=zg.Invalid("rate limited"))
+    for ref in ("https://github.com/me/beta", "me/beta@main", "me/ZeroG@beta"):
+      self.assertEqual(zg.public_ref("github", ref, get), zg.source_ref("github", ref))
+    get.assert_not_called()
+    with self.assertRaisesRegex(zg.Invalid, "rate limited"):
+      zg.public_ref("github", "me/beta", get)
+
   def test_hosts_and_path_validation(self):
     self.assertEqual(zg.source_ref("github", "me"), ("github", "me/ZeroG", ""))
+    for host in ("github", "gitlab"):
+      self.assertEqual(zg.source_ref(host, " me/custom-repo "), (host, "me/custom-repo", ""))
     self.assertEqual(zg.source_ref("github", "me/custom@beta"), ("github", "me/custom", "beta"))
     self.assertEqual(zg.source_ref("github", "https://gitlab.com/a/b/repo/-/tree/name"), ("gitlab", "a/b/repo", "name"))
     for ref in ("https://localhost/evil", "a/..", "https://github.com@other.org/a/b", "a/b@../c", "a//b"):

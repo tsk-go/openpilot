@@ -859,3 +859,13 @@ def test_aol_from_the_tablets_carcontrol(clock):
     m.carControl.latActive = lat
     hub._guard("carControl", m.to_bytes(), clock[0])
     assert hub.aol_active is want and hub._aol_steering() is want and hub._aol_sock is None
+
+
+def test_safe_mode_is_retired_with_upstreams():
+  """Upstream clears it at every start and shows no switch for it any more: the tablet's old one stays grey."""
+  from openpilot.starpilot import settings_retirement
+  import inspect
+  assert 'params.remove("SafeMode")' in inspect.getsource(settings_retirement.retire_settings)
+  ops = object.__new__(starviewd.DeviceOps)
+  ops.params = FakeParams()
+  assert ops._locked("SafeMode") and not ops._locked("IsMetric")
