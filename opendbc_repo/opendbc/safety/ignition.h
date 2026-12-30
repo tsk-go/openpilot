@@ -6,6 +6,9 @@
 
 #include "opendbc/safety/can.h"
 #include "opendbc/safety/helpers.h"
+#ifdef PANDA_IGNORE_IGNITION_LINE
+#include "opendbc/safety/modes/ford_starview_key.h"  // fork
+#endif
 
 bool ignition_can = false;
 uint32_t ignition_can_cnt = 0U;
@@ -118,6 +121,10 @@ void ignition_can_hook(const CANPacket_t *msg) {
     }
     prev_counter_vw_meb = counter;
   }
+
+  #ifdef PANDA_IGNORE_IGNITION_LINE
+  ignition_can_cnt = ford_starview_key(msg, &ignition_can) ? 0U : ignition_can_cnt;  // fork
+  #endif
 }
 
 #endif  // SAFETY_IGNITION_H

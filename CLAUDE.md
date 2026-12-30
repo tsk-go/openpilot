@@ -678,7 +678,7 @@ lock-state or wiper frames stop getting through.
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
 - Size, Dec 24: ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
   300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112. Branch `ford-interceptor`: + 540 / + 1100
-  since F5 (its 112 / 236).
+  since F5 (its 112 / 236); its `*can_ignition_only` images 72 - 84 more since F7.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
@@ -1901,7 +1901,22 @@ F6. openpilot's gas and brake, behind a lock (Dec 30; owner: "Can we start worki
     the owner's drive with Alpha on never unlocks (3892 engaged frames of regular cruise); comma's Explorer unlocks after
     1 s under 12 mph, no fault in 15 minutes. After the ABS change alone the brakes refuse and cruise says "Denied" - most
     likely for want of ACCDATA, which the camera sends and openpilot sends only with Alpha on; while cruise is denied Always
-    On Lateral doesn't steer either. No panda change. Tests: `test_starview_interceptor.py` (18 more). Not yet run on the car.
+    On Lateral doesn't steer either. No panda change. Tests: `test_starview_interceptor.py` (18 more). On the car, Dec 30, parked: Alpha on, 50
+    ACCDATA a second and none blocked, but the brakes refuse (`AccBrkDeny_B_Actl` 1, cruise "Denied" with only the ABS
+    changed) and hold ABS U2101:00: Ford's text for it is that the body computer's adaptive cruise / collision mitigation
+    setting doesn't match the ABS's - so the body computer comes next. Also in the ABS: U023A:87, U0102:00, U0146:00, U011D:87.
+F7. The comma goes by the car's own key (Dec 30; the owner wired the harness's ignition wire to steady power, "is there no
+    other way to tell the comma device that the car is off, the can bus for sure can tell"). The comma never went offroad,
+    never shut down parked, and started before the car it took the car for one with a camera ("Unknown Vehicle Variant" until its
+    next start). StarPilot has panda images that don't look at that wire ("Use CAN Ignition Only", `IgnoreIgnitionLine`, GM's);
+    `opendbc/safety/modes/ford_starview_key.h` gives them the Ford's key: Ignition_Status in BodyInfo_3_FD1 (0x3B3, twice a
+    second, at most 0.51 s apart in his drives): run / start = on, off / accessory = off at once, unknown = as it was; with the
+    key on the speed message keeps it on, so only the car saying so or 3 quiet seconds end a drive. Hooks: ignition.h (an
+    include and one line, both only in those images), `panda_wake.supported_keys` (the Explorer gets that switch:
+    `starview_interceptor.key_on_can`), a note in `ours.py`. The switch is off by default and needs a restart of the comma (it
+    picks the image pandad flashes, `panda_h7_can_ignition_only` on the 3X). The comma asleep wakes as the key turns on, by
+    the same rule. The ordinary images are unchanged. Tests: `opendbc/safety/tests/test_ford_starview_key.py` (9, compiles the
+    header), `starview/tests/test_ford_key.py` (4). Not yet run on the car.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

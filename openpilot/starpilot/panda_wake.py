@@ -9,12 +9,15 @@ KEYS = ('RemoteStartBootsComma', 'HKGRemoteStartBootsComma', 'IgnoreIgnitionLine
 
 
 def supported_keys(cp):
+  from opendbc.car.ford import starview_interceptor  # fork
   from opendbc.car.gm.values import CAR as GM
   from opendbc.car.hyundai.values import CAR as HKG, HyundaiFlags
   from opendbc.car.tesla.values import CAR as TESLA
   try:
     if cp is None or cp.notCar:
       return ()
+    if starview_interceptor.key_on_can(cp):  # fork
+      return ('IgnoreIgnitionLine',)
     if cp.brand == 'gm' and cp.carFingerprint in tuple(GM):
       return ('RemoteStartBootsComma', 'IgnoreIgnitionLine')
     if (cp.brand == 'hyundai' and cp.carFingerprint in tuple(HKG) and cp.flags & HyundaiFlags.CANFD):

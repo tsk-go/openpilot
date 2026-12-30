@@ -14,6 +14,7 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
   - the panda passes nothing on to the empty camera side (patch F5, safety/modes/ford_starview.h), and the startup
     queries stay on the car's bus: the all-brand scan switches the panda to the OBD wires, which aren't connected here,
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
+  - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
@@ -77,6 +78,12 @@ def apply(ret, fingerprint, car_fw, alpha_long) -> None:
 def selected(CP) -> bool:
   """After startup: every other Explorer has its radar."""
   return CP.carFingerprint == CAR.FORD_EXPLORER_MK6 and CP.radarUnavailable
+
+
+def key_on_can(CP) -> bool:
+  """Galaxy's "Use CAN Ignition Only" for the Explorer (starpilot/panda_wake.py, patch F7): its panda image goes by the car's
+  own key status (safety/modes/ford_starview_key.h) instead of the harness's ignition wire, for a comma on steady power."""
+  return CP.carFingerprint == CAR.FORD_EXPLORER_MK6
 
 
 def cam_messages(CP) -> list[tuple[str, float]]:

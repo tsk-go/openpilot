@@ -31,6 +31,7 @@ CHANGED = {
   "TurnOffCommaScreen": "The comma's screen also stays off by itself while the tablet shows the drive.",
   "power:enabled": "After a parked shutdown, the comma goes back off in 2 minutes if the car wakes it, not an hour.",
   "power:volts": "It allows for the voltage the USB hub takes.",
+  "IgnoreIgnitionLine": "On the Ford it goes by the car's own key, for a comma wired to steady power.",
   "AlwaysAllowUploads": "Nothing uploads while offline mode is on.",
 }
 
