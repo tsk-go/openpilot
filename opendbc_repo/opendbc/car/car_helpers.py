@@ -17,6 +17,7 @@ from opendbc.car.ford.discovery import (LIGHTNING_EPS_ADDRESS, essential_ecu_cou
                                        lightning_eps_retry_bus, normal_bus_layout_present as ford_normal_bus_layout_present,
                                        normal_bus0_selection as ford_normal_bus0_selection,
                                        normal_bus0_queries as ford_normal_bus0_queries, normal_bus_query_brand)
+from opendbc.car.ford.starview_interceptor import normal_bus0 as ford_starview_normal_bus0  # fork
 from opendbc.car.volvo.discovery import normal_bus_topology as volvo_normal_bus_topology, v60_bus_topology as volvo_v60_bus_topology
 from opendbc.car.hyundai.discovery import kona_electric_se_candidate, kona_ev_non_scc_candidate, normal_bus_topology
 from opendbc.car.hyundai.values import CAR as HYUNDAI
@@ -373,7 +374,7 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
     cached_params = None
   explicit_candidate = forced_candidate if forced_candidate is not None else os.environ.get('FINGERPRINT', '')
   known_gm_bus0 = (explicit_candidate in interface_names['gm'] and _gm_fw_uses_normal_bus0())
-  known_ford_bus0 = ford_normal_bus0_selection(explicit_candidate)
+  known_ford_bus0 = ford_normal_bus0_selection(explicit_candidate) or ford_starview_normal_bus0(explicit_candidate)  # fork
   known_tesla_bus0 = explicit_candidate in interface_names['tesla'] and _tesla_fw_uses_normal_bus0()
   known_volvo_bus0 = explicit_candidate in interface_names['volvo'] and _volvo_fw_uses_normal_bus0()
   known_vw_golf = explicit_candidate == VOLKSWAGEN.VOLKSWAGEN_GOLF_MK7

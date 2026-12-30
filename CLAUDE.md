@@ -677,7 +677,8 @@ lock-state or wiper frames stop getting through.
   `.max_rate_up` / `.max_rt_delta` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
 - Size, Dec 24: ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
-  300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112.
+  300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112. Branch `ford-interceptor`: + 540 / + 1100
+  since F5 (its 112 / 236).
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
@@ -1817,7 +1818,7 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     (an import, `apply` last in `_get_params`), carstate.py (an import, `cam_messages` in `get_can_parsers`). No panda
     change. The car must be picked by hand (no camera / radar firmware to recognise it by); regular cruise needs Always On
     Lateral on. Open: whether the PSCM's U023A (it sets while nothing sends lane messages) lets lane centering back in
-    once openpilot sends, and the empty camera bus (the panda forwards there with nobody to answer). Tests:
+    once openpilot sends (the empty camera bus: solved in F5). Tests:
     `opendbc/car/ford/tests/test_starview_interceptor.py` (44; also what openpilot sends through the panda's own Ford
     safety). Steering not yet driven.
     Dec 30, the first drive with the comma wired in (17 min, no car picked, listening only; wired with comma's Q4 harness,
@@ -1829,7 +1830,8 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     "Disabled" and never change: HAS_BSM is set and always reads clear, so don't rely on it for lane changes. The unused CAN1
     pair (pink / blue), open-ended, picks up ~19000 interrupts a second: panda fault `interruptRateCan2` a few seconds after
     every start, which blocks engaging and Always On Lateral (`starpilot/aol/panda_faults.py`; upstream exempts only some
-    Hondas, a Sonata and a Bolt). Fixed in the wiring - 120 ohm between pink and blue - not by an exemption.
+    Hondas, a Sonata and a Bolt). Fixed in the wiring - 120 ohm between pink and blue - not by an exemption
+    (and F5: the OBD wires).
 F2. TechStream only in a Toyota (Dec 25; owner: "Check on my comments if it doesn't interfere with the ford", then "Yes" to
     this). Checked against upstream `802edc898c`: nothing else of the fork reaches the Ford by itself - the steering
     limit, the low-speed ramp, Low Speed Smoothing and turn_curve / hold / finish / lead are the 4th-gen Sienna's only,
@@ -1859,6 +1861,23 @@ F4. The Interceptor's column shifter is an automatic (Dec 30, from the first dri
     Explorer port reads it for its automatics - P, R, N and D all seen in the log. `starview_interceptor.apply` sets
     automatic, no minimum speed and autoResumeSng when 0x176 is heard (without it: upstream's manual, as before); no new
     hook. Tests: `test_starview_interceptor.py` (6 more).
+F5. openpilot's lane messages get out, and no panda fault at the start (Dec 30, from the owner's log of the first start
+    with the Explorer picked, in Park: 0 lane messages on the bus, `interruptRateCan2` although pink / blue had been
+    quiet since the resistor). (1) With the relay open the panda passes the car's ~1900 messages a second on to the camera
+    side; nothing is plugged in there, so nobody acknowledges them, that queue stays full (txBufferOverflow, ackError, TEC
+    128), and the panda refuses everything the comma sends while any of its three queues is full (spi.h endpoint 3,
+    `can_tx_check_min_slots_free`): 8 lane messages in the first 0.2 s, then none. `opendbc/safety/modes/ford_starview.h`
+    `ford_starview_fwd`: no message from the camera side within 50 ms of the safety mode starting -> the car's messages aren't
+    passed on until one is heard; then upstream's `ford_aol_fwd` as always. A Ford with a camera: unchanged. Hooks in
+    ford.h: the include, the reset first in `ford_init`, `.fwd`. Nothing more may be sent than before. Panda images rebuilt
+    (+ 112 / + 236 bytes; the unchanged source rebuilt gave the committed ones but for the version and signature). (2) The
+    start's all-brand firmware scan switches CAN1 to the OBD wires (ELM327 param 0), not connected here: ~18600 errors a
+    second on them, over the panda's 16000. Upstream keeps a picked CAN FD Ford on the car's bus for that very reason
+    (`known_ford_bus0`); `starview_interceptor.normal_bus0` does it for a picked Explorer too (car_helpers.py: an import and
+    `or ...` in `get_car`). Without a car picked the scan and the fault stay. Replayed on that log: 89 of 89419 car messages
+    passed on, all 2526 lane messages taken. Tests: `opendbc/safety/tests/test_ford_starview.py`,
+    `test_starview_interceptor.py` (2 more), `selfdrive/car/tests/test_starview_interceptor_discovery.py` (the whole start
+    with the car's own answers; fails without the line). Not yet run on the car.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

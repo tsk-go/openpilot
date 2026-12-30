@@ -5,7 +5,7 @@ import math
 import pytest
 
 from opendbc.can import CANPacker, CANParser
-from opendbc.car import gen_empty_fingerprint, structs
+from opendbc.car import car_helpers, gen_empty_fingerprint, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.ford import carstate, interface, starview_interceptor as interceptor
 from opendbc.car.ford.aol import AOL_EXPERIENCE, qualified
@@ -265,3 +265,29 @@ def test_the_hooks_are_in_place():
   assert parsers.index("starview_interceptor") < parsers.index("CANParser(dbc_name, cam_messages")
   reads = {line.split('cp_cam.vl["')[1].split('"')[0] for line in inspect.getsource(carstate.CarState.update).splitlines() if 'cp_cam.vl["' in line}
   assert reads - {"LateralMotionControl", "Traffic_RecognitnData"} == set(interceptor.CAMERA_MESSAGES)
+
+
+def test_picked_by_hand_the_startup_queries_never_touch_the_obd_wires(monkeypatch):
+  # the all-brand scan switches the panda to the OBD wires; not connected on this car, their noise latched
+  # interruptRateCan2 (owner's log, Dec 30), which blocks engaging and Always On Lateral until the next start
+  calls = []
+
+  def fingerprint(can_recv, can_send, set_obd_multiplexing, cached_params, **kwargs):
+    calls.append(kwargs)
+    return CAR.FORD_EXPLORER_MK6, finger(gear=False), "1FM5K8AW0LGA00001", INTERCEPTOR_FW, structs.CarParams.FingerprintSource.can, True
+  monkeypatch.setattr(car_helpers, "fingerprint", fingerprint)
+  monkeypatch.delenv("FINGERPRINT", raising=False)
+  for candidate in (CAR.FORD_EXPLORER_MK6, CAR.FORD_ESCAPE_MK4, None):
+    cp = car_helpers.get_car(None, None, None, False, False, forced_candidate=candidate).CP
+    assert cp.radarUnavailable == (candidate != CAR.FORD_ESCAPE_MK4)
+  assert calls == [{"known_ford_bus0": True}, {}, {}]
+
+
+def test_upstreams_bus_0_path_asks_for_the_same_firmware_without_the_obd_wires():
+  # what known_ford_bus0 does upstream: the OBD switch stays off, and only the car's bus is asked
+  source = inspect.getsource(car_helpers.fingerprint)
+  path = source.split("elif known_ford_bus0:")[1].split("elif known_tesla_bus0:")[0]
+  assert "set_obd_multiplexing(False)" in path and "set_obd_multiplexing(True)" not in path
+  assert "normal_bus_only=True" in path and "get_vin(can_recv, can_send, (0,))" in path
+  assert interceptor.normal_bus0(CAR.FORD_EXPLORER_MK6)
+  assert not any(interceptor.normal_bus0(car) for car in [*CAR, None, ''] if car != CAR.FORD_EXPLORER_MK6)

@@ -4,6 +4,7 @@
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/ford_param.h"
 #include "opendbc/safety/modes/ford_aol.h"
+#include "opendbc/safety/modes/ford_starview.h"  // fork
 
 
 // Safety-relevant CAN messages for Ford vehicles.
@@ -438,6 +439,7 @@ static void ford_bp_append_pinion_rx(safety_config *config, RxCheck workspace[11
 }
 
 static safety_config ford_init(uint16_t configured_param) {
+  ford_starview_reset();  // fork
   static RxCheck ford_rx_workspace[11];
   const uint16_t param = ford_profile_word(configured_param) & ~256U;
   const bool manual = (configured_param & 256U) != 0U;
@@ -624,7 +626,7 @@ static safety_config ford_init(uint16_t configured_param) {
 }
 
 const safety_hooks ford_hooks = {
-  .fwd = ford_aol_fwd,
+  .fwd = ford_starview_fwd,  // fork: ford_aol_fwd, and nothing to a camera side with no camera
   .init = ford_init,
   .rx = ford_rx_hook,
   .tx = ford_tx_hook,
