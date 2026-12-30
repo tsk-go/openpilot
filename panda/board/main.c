@@ -189,6 +189,7 @@ static void tick_handler(void) {
     harness_tick();
     simple_watchdog_kick();
     sound_tick();
+    ford_starview_idle_tick();  // fork
 
     if (relay_malfunction_prev != relay_malfunction) {
       if (relay_malfunction) {

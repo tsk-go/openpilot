@@ -271,6 +271,7 @@ static void can_rx(uint8_t can_number) {
     mpu_safety_close();
     #endif
     ignition_can_hook(&to_push);
+    ford_starview_idle_rx(&to_push);  // fork
 
     led_set(LED_BLUE, true);
     rx_buffer_overflow += can_push(&can_rx_q, &to_push) ? 0U : 1U;

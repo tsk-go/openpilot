@@ -96,6 +96,7 @@ void comms_can_write(const uint8_t *data, uint32_t len) {
       // send out
       (void)memcpy((uint8_t*)&to_push, can_write_buffer.data, can_write_buffer.ptr);
       board_can_send(&to_push, to_push.bus, false);
+      ford_starview_idle_host(&to_push);  // fork
 
       // reset overflow buffer
       can_write_buffer.ptr = 0U;
@@ -117,6 +118,7 @@ void comms_can_write(const uint8_t *data, uint32_t len) {
       CANPacket_t to_push = {0};
       (void)memcpy((uint8_t*)&to_push, &data[pos], pckt_len);
       board_can_send(&to_push, to_push.bus, false);
+      ford_starview_idle_host(&to_push);  // fork
       pos += pckt_len;
     } else {
       (void)memcpy(can_write_buffer.data, &data[pos], len - pos);

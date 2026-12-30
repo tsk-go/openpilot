@@ -679,6 +679,7 @@ lock-state or wiper frames stop getting through.
 - Size, Dec 24: ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
   300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112. Branch `ford-interceptor`: + 540 / + 1100
   since F5 (its 112 / 236); its `*can_ignition_only` images 72 - 84 more since F7.
+  F8 is in `panda_h7_can_ignition_only` alone (+ 600 bytes; every other image is the same as before but for the version and the signature).
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
@@ -1904,7 +1905,8 @@ F6. openpilot's gas and brake, behind a lock (Dec 30; owner: "Can we start worki
     On Lateral doesn't steer either. No panda change. Tests: `test_starview_interceptor.py` (18 more). On the car, Dec 30, parked: Alpha on, 50
     ACCDATA a second and none blocked, but the brakes refuse (`AccBrkDeny_B_Actl` 1, cruise "Denied" with only the ABS
     changed) and hold ABS U2101:00: Ford's text for it is that the body computer's adaptive cruise / collision mitigation
-    setting doesn't match the ABS's - so the body computer comes next. Also in the ABS: U023A:87, U0102:00, U0146:00, U011D:87.
+    setting doesn't match the ABS's. Also in the ABS: U023A:87, U0102:00, U0146:00, U011D:87. With the body computer changed (the
+    same evening) all but U023A:87 are gone and the ABS no longer tells cruise to stay off, but it still refuses: F8.
 F7. The comma goes by the car's own key (Dec 30; the owner wired the harness's ignition wire to steady power, "is there no
     other way to tell the comma device that the car is off, the can bus for sure can tell"). The comma never went offroad,
     never shut down parked, and started before the car it took the car for one with a camera ("Unknown Vehicle Variant" until its
@@ -1916,7 +1918,25 @@ F7. The comma goes by the car's own key (Dec 30; the owner wired the harness's i
     `starview_interceptor.key_on_can`), a note in `ours.py`. The switch is off by default and needs a restart of the comma (it
     picks the image pandad flashes, `panda_h7_can_ignition_only` on the 3X). The comma asleep wakes as the key turns on, by
     the same rule. The ordinary images are unchanged. Tests: `opendbc/safety/tests/test_ford_starview_key.py` (9, compiles the
-    header), `starview/tests/test_ford_key.py` (4). Not yet run on the car.
+    header), `starview/tests/test_ford_key.py` (4). Confirmed on the car Dec 30 ("Nice it works"); the comma shutting itself off
+    parked and waking with the key: not seen yet.
+F8. The brakes hear a camera from the key on (Dec 30; owner: "The camera device is showing cruise fault", "cruise button still
+    not working since the abs module change"). The ABS set to adaptive cruise wants the camera's messages within 3.4 s of
+    the key: measured on the car, parked, with `/data/forddrive/brakes.py` and `starts.py` - ACCDATA (0x186) alone: refuses at 3.4 s
+    and until the next start; with ACCDATA_2 (0x187) and Image_Processing_Data (0x451) too: accepts at 4.3 s and stays, the car's
+    cruise "Off" instead of "Denied"; all three later in the start change nothing; a pause of 0.6 s doesn't matter, of 1 s it
+    refuses and comes back 1 s after they resume. openpilot starts ~10 s after the key (and never sends 0x187 / 0x451), so
+    the panda sends them by itself: `panda/board/ford_starview_idle.h`, exactly a real Explorer's (0x186: openpilot's own) with
+    nothing asked in any of them, on every 0x415 of the ABS (50 Hz) while the key is on - only in `panda_h7_can_ignition_only`
+    (the switch of F7 must stay on). openpilot's 0x186 replaces ours at once and ours comes back 0.1 s after its last, but not
+    while the car's cruise is engaged (openpilot gone then: the brakes refuse, as they always did). A real camera heard:
+    nothing until the panda restarts; its side counts only with the relay open (closed, bus 2 hears our own). SILENT (the
+    comma starting or gone): the car's side alone is taken out of bus monitoring while the key is on; mode and relay stay.
+    With Alpha Longitudinal off the brakes refuse once cruise is engaged (nobody sends 0x186): leave it on. Hooks: can_common.h
+    (the include), fdcan.h `can_rx`, can_comms.h (two lines), main.c `tick_handler`. The `ours.py` note says it. Replayed: his
+    recorded start gets the first ones 20 ms after the key (140 ms with the panda silent). Tests:
+    `starview/tests/test_ford_idle.py` (32, compiles the header with the panda faked). Whether 0x451 is needed was not tried
+    apart. Next: the engine computer (7E0-03-04), then the first tests of gas and brake. Not yet run on the car.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

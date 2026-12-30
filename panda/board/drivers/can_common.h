@@ -247,4 +247,6 @@ bool is_speed_valid(uint32_t speed, const uint32_t *all_speeds, uint8_t len) {
   return ret;
 }
 
+#include "board/ford_starview_idle.h"  // fork
+
 #endif  // BOARD_DRIVERS_CAN_COMMON_H
