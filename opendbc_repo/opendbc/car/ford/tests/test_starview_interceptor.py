@@ -24,7 +24,7 @@ PT = {
   "BrakeSysFeatures": (50, {"Veh_V_ActlBrk": 72., "VehVActlBrk_D_Qf": 3}),
   "EngVehicleSpThrottle2": (50, {"Veh_V_ActlEng": 72., "VehVActlEng_D_Qf": 3}),
   "Yaw_Data_FD1": (100, {"VehYaw_W_Actl": 0., "VehYawWActl_D_Qf": 3, "VehRolWActl_D_Qf": 3}),
-  "DesiredTorqBrk": (50, {"VehStop_D_Stat": 0}),
+  "DesiredTorqBrk": (50, {"VehStop_D_Stat": 0, "AccBrkDis_B_Actl": 1, "AccDis_B_ActlEpb": 1}),
   "EngVehicleSpThrottle": (100, {"ApedPos_Pc_ActlArb": 0.}),
   "EngBrakeData": (10, {"BpedDrvAppl_D_Actl": 0, "Veh_V_DsplyCcSet": 45, "CcStat_D_Actl": 5}),
   "EPAS_INFO": (50, {"EPAS_Failure": 0}),
@@ -93,7 +93,7 @@ class Car:
 def test_the_interceptor_is_steering_only_without_radar():
   cp = params()
   assert cp.radarUnavailable and not cp.dashcamOnly
-  assert not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable
+  assert not cp.openpilotLongitudinalControl and cp.alphaLongitudinalAvailable
   assert cp.pcmCruise and cp.safetyConfigs[-1].safetyParam == 0
   assert interceptor.selected(cp)
 
@@ -123,11 +123,134 @@ def test_the_gear_is_read(value, gear):
   assert cs.canValid and cs.gearShifter == gear
 
 
-def test_alpha_longitudinal_never_turns_its_gas_and_brake_on():
-  assert params(car_fw=EXPLORER_FW, fingerprint=finger(ACCDATA), alpha_long=True).openpilotLongitudinalControl
-  cp = params(alpha_long=True)
-  assert not cp.openpilotLongitudinalControl
-  assert not cp.safetyConfigs[-1].safetyParam & FordSafetyFlags.LONG_CONTROL
+def test_gas_and_brake_only_when_asked_for():
+  # as upstream does for a Ford without a radar openpilot reads
+  off, on = params(), params(alpha_long=True)
+  assert on.openpilotLongitudinalControl and on.radarUnavailable and on.pcmCruise and not on.dashcamOnly
+  assert on.safetyConfigs[-1].safetyParam == FordSafetyFlags.LONG_CONTROL and off.safetyConfigs[-1].safetyParam == 0
+  assert interceptor.selected(on) and qualified(on)  # Always On Lateral keeps working
+  on.alternativeExperience = AOL_EXPERIENCE
+  assert qualified(on, marked_only=True)
+  on.alternativeExperience = off.alternativeExperience
+  on.openpilotLongitudinalControl = False
+  on.safetyConfigs[-1].safetyParam = 0
+  assert on.to_dict() == off.to_dict()  # nothing else changes
+
+
+# what the car says once its brakes, engine computer, body computer and dashboard are set to adaptive cruise, standing in drive
+ADAPTIVE = {
+  "DesiredTorqBrk": {"VehStop_D_Stat": 1, "AccBrkDis_B_Actl": 0, "AccDis_B_ActlEpb": 0},
+  "EngBrakeData": {"AccEngStat_D_Actl": 0, "CcStat_D_Actl": 3},
+  "Cluster_Info1_FD1": {"AccEnbl_B_RqDrv": 1},
+  "BrakeSysFeatures": {"Veh_V_ActlBrk": 0.}, "EngVehicleSpThrottle2": {"Veh_V_ActlEng": 0.},
+}
+
+
+def adaptive(**changes):
+  car = Car(params(alpha_long=True))
+  for name, values in ADAPTIVE.items():
+    car.values[name].update(values)
+  for name, values in changes.items():
+    car.values[name].update(values)
+  return car
+
+
+def speed(car, mph):
+  kph = mph * 1.609344
+  car.values["BrakeSysFeatures"]["Veh_V_ActlBrk"] = car.values["EngVehicleSpThrottle2"]["Veh_V_ActlEng"] = kph
+  car.values["DesiredTorqBrk"]["VehStop_D_Stat"] = int(mph == 0)
+
+
+def test_set_up_for_adaptive_cruise_it_can_engage():
+  car = adaptive()
+  _, cs = car.run(.5)
+  assert cs.cruiseState.nonAdaptive  # a second of proof from the engine computer first
+  _, cs = car.run(1.5)
+  assert cs.canValid and not cs.cruiseState.nonAdaptive and not cs.accFaulted
+  car.values["EngBrakeData"]["CcStat_D_Actl"] = 5
+  for mph in (0, 5, 11, 14, 30, 70):
+    speed(car, mph)
+    _, cs = car.run(2)
+    assert cs.cruiseState.enabled and not cs.cruiseState.nonAdaptive and not cs.accFaulted, mph
+
+
+@pytest.mark.parametrize('changes', [
+  {"DesiredTorqBrk": {"AccBrkDis_B_Actl": 1}},  # the brakes still on "Not Present"
+  {"DesiredTorqBrk": {"AccDis_B_ActlEpb": 1}},
+  {"EngBrakeData": {"AccEngStat_D_Actl": 1}},  # the engine computer still on regular cruise
+  {"EngBrakeData": {"AccEngStat_D_Actl": 2}},
+  {"Cluster_Info1_FD1": {"AccEnbl_B_RqDrv": 0}},  # the dashboard: upstream's own check
+])
+def test_with_one_computer_still_on_regular_cruise_it_never_engages(changes):
+  car = adaptive(**changes)
+  for mph in (0, 11, 14, 30):
+    speed(car, mph)
+    _, cs = car.run(3)
+    assert cs.cruiseState.nonAdaptive and not cs.accFaulted, mph
+  car.values["EngBrakeData"]["CcStat_D_Actl"] = 5  # regular cruise set by the driver
+  _, cs = car.run(3)
+  assert cs.cruiseState.nonAdaptive and not cs.accFaulted
+
+
+def test_above_12_mph_the_engine_computer_proves_nothing():
+  # on regular cruise it says "normal" too, from 15 mph
+  car = adaptive()
+  speed(car, 13)
+  assert car.run(5)[1].cruiseState.nonAdaptive
+  speed(car, 11)
+  assert not car.run(2)[1].cruiseState.nonAdaptive
+
+
+def test_the_engine_computers_short_standby_is_let_go_a_long_one_is_not():
+  car = adaptive()
+  car.run(2)
+  car.values["EngBrakeData"]["AccEngStat_D_Actl"] = 1
+  assert not car.run(2)[1].cruiseState.nonAdaptive  # comma's Explorer: 2 s at most
+  assert car.run(4)[1].cruiseState.nonAdaptive
+
+
+def test_nothing_heard_yet_is_not_ready():
+  car = adaptive()
+  car.drop = ("EngBrakeData",)
+  assert car.run(3)[1].cruiseState.nonAdaptive
+  car = adaptive()
+  car.drop = ("DesiredTorqBrk",)
+  assert car.run(3)[1].cruiseState.nonAdaptive
+
+
+@pytest.mark.parametrize('signal, faulted_after', [("AccBrkDis_B_Actl", .05), ("AccDis_B_ActlEpb", .05), ("AccBrkDeny_B_Actl", .4)])
+def test_brakes_dropping_out_while_engaged_are_a_cruise_fault(signal, faulted_after):
+  car = adaptive()
+  car.run(2)
+  car.values["EngBrakeData"]["CcStat_D_Actl"] = 5
+  speed(car, 30)
+  assert not car.run(1)[1].accFaulted
+  car.values["DesiredTorqBrk"][signal] = 1
+  assert car.run(faulted_after)[1].accFaulted
+  car.values["EngBrakeData"]["CcStat_D_Actl"] = 3  # openpilot let go
+  assert not car.run(.5)[1].accFaulted
+
+
+def test_a_short_refusal_is_not_a_fault():
+  car = adaptive()
+  car.run(2)
+  car.values["EngBrakeData"]["CcStat_D_Actl"] = 5
+  car.run(1)
+  car.values["DesiredTorqBrk"]["AccBrkDeny_B_Actl"] = 1
+  assert not car.run(.15)[1].accFaulted
+  car.values["DesiredTorqBrk"]["AccBrkDeny_B_Actl"] = 0
+  assert not car.run(1)[1].accFaulted
+
+
+def test_without_alpha_longitudinal_or_on_a_real_explorer_the_lock_does_nothing():
+  car = Car(params())
+  _, cs = car.run(3)
+  assert not hasattr(car.CI.CS, "starview_adaptive") and not cs.accFaulted
+  explorer = params(car_fw=EXPLORER_FW, fingerprint=finger(*interceptor.CAMERA_ADDRS), alpha_long=True)
+  explorer.transmissionType = structs.CarParams.TransmissionType.automatic
+  car = Car(explorer)
+  _, cs = car.run(3)
+  assert not hasattr(car.CI.CS, "starview_adaptive") and not cs.accFaulted
 
 
 def test_lane_centering_off_in_the_power_steering_still_locks_it_out():
@@ -196,7 +319,7 @@ def test_always_on_lateral_and_regular_cruise():
   assert qualified(cp, marked_only=True)
 
 
-def drive(cp, lat_active, seconds=2., curvature=0.):
+def drive(cp, lat_active, seconds=2., curvature=0., accel=None):
   """What openpilot sends, each frame through the panda's own Ford safety with only the car's bus heard."""
   car, sent, refused = Car(cp), [], []
   safety = libsafety_py.libsafety
@@ -210,6 +333,10 @@ def drive(cp, lat_active, seconds=2., curvature=0.):
     CC = CarControl()
     CC.enabled = CC.latActive = lat_active and i > 100
     CC.actuators.curvature = curvature if CC.latActive else 0.
+    if accel is not None:
+      CC.longActive = CC.latActive
+      CC.actuators.accel = accel if CC.longActive else 0.
+      CC.actuators.longControlState = "pid" if CC.longActive else "off"
     safety.set_controls_allowed(CC.latActive)
     for addr, dat, bus in car.CI.apply(CC.as_reader(), now)[1]:
       sent.append((i, addr, dat, bus))
@@ -247,6 +374,30 @@ def test_steering_goes_out_and_the_panda_takes_it():
   assert ACCDATA not in {f[1] for f in sent}
 
 
+@pytest.mark.parametrize('accel', (-3.4, -1., .8))
+def test_gas_and_brake_go_out_and_the_panda_takes_them(accel):
+  sent, refused = drive(params(alpha_long=True), lat_active=True, seconds=3., accel=accel)
+  assert not refused
+  frames = [f for f in sent if f[1] == ACCDATA]
+  assert len(frames) == pytest.approx(150, abs=1)  # 50 Hz, idle too
+  idle, active = decode("ACCDATA", [f for f in frames if f[0] < 100]), decode("ACCDATA", [f for f in frames if f[0] > 250])
+  assert all(v["AccBrkDecel_B_Rq"] == v["AccBrkPrchg_B_Rq"] == v["Cmbb_B_Enbl"] == 0 and v["AccPrpl_A_Rq"] == -5. for v in idle)
+  assert all(v["AccBrkTot_A_Rq"] == pytest.approx(accel, abs=.01) and v["Cmbb_B_Enbl"] == 1 for v in active)
+  assert all(v["AccBrkDecel_B_Rq"] == int(accel < 0) for v in active)
+  assert all((v["AccPrpl_A_Rq"] == pytest.approx(accel, abs=.01)) if accel > 0 else True for v in active)
+
+
+def test_the_panda_refuses_its_brakes_when_not_engaged():
+  safety = libsafety_py.libsafety
+  packer = CANPacker(DBC_PT)
+  brake = packer.make_can_msg("ACCDATA", 0, {"AccBrkTot_A_Rq": -1., "AccPrpl_A_Rq": -5., "AccPrpl_A_Pred": -5., "AccBrkDecel_B_Rq": 1})
+  for alpha_long, allowed in ((False, True), (True, False), (True, True)):
+    safety.set_safety_hooks(structs.CarParams.SafetyModel.ford, params(alpha_long=alpha_long).safetyConfigs[-1].safetyParam)
+    safety.init_tests()
+    safety.set_controls_allowed(allowed)
+    assert bool(safety.safety_tx_hook(libsafety_py.make_CANPacket(brake[0], brake[2], brake[1]))) == (alpha_long and allowed)
+
+
 def test_the_cluster_is_told_nothing_is_wrong():
   sent, _ = drive(params(), lat_active=False)
   acc = decode("ACCDATA_3", [f for f in sent if f[1] == ACCDATA_3])[-1]
@@ -259,7 +410,12 @@ def test_the_cluster_is_told_nothing_is_wrong():
 def test_the_hooks_are_in_place():
   # after a sync: upstream's lines as they are, ours back beside them
   source = inspect.getsource(interface.CarInterface._get_params).rstrip().splitlines()
-  assert source[-2:] == ["    starview_interceptor.apply(ret, fingerprint, car_fw)  # fork", "    return ret"]
+  assert source[-2:] == ["    starview_interceptor.apply(ret, fingerprint, car_fw, alpha_long)  # fork", "    return ret"]
+  update = inspect.getsource(carstate.CarState.update)
+  assert update.count("    starview_interceptor.adaptive_cruise(self, cp, ret)  # fork\n") == 1
+  # after all of upstream's cruise state
+  assert max(update.rindex(f"ret.{name} = ") for name in ("cruiseState.nonAdaptive", "cruiseState.enabled", "accFaulted", "vEgoRaw")) < \
+    update.index("starview_interceptor.adaptive_cruise")
   parsers = inspect.getsource(carstate.CarState.get_can_parsers)
   assert parsers.count("cam_messages += starview_interceptor.cam_messages(CP)  # fork") == 1
   assert parsers.index("starview_interceptor") < parsers.index("CANParser(dbc_name, cam_messages")

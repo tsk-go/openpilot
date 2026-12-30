@@ -1814,13 +1814,20 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     the Explorer picked, its power steering heard on CAN and neither a message nor a firmware answer from a camera
     (0x706) or a radar (0x764) -> `radarUnavailable`, the camera's four messages read as never sent (all zeros: off / OK /
     normal cruise) instead of CAN invalid, and openpilot's gas and brake off whatever Alpha Longitudinal says (this ABS
-    isn't set up for ACC). No flag of ours in CarParams. A real Explorer, any other Ford: unchanged. Hooks: interface.py
+    isn't set up for ACC; since F6 with Alpha Longitudinal, behind a lock). No flag of ours in CarParams. A real Explorer, any other Ford: unchanged. Hooks: interface.py
     (an import, `apply` last in `_get_params`), carstate.py (an import, `cam_messages` in `get_can_parsers`). No panda
     change. The car must be picked by hand (no camera / radar firmware to recognise it by); regular cruise needs Always On
     Lateral on. Open: whether the PSCM's U023A (it sets while nothing sends lane messages) lets lane centering back in
     once openpilot sends (the empty camera bus: solved in F5). Tests:
     `opendbc/car/ford/tests/test_starview_interceptor.py` (44; also what openpilot sends through the panda's own Ford
-    safety). Steering not yet driven.
+    safety). Steering driven Dec 30 (Always On Lateral), once Lane Departure Warning and Lane Keep Assist were turned on in
+    the PSCM too: until then its `LaActDeny` (0x3CC) stayed 1 (the "LatCtl... Unavailable" beside it is always 0 on these
+    Fords, on comma's Explorer too). Weak in a parking lot, as on comma's Explorer with the same steering software (it
+    carries out ~5 % of the path angle at 3 - 8 mph, ~34 % at 12 - 17, ~81 % at 25 - 35, all of it from 35). Left corrections
+    were held back above 20 mph: the yaw sensor reads -0.0205 rad/s all the time, and openpilot and the panda keep the
+    command within 0.002 of what it says (asked left 89 times, 62 went out right or zero). Galaxy's "Use Pinion Yaw
+    Sensor" (upstream's) takes the wheel angle instead: on since that day, better on the road. No blind spot sensors in
+    the car (its body computer says so).
     Dec 30, the first drive with the comma wired in (17 min, no car picked, listening only; wired with comma's Q4 harness,
     its TO CAR plug's CAN0 pair, the developer connector was lost): replayed through this code with the Explorer picked,
     CAN valid in every frame, the panda's Ford checks all good (checksums, counters, quality), and lane messages following
@@ -1877,7 +1884,24 @@ F5. openpilot's lane messages get out, and no panda fault at the start (Dec 30, 
     `or ...` in `get_car`). Without a car picked the scan and the fault stay. Replayed on that log: 89 of 89419 car messages
     passed on, all 2526 lane messages taken. Tests: `opendbc/safety/tests/test_ford_starview.py`,
     `test_starview_interceptor.py` (2 more), `selfdrive/car/tests/test_starview_interceptor_discovery.py` (the whole start
-    with the car's own answers; fails without the line). Not yet run on the car.
+    with the car's own answers; fails without the line). Confirmed on the car Dec 30 (no fault, 160 lane messages in 8 s).
+F6. openpilot's gas and brake, behind a lock (Dec 30; owner: "Can we start working on the gas and brakes?", "I want long to
+    work"). The car was sold with regular cruise; every module has a setting for the adaptive one, changed by the owner in
+    FORScan one at a time: ABS "Adaptive Cruise Control" -> 2 - Present (done Dec 30), body computer "Cruise Control" -> 4 -
+    Adaptive, Stop&Go (what a civilian Explorer hybrid has: the 5 bits at 726-16-01 `x188 20` / `x190 60`), dashboard
+    "Adaptive Cruise Control" and its menu, engine computer 7E0-03-04 `0001` -> `0002` (Ford's file: 7E0-163-04). Never copy
+    a whole module: this ABS says police brakes, column shifter, its own tires. `starview_interceptor.py`: Alpha Longitudinal
+    decides (upstream's rule for a Ford without a radar openpilot reads: `apply` takes `alpha_long`), with the model's own
+    leads. `AdaptiveCruise` (hook in carstate.py after upstream's cruise state) keeps it from engaging (`nonAdaptive`:
+    "Adaptive Cruise Disabled") until the car itself says it is set up: the brakes' "adaptive cruise braking disabled" and
+    the parking brake's (DesiredTorqBrk `AccBrkDis_B_Actl`, `AccDis_B_ActlEpb`: 1 all through the owner's drive, 0 on comma's
+    Explorer; both went to 0 with the ABS setting), and the engine computer's `AccEngStat_D_Actl` "normal" for 1 s under
+    12 mph (on regular cruise it is "standby" under 15 mph, always). The dashboard's own word is upstream's check. Brakes that
+    drop out or refuse (`AccBrkDeny_B_Actl`, 0.25 s) while engaged: a cruise fault, the driver told to take over. Replayed:
+    the owner's drive with Alpha on never unlocks (3892 engaged frames of regular cruise); comma's Explorer unlocks after
+    1 s under 12 mph, no fault in 15 minutes. After the ABS change alone the brakes refuse and cruise says "Denied" - most
+    likely for want of ACCDATA, which the camera sends and openpilot sends only with Alpha on; while cruise is denied Always
+    On Lateral doesn't steer either. No panda change. Tests: `test_starview_interceptor.py` (18 more). Not yet run on the car.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

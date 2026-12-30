@@ -5,8 +5,9 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
   - no radar: the driving model's own leads, as on the Fords openpilot reads no radar from
   - no camera: its messages (what openpilot passes on to the cluster) read as never sent, all zeros - "off", "camera OK",
     "no warning", "normal cruise" in Ford's own values - instead of making CAN invalid
-  - openpilot's gas and brake stay off: this ABS isn't set up for adaptive cruise (as-built 760-02-01), so ACCDATA is
-    never sent. Steering only, with the car's own cruise (Always On Lateral)
+  - openpilot's gas and brake only with Alpha Longitudinal on (as on the Fords openpilot reads no radar from), and then
+    only once the car's own computers say they are set up for adaptive cruise: it was sold with regular cruise, where the
+    brakes say "adaptive cruise disabled" and the engine computer holds the set speed by itself (AdaptiveCruise, patch F6)
   - an automatic: it has a column shifter, so no shift-by-wire module (0x732) and no Gear_Shift_by_Wire_FD1 (0x5A), and
     was taken for a manual (20 mph minimum, always "drive"). Its gear is in PowertrainData_10, where the Explorer port
     reads it (patch F4, from the owner's Dec 30 drive)
@@ -24,6 +25,15 @@ from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import CAR, FordSafetyFlags
 
 TransmissionType = structs.CarParams.TransmissionType
+
+# AdaptiveCruise: what the engine computer says standing still or slow. Set up for regular cruise it is on "standby, too
+# slow" under 15 mph, always (the owner's Dec 30 drive: 9257 messages, none of the 1087 "normal" ones under 15.1 mph);
+# set up for adaptive cruise with stop and go it is "normal" from 0 mph (comma's Explorer), but for a second now and then
+ENGINE_PROOF_SPEED = 12. * 0.44704  # m/s
+ENGINE_NORMAL, ENGINE_STANDBY = 0, 1  # AccEngStat_D_Actl
+ENGINE_PROOF_MESSAGES = 10  # 1 s at 10 Hz
+ENGINE_LOST_MESSAGES = 50  # 5 s
+BRAKES_REFUSING_FRAMES = 25  # 0.25 s
 
 EPAS_INFO = 0x82  # from the power steering: the car's bus is being heard
 POWERTRAIN_DATA_10 = 0x176  # the gear (TrnRng_D_Rq)
@@ -45,15 +55,18 @@ def normal_bus0(candidate) -> bool:
   return candidate == CAR.FORD_EXPLORER_MK6 and normal_bus0_queries()
 
 
-def apply(ret, fingerprint, car_fw) -> None:
+def apply(ret, fingerprint, car_fw, alpha_long) -> None:
   """Last thing in the Ford _get_params."""
   if not detected(ret.carFingerprint, fingerprint, car_fw):
     return
   ret.radarUnavailable = True
   ret.radarDelay = 0.
-  ret.alphaLongitudinalAvailable = False
-  ret.openpilotLongitudinalControl = False
+  # upstream's rule for a Ford without a radar openpilot reads: gas and brake only when asked for
+  ret.alphaLongitudinalAvailable = True
+  ret.openpilotLongitudinalControl = bool(alpha_long)
   ret.safetyConfigs[-1].safetyParam &= ~int(FordSafetyFlags.LONG_CONTROL)
+  if ret.openpilotLongitudinalControl:
+    ret.safetyConfigs[-1].safetyParam |= int(FordSafetyFlags.LONG_CONTROL)
   if POWERTRAIN_DATA_10 in fingerprint[CanBus(fingerprint=fingerprint).main]:
     # what the Explorer port sets for its automatics
     ret.transmissionType = TransmissionType.automatic
@@ -69,3 +82,65 @@ def selected(CP) -> bool:
 def cam_messages(CP) -> list[tuple[str, float]]:
   # nan: never waited for, so a message that never comes keeps its zeros and CAN stays valid
   return [(name, math.nan) for name in CAMERA_MESSAGES] if selected(CP) else []
+
+
+class AdaptiveCruise:
+  """Are the brakes and the engine computer set up to take openpilot's gas and brake? Read from what they say themselves.
+
+  The brakes (DesiredTorqBrk) say "adaptive cruise braking disabled" and the same for the parking brake's part, live. The
+  engine computer has no such word; it is proven by its status under 12 mph (above), once per start. Not ready: the cruise
+  counts as regular cruise ("Adaptive Cruise Disabled", no engaging). The dashboard's own word is upstream's check.
+  Ready when engaged, but the brakes drop out or refuse since: a cruise fault, so the driver is told to take over."""
+
+  def __init__(self):
+    self.engine_ready = False
+    self.engine_seen = 0
+    self.normal = 0
+    self.standby = 0
+    self.refusing = 0
+    self.engaged_ready = False
+    self.engaged_last = False
+
+  def _engine(self, cp, v_ego: float) -> None:
+    seen = cp.ts_nanos["EngBrakeData"]["AccEngStat_D_Actl"]
+    if seen == self.engine_seen:
+      return
+    self.engine_seen = seen
+    status = cp.vl["EngBrakeData"]["AccEngStat_D_Actl"]
+    if v_ego >= ENGINE_PROOF_SPEED or cp.ts_nanos["BrakeSysFeatures"]["Veh_V_ActlBrk"] == 0:
+      self.normal = self.standby = 0
+      return
+    self.normal = self.normal + 1 if status == ENGINE_NORMAL else 0
+    self.standby = self.standby + 1 if status != ENGINE_NORMAL else 0
+    if self.normal >= ENGINE_PROOF_MESSAGES:
+      self.engine_ready = True
+    elif self.standby >= ENGINE_LOST_MESSAGES:
+      self.engine_ready = False
+
+  def update(self, cp, ret) -> None:
+    self._engine(cp, ret.vEgoRaw)
+    brakes = cp.vl["DesiredTorqBrk"]
+    brakes_ready = (cp.ts_nanos["DesiredTorqBrk"]["AccBrkDis_B_Actl"] > 0 and
+                    not brakes["AccBrkDis_B_Actl"] and not brakes["AccDis_B_ActlEpb"])
+    ready = brakes_ready and self.engine_ready
+    self.refusing = self.refusing + 1 if brakes["AccBrkDeny_B_Actl"] else 0
+
+    engaged = ret.cruiseState.enabled
+    if not engaged:
+      self.engaged_ready = False
+    elif not self.engaged_last:
+      self.engaged_ready = ready and not ret.cruiseState.nonAdaptive
+    self.engaged_last = engaged
+    if self.engaged_ready and (not brakes_ready or self.refusing >= BRAKES_REFUSING_FRAMES):
+      ret.accFaulted = True
+    if not ready:
+      ret.cruiseState.nonAdaptive = True
+
+
+def adaptive_cruise(car_state, cp, ret) -> None:
+  """In the Ford CarState, after its cruise state."""
+  if not (car_state.CP.openpilotLongitudinalControl and selected(car_state.CP)):
+    return
+  if not hasattr(car_state, "starview_adaptive"):
+    car_state.starview_adaptive = AdaptiveCruise()
+  car_state.starview_adaptive.update(cp, ret)

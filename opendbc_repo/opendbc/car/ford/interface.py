@@ -112,5 +112,5 @@ class CarInterface(CarInterfaceBase):
     ret.autoResumeSng = ret.minEnableSpeed == -1.
     ret.centerToFront = ret.wheelbase * 0.44
 
-    starview_interceptor.apply(ret, fingerprint, car_fw)  # fork
+    starview_interceptor.apply(ret, fingerprint, car_fw, alpha_long)  # fork
     return ret

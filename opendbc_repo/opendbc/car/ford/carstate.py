@@ -112,6 +112,7 @@ class CarState(CarStateBase):
     ret.accFaulted = cp.vl["EngBrakeData"]["CcStat_D_Actl"] in (1, 2)
     if not self.CP.openpilotLongitudinalControl:
       ret.accFaulted = ret.accFaulted or cp_cam.vl["ACCDATA"]["CmbbDeny_B_Actl"] == 1
+    starview_interceptor.adaptive_cruise(self, cp, ret)  # fork
 
     # gear
     if self.CP.transmissionType == TransmissionType.automatic:
