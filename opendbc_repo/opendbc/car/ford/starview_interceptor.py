@@ -39,15 +39,20 @@ BRAKES_REFUSING_FRAMES = 25  # 0.25 s
 EPAS_INFO = 0x82  # from the power steering: the car's bus is being heard
 POWERTRAIN_DATA_10 = 0x176  # the gear (TrnRng_D_Rq)
 CAMERA_ADDRS = frozenset({0x186, 0x187, 0x18A, 0x3CA, 0x3D3, 0x3D8})  # ACCDATA, _2, _3, Lane_Assist_Data1, LMC, IPMA_Data
+PANDA_IDLE_ADDRS = frozenset({0x186, 0x187})  # what our own panda sends for the brakes from the key on (panda/board/ford_starview_idle.h)
 CAMERA_RADAR_ECUS = frozenset({0x706, 0x764})
 CAMERA_MESSAGES = ("ACCDATA", "ACCDATA_2", "ACCDATA_3", "IPMA_Data")  # what the Ford CarState reads on the camera bus
 
 
 def detected(fingerprint_name, fingerprint, car_fw) -> bool:
-  if fingerprint_name != CAR.FORD_EXPLORER_MK6 or EPAS_INFO not in fingerprint[CanBus(fingerprint=fingerprint).main]:
+  main = CanBus(fingerprint=fingerprint).main
+  if fingerprint_name != CAR.FORD_EXPLORER_MK6 or EPAS_INFO not in fingerprint[main]:
     return False
-  if any(CAMERA_ADDRS & set(addrs) for addrs in fingerprint.values()):
-    return False
+  for bus, addrs in fingerprint.items():
+    # at the start the relay is still closed and the camera's side is one wire with the car's: it hears the car's messages and
+    # our panda's own (patch F8). A camera sends the other four too, and is heard on the car's bus, where ours never are
+    if (CAMERA_ADDRS if bus == main else CAMERA_ADDRS - PANDA_IDLE_ADDRS) & set(addrs):
+      return False
   return not any(fw.address in CAMERA_RADAR_ECUS for fw in car_fw)
 
 

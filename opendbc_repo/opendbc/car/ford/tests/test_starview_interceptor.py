@@ -283,6 +283,27 @@ def test_other_fords_are_left_alone(monkeypatch):
       assert interceptor.cam_messages(before[car]) == []
 
 
+@pytest.mark.parametrize('alpha_long', (False, True))
+def test_our_pandas_own_messages_are_no_camera(alpha_long):
+  # the panda speaks for the camera from the key on (patch F8), and before the relay opens the camera's side hears it: the
+  # owner's comma said "Unknown Vehicle Variant" on it (Dec 30)
+  heard = finger(gear=False)
+  heard[2].update({0x186: 8, 0x187: 8, 0x451: 8})
+  cp = params(fingerprint=heard, alpha_long=alpha_long)
+  assert cp.radarUnavailable and cp.openpilotLongitudinalControl == alpha_long
+  assert cp.to_dict() == params(fingerprint=finger(gear=False), alpha_long=alpha_long).to_dict()
+  _, cs = Car(cp).run(3)
+  assert cs.canValid
+
+
+@pytest.mark.parametrize('bus, addr', [*((2, addr) for addr in (0x18A, 0x3CA, 0x3D3, 0x3D8)), *((0, addr) for addr in sorted(interceptor.CAMERA_ADDRS))])
+def test_any_of_a_cameras_own_is_one(bus, addr):
+  heard = finger()
+  heard[2].update({0x186: 8, 0x187: 8, 0x451: 8})
+  heard[bus][addr] = 8
+  assert not params(fingerprint=heard).radarUnavailable
+
+
 def test_can_is_valid_with_nothing_on_the_camera_side():
   cp = params()
   _, cs = Car(cp).run(3)

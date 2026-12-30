@@ -1936,7 +1936,16 @@ F8. The brakes hear a camera from the key on (Dec 30; owner: "The camera device 
     (the include), fdcan.h `can_rx`, can_comms.h (two lines), main.c `tick_handler`. The `ours.py` note says it. Replayed: his
     recorded start gets the first ones 20 ms after the key (140 ms with the panda silent). Tests:
     `starview/tests/test_ford_idle.py` (32, compiles the header with the panda faked). Whether 0x451 is needed was not tried
-    apart. Next: the engine computer (7E0-03-04), then the first tests of gas and brake. Not yet run on the car.
+    apart. Next: the engine computer (7E0-03-04), then the first tests of gas and brake. First run on the car the same
+    evening: the ABS's camera code U023A:87 "not failed this start", but the brakes still refused, with U0102:00 (transfer
+    case) failing and U0146:00 (gateway) earlier in that start - open - and "Unknown Vehicle Variant": F9.
+F9. Our panda is no camera (Dec 30; owner: "on the device I get unknown vehicle variant"). `starview_interceptor.detected` knows the
+    Interceptor by hearing none of the camera's messages, but until openpilot takes over the relay is closed, the camera's
+    side is one wire with the car's (his logs: ~1865 of the car's messages a second on it) and hears F8's 0x186 and
+    0x187 - so the car became a plain Explorer, whose missing camera makes CAN invalid. Those two no longer count on the
+    camera's side; its other four do, and all six on the car's bus, where our own are never heard. No panda change. Tests:
+    `test_starview_interceptor.py` (12 more), `test_starview_interceptor_discovery.py` (the whole start with them there),
+    `test_ford_idle.py` (what the panda sends against what openpilot leaves out). Not yet run on the car.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

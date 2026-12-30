@@ -242,6 +242,16 @@ def test_our_own_messages_heard_over_the_closed_relay_are_no_camera(lib, mode):
   assert len(of(car.run(4), ACC)) == 200
 
 
+def test_openpilot_doesnt_take_them_for_a_camera(lib):
+  """it knows the Interceptor by hearing no camera, and at the start its camera side hears ours"""
+  interceptor = pytest.importorskip("opendbc.car.ford.starview_interceptor")
+  ours = {a for _, a, _ in Car(lib, key=4).run(2)}
+  assert ours & interceptor.CAMERA_ADDRS == interceptor.PANDA_IDLE_ADDRS
+  heard = {bus: {interceptor.EPAS_INFO: 8} for bus in range(8)}
+  heard[2].update(dict.fromkeys(ours, 8))
+  assert interceptor.detected(interceptor.CAR.FORD_EXPLORER_MK6, heard, [])
+
+
 def test_the_relay_opening_may_let_a_few_through(lib):
   car = Car(lib, key=4)
   for _ in range(40):  # drives without a restart of the panda
