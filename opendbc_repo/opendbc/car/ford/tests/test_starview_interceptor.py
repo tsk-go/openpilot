@@ -56,7 +56,7 @@ def finger(*extra, gear=True):
   packer = CANPacker(DBC_PT)
   car = {packer.make_can_msg(name, 0, {})[0]: 8 for name in PT}
   if gear:
-    car[0x5A] = 8  # Gear_Shift_by_Wire_FD1
+    car[0x5A] = 8  # Gear_Shift_by_Wire_FD1: every other Explorer, not this one (column shifter)
   ret[0].update(car)
   # with the relay closed the camera side hears the same bus
   ret[2].update(car)
@@ -66,7 +66,7 @@ def finger(*extra, gear=True):
 
 
 def params(candidate=CAR.FORD_EXPLORER_MK6, fingerprint=None, car_fw=INTERCEPTOR_FW, alpha_long=False):
-  return CarInterface.get_params(candidate, finger() if fingerprint is None else fingerprint, car_fw, alpha_long, False, False)
+  return CarInterface.get_params(candidate, finger(gear=False) if fingerprint is None else fingerprint, car_fw, alpha_long, False, False)
 
 
 class Car:
@@ -96,6 +96,31 @@ def test_the_interceptor_is_steering_only_without_radar():
   assert not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable
   assert cp.pcmCruise and cp.safetyConfigs[-1].safetyParam == 0
   assert interceptor.selected(cp)
+
+
+def test_its_column_shifter_is_an_automatic():
+  cp = params()
+  shift_by_wire = params(fingerprint=finger(gear=True))
+  assert cp.transmissionType == structs.CarParams.TransmissionType.automatic
+  assert cp.to_dict() == shift_by_wire.to_dict()  # the same as with the module: no 20 mph minimum
+  assert cp.minEnableSpeed == -1. and cp.autoResumeSng
+
+
+def test_without_the_gear_message_it_is_upstreams():
+  bare = finger(gear=False)
+  for bus in (0, 2):
+    del bare[bus][interceptor.POWERTRAIN_DATA_10]
+  cp = params(fingerprint=bare)
+  assert interceptor.selected(cp) and cp.transmissionType == structs.CarParams.TransmissionType.manual
+  assert cp.minEnableSpeed == pytest.approx(20. * 0.44704)
+
+
+@pytest.mark.parametrize('value, gear', [(0, GearShifter.park), (1, GearShifter.reverse), (2, GearShifter.neutral), (3, GearShifter.drive)])
+def test_the_gear_is_read(value, gear):
+  car = Car(params())
+  car.values["PowertrainData_10"]["TrnRng_D_Rq"] = value
+  _, cs = car.run(3)
+  assert cs.canValid and cs.gearShifter == gear
 
 
 def test_alpha_longitudinal_never_turns_its_gas_and_brake_on():

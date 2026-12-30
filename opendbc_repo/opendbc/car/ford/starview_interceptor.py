@@ -7,15 +7,22 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     "no warning", "normal cruise" in Ford's own values - instead of making CAN invalid
   - openpilot's gas and brake stay off: this ABS isn't set up for adaptive cruise (as-built 760-02-01), so ACCDATA is
     never sent. Steering only, with the car's own cruise (Always On Lateral)
+  - an automatic: it has a column shifter, so no shift-by-wire module (0x732) and no Gear_Shift_by_Wire_FD1 (0x5A), and
+    was taken for a manual (20 mph minimum, always "drive"). Its gear is in PowertrainData_10, where the Explorer port
+    reads it (patch F4, from the owner's Dec 30 drive)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
 import math
 
+from opendbc.car import structs
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import CAR, FordSafetyFlags
 
+TransmissionType = structs.CarParams.TransmissionType
+
 EPAS_INFO = 0x82  # from the power steering: the car's bus is being heard
+POWERTRAIN_DATA_10 = 0x176  # the gear (TrnRng_D_Rq)
 CAMERA_ADDRS = frozenset({0x186, 0x187, 0x18A, 0x3CA, 0x3D3, 0x3D8})  # ACCDATA, _2, _3, Lane_Assist_Data1, LMC, IPMA_Data
 CAMERA_RADAR_ECUS = frozenset({0x706, 0x764})
 CAMERA_MESSAGES = ("ACCDATA", "ACCDATA_2", "ACCDATA_3", "IPMA_Data")  # what the Ford CarState reads on the camera bus
@@ -38,6 +45,11 @@ def apply(ret, fingerprint, car_fw) -> None:
   ret.alphaLongitudinalAvailable = False
   ret.openpilotLongitudinalControl = False
   ret.safetyConfigs[-1].safetyParam &= ~int(FordSafetyFlags.LONG_CONTROL)
+  if POWERTRAIN_DATA_10 in fingerprint[CanBus(fingerprint=fingerprint).main]:
+    # what the Explorer port sets for its automatics
+    ret.transmissionType = TransmissionType.automatic
+    ret.minEnableSpeed = -1.
+    ret.autoResumeSng = True
 
 
 def selected(CP) -> bool:

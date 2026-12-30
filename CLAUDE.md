@@ -1816,11 +1816,20 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     isn't set up for ACC). No flag of ours in CarParams. A real Explorer, any other Ford: unchanged. Hooks: interface.py
     (an import, `apply` last in `_get_params`), carstate.py (an import, `cam_messages` in `get_can_parsers`). No panda
     change. The car must be picked by hand (no camera / radar firmware to recognise it by); regular cruise needs Always On
-    Lateral on. Open until a drive is logged: the gear (a car without the shift module or 0x5A is taken for a manual, 20
-    mph minimum), whether the PSCM's U023A (it sets while nothing sends lane messages) lets lane centering back in once
-    openpilot sends, and the empty camera bus (the panda forwards there with nobody to answer). Tests:
-    `opendbc/car/ford/tests/test_starview_interceptor.py` (38; also what openpilot sends through the panda's own Ford
-    safety). Not yet driven.
+    Lateral on. Open: whether the PSCM's U023A (it sets while nothing sends lane messages) lets lane centering back in
+    once openpilot sends, and the empty camera bus (the panda forwards there with nobody to answer). Tests:
+    `opendbc/car/ford/tests/test_starview_interceptor.py` (44; also what openpilot sends through the panda's own Ford
+    safety). Steering not yet driven.
+    Dec 30, the first drive with the comma wired in (17 min, no car picked, listening only; wired with comma's Q4 harness,
+    its TO CAR plug's CAN0 pair, the developer connector was lost): replayed through this code with the Explorer picked,
+    CAN valid in every frame, the panda's Ford checks all good (checksums, counters, quality), and lane messages following
+    the wheel all taken by the panda (20111 LMC, none refused). Gear, brake, gas, signals, belt, regular cruise (on, set, +,
+    -, resume) read right. The PSCM says lateral control "Unavailable" / "NoModeAvailable" / denied the whole drive - no
+    camera talks to it; to be looked at once openpilot sends. The blind spot messages (0x3A6 / 0x3A7) are there but say
+    "Disabled" and never change: HAS_BSM is set and always reads clear, so don't rely on it for lane changes. The unused CAN1
+    pair (pink / blue), open-ended, picks up ~19000 interrupts a second: panda fault `interruptRateCan2` a few seconds after
+    every start, which blocks engaging and Always On Lateral (`starpilot/aol/panda_faults.py`; upstream exempts only some
+    Hondas, a Sonata and a Bolt). Fixed in the wiring - 120 ohm between pink and blue - not by an exemption.
 F2. TechStream only in a Toyota (Dec 25; owner: "Check on my comments if it doesn't interfere with the ford", then "Yes" to
     this). Checked against upstream `802edc898c`: nothing else of the fork reaches the Ford by itself - the steering
     limit, the low-speed ramp, Low Speed Smoothing and turn_curve / hold / finish / lead are the 4th-gen Sienna's only,
@@ -1844,6 +1853,12 @@ F3. The StarView & StarLock pairing code on the comma 3X's screen (Dec 29; owner
     comma-deps-raylib nanobind jeepney` in a venv, `_raylib_extra.so` built from raylib_extra.cc with SConscript's flags
     (nanobind 3.1.0 matches), Xvfb 2160x1080, SCALE=1 BIG=1, and stand-ins for Params, ui_state and messaging - the QR in
     the picture scans. Not yet seen on the 3X.
+F4. The Interceptor's column shifter is an automatic (Dec 30, from the first drive's log). It has no shift-by-wire module
+    (0x732) and never sends Gear_Shift_by_Wire_FD1 (0x5A), so upstream took it for a manual: steering from 20 mph only and
+    the gear always "drive" (or reverse, by the reverse lights). Its gear is in PowertrainData_10 (0x176, 10 Hz), where the
+    Explorer port reads it for its automatics - P, R, N and D all seen in the log. `starview_interceptor.apply` sets
+    automatic, no minimum speed and autoResumeSng when 0x176 is heard (without it: upstream's manual, as before); no new
+    hook. Tests: `test_starview_interceptor.py` (6 more).
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
