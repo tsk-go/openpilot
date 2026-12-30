@@ -23,6 +23,7 @@ from openpilot.starpilot.conditional_mode.adjacent import (
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
+from openpilot.starpilot.system.starview.turned_car import TurnedCar  # fork: the car ahead that turned first
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -556,11 +557,13 @@ def main() -> None:
               path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP),
               ford_raw_lead=CP.brand == "ford" and raw_radar_lead_enabled(CP), tesla_preap_radar=is_preap_radar(CP))
   set_core_affinity([3, 5])
+  turned_car = TurnedCar(CP, cloudlog.event)  # fork
 
   while 1:
     sm.update()
 
     RD.update(sm, sm['radarTracks'])
+    turned_car.update(RD, sm)  # fork: remembered through the turn, as leadTwo
     RD.publish(pm)
 
 
