@@ -256,7 +256,16 @@ F13. The same, rebuilt on what the power steering really does (Dec 30, from thre
     There F12's lead goes 30 - 80 % past the turn and back. Now: the ramp "immediately" (LatCtlRampType_D_Rq 3, what comma's
     Explorer had with path angles; the panda doesn't look at it) under 25 mph, the command itself at most 60 deg/s of wheel;
     the lead only beyond 0.002 - 0.003 1/m (6 - 9 deg) of what is missing, gone by 20 mph as before; nothing of the model's
-    mixed in up to 30 mph, all of it from 40, where the bytes are BluePilot's. Whether "immediately" lifts the 8 - 9 deg/s is
-    not known: `steer_report.py` shows it (first line of its last table). If it doesn't, that is this car's limit in town. At 17 - 30
+    mixed in up to 30 mph, all of it from 40, where the bytes are BluePilot's. "Immediately" doesn't lift the 8 - 9 deg/s
+    (driven the same evening): this car's limit in town. Lead and ramp taken out again in F14. At 17 - 30
     mph it sat 0.3 - 0.8 ft right of the lane's middle, left turns 57 - 60 % carried out, right 87 - 89 (small ones; the wheel's
-    own zero not taken off): open. Tests: `test_ford_quick.py` (83; as measured, and with one that does follow immediately).
+    own zero not taken off): open.
+F14. What F12 and F13 were after, without their lead and ramp (Dec 30, from the drive on F13 with everything recorded; README section 8).
+    The power steering keeps a target of its own that creeps toward the command at 7 - 11 deg of wheel a second under 20 mph,
+    whatever is asked, and goes on creeping while the driver turns the wheel; after he lets go the car steers to that old target for
+    seconds, the wrong way at worst. `TownSteering` (was QuickSteering) now: the wish itself as the command, BluePilot's ramp "fast",
+    nothing of the model's mixed in up to 30 mph (as F13), and while the driver turns the car himself (0.3 s on a wheel past 30 deg,
+    under 25 mph) at most 5 deg of wheel asked for until he lets go. After a short turn of his own the wheel is within 3 deg 1.5 s
+    later instead of 12 - 25 off; replayed on his drives steering the wrong way goes from 4 to 2 % of the time in town. It doesn't make
+    the power steering quicker: curves in town stay weak. BluePilot's own release (1.5 s past 45 deg) stays. No panda change. Tests:
+    `test_ford_quick.py` (55; with that creeping target).

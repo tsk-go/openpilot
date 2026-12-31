@@ -11,7 +11,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 
 | | |
 |---|---|
-| Steering | Works, no minimum speed. In town only with Ford Controller on **BluePilot Curvature** (section 8); under ~17 mph the power steering turns the wheel at 8 - 9 deg/s only; F13 tries to lift that (not driven yet). No tight turns |
+| Steering | Works, no minimum speed. Good on open road from ~17 mph, with Ford Controller on **BluePilot Curvature**. In town weak, and that is the power steering's own limit: it turns the wheel at 7 - 11 deg/s only (section 8). No tight turns |
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
@@ -71,10 +71,14 @@ With LDW and LKA on too, `730-02-02` should read `FFFF FFFF 0037` (a civilian Ex
 **Undo gas and brake:** ABS back to 1 - Not Present, BdyCM back to 2 - Cruise Control, Alpha Longitudinal off. The car's own cruise
 should then work as from the factory (not tried). **Undo steering:** `730-02-02` back to `0000 0000 003B`.
 
-**Blind spot, not changed yet.** Factory lines: SODL `7C4-01-01` `3006 03`, SODR `7C6-01-01` `3006 05`; a civilian Explorer with blind spot and
-cross traffic on has `B400 81` and `B400 83`, nearly all the rest is the same (only the VIN lines and `-15-01` differ). The body computer
-lists SODL and SODR as Not Available. To be switched by name in FORScan, module by module, the lines above as a check. openpilot
-needs nothing more: it reads 0x3A6 / 0x3A7 already, and counts everything but "nothing there" as a car. `blindspot.py` shows them live.
+**Blind spot, being set up.** The two modules came with the police option "Perimeter Alert" (IPC "Boundary Alert" Enabled, SOD `-15-01`
+`78xx`), blind spot itself off. Changed Dec 30: IPC "Blind Spot Monitoring System" Disabled -> Enabled (the menu entry appears, grey),
+BdyCM "Network Configuration - SODL" and "- SODR" Not Available -> Available (told so; still grey). The IPC then holds U0533:56 and
+U0534:56, "incompatible configuration" of the two modules, and CAN still says disabled: the setting left is their own. Factory lines:
+SODL `7C4-01-01` `3006 03`, SODR `7C6-01-01` `3006 05`; a civilian Explorer with blind spot and cross traffic on has `B400 81` and
+`B400 83`, nearly all the rest is the same (only the VIN lines and `-15-01` differ). FORScan shows `3006` as "BLIS enabled CTA disabled",
+CAN says both are off. openpilot needs nothing more: it reads 0x3A6 / 0x3A7 already, and counts everything but "nothing there" as a car.
+Working Fords say 2 ("on") in the top three bits of the second byte, these said 3. `blindspot.py` shows them live.
 
 BdyCM's choices for Cruise Control: 1 without, 2 regular, 3 adaptive, 4 adaptive Stop&Go, 6 adaptive brake limit 2, 7 adaptive
 Stop&Go brake limit 2, 8 adaptive with ACC to CC toggling, 9 Stop&Go with toggling, 16 = 6 with toggling, 17 = 7 with toggling.
@@ -219,8 +223,25 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
 | 20 - 25 | | 2.58 / 2.77, 0.6 s |
 | 25 - 30 | | 4.34 / 4.35, at once |
 
-- F12's lead overshoots a power steering that answers this quickly to small corrections; F13 doesn't, and asks for the ramp
-  "immediately" instead of "fast". `steer_report.py` prints the wheel speed: compare with this table.
+- F12's lead overshoots a power steering that answers this quickly to small corrections; F13 didn't, and asked for the ramp
+  "immediately" instead of "fast".
+
+**What it really does** (Dec 30, late evening, 6.6 minutes on F13 with everything recorded, compared with two drives before):
+
+- "Immediately" changes nothing: more than 20 deg behind, the wheel turns at 7 / 8 / 6 deg/s (half the time) at 8 - 12 / 12 - 17 / 17 - 25 mph.
+- The power steering has a target of its own that creeps toward the command at 7 - 11 deg/s, however far away the command is, and the
+  wheel follows that target. It goes on creeping while the driver turns the wheel himself; after he lets go the wheel first goes to
+  that old target. How far the wheel was from three guesses, 1.5 - 3 s after he let go: that target 9 deg, the command itself 20 deg,
+  a target that starts again at the wheel 35 deg. At one place openpilot asked for 58 deg to the left and the wheel went 17 deg to the right.
+- So a command ahead of what is wanted can't make it quicker. Replayed on the three drives, F13's lead, no lead and twice the lead are
+  the same to within 0.1 deg; only a quicker power steering would help (twice as quick: a third less error).
+- From 17 to 28 mph, hands off, it does what openpilot asks: 0.15 - 0.25 s later, within 1 - 3 deg. On three straight stretches at
+  20 - 24 mph the car moved at most 0.5 ft from side to side.
+- He took the wheel 22 times in 4.7 minutes: about a third his own turns, a quarter tighter than Ford's message can say, a third
+  with the wheel behind what openpilot asked. No right lane line was seen in any of it: town streets with parked cars.
+- F14: no lead, BluePilot's own ramp again, and hardly anything asked while the driver turns.
+- Not tried: the message's other fields together with the curvature (curvature rate, path angle), on an empty lot; slowing down for
+  curves so that 8 deg/s is enough.
 
 ## 9. CAN cheat sheet (HS-CAN2, the comma's bus 0)
 
@@ -255,6 +276,7 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
+| `pack_model.py` | As `pack_steer.py`, with what the driving model saw, the calibration and the settings | No |
 | `read_can.py` | For a computer: reads those files | No |
 | `brakes.py`, `starts.py`, `dash.py` | The parked experiments of section 6. Done, kept for the record | **Yes, parked only** |
 

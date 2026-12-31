@@ -259,7 +259,7 @@ class CarController(CarControllerBase):
     can_sends = []
     frame_inputs = self.bluepilot_inputs.update() if self.bluepilot_inputs is not None else FrameInputs()
     bp_active = self.bp.update(frame_inputs, self.frame)  # BluePilot
-    starview_interceptor.quick_steering(self.bp, self.CP)  # fork
+    starview_interceptor.town_steering(self.bp, self.CP)  # fork
     if self.hands_free_cluster_input is not None:
       self.hands_free_cluster_input.update()
     if not CC.latActive:
