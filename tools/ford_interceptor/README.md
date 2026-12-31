@@ -1,8 +1,8 @@
 # The Police Interceptor on openpilot, from A to Z
 
 A 2020 Ford Police Interceptor Utility, 3.3L hybrid AWD, driven by a comma 3X on branch `ford-interceptor`. It was sold without the
-windshield camera and the cruise radar, with regular cruise only, and with its blind spot modules switched off. This file holds what the code can't show:
-the wiring, the settings changed in the car with their old values, what was measured, and how to build it again. What each patch does
+windshield camera and the cruise radar, with regular cruise only, and with its blind spot modules switched off. This file holds what
+the code can't show: the wiring, the settings changed in the car with their old values, what was measured, and how to build it again. What each patch does
 in the code is in `CLAUDE.md` (F1, F2, ...).
 
 The car's identity is left out on purpose (this repo is public): no VIN, no raw drive logs, no photos.
@@ -15,7 +15,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
-| Blind spot warning | Not yet. The two modules are in the car but switched off ("disabled" on CAN), so openpilot always reads "clear". Section 3 |
+| Blind spot warning | Works in the car since Dec 30, settings only (section 3). Not checked on the comma yet: `blindspot.py` |
 
 Keep on, always: **Alpha Longitudinal** (off: the brakes refuse as soon as the cruise is set) and **Use CAN Ignition Only** (off: the brakes
 hear no camera at the start, refuse, and the cruise button is dead).
@@ -71,10 +71,11 @@ With LDW and LKA on too, `730-02-02` should read `FFFF FFFF 0037` (a civilian Ex
 **Undo gas and brake:** ABS back to 1 - Not Present, BdyCM back to 2 - Cruise Control, Alpha Longitudinal off. The car's own cruise
 should then work as from the factory (not tried). **Undo steering:** `730-02-02` back to `0000 0000 003B`.
 
-**Blind spot, being set up.** The two modules came with the police option "Perimeter Alert" (IPC "Boundary Alert" Enabled, SOD `-15-01`
+**Blind spot.** Works in the car since the evening of Dec 30. The two modules came with the police option "Perimeter Alert" (IPC "Boundary Alert" Enabled, SOD `-15-01`
 `78xx`), blind spot itself off. Changed Dec 30: IPC "Blind Spot Monitoring System" Disabled -> Enabled (the menu entry appears, grey),
-BdyCM "Network Configuration - SODL" and "- SODR" Not Available -> Available (told so; still grey). The IPC then holds U0533:56 and
-U0534:56, "incompatible configuration" of the two modules, and CAN still says disabled: the setting left is their own. Factory lines:
+BdyCM "Network Configuration - SODL" and "- SODR" Not Available -> Available (still grey). The IPC then held U0533:56 and
+U0534:56, "incompatible configuration" of the two modules, and CAN still said disabled; then their own setting, which did it: "BLIS and
+CTA Configuration" to both enabled, or line 01-01 as below (not noted which). Factory lines:
 SODL `7C4-01-01` `3006 03`, SODR `7C6-01-01` `3006 05`; a civilian Explorer with blind spot and cross traffic on has `B400 81` and
 `B400 83`, nearly all the rest is the same (only the VIN lines and `-15-01` differ). FORScan shows `3006` as "BLIS enabled CTA disabled",
 CAN says both are off. openpilot needs nothing more: it reads 0x3A6 / 0x3A7 already, and counts everything but "nothing there" as a car.

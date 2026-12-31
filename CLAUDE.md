@@ -87,14 +87,14 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     corrections were held back above 20 mph: the yaw sensor reads -0.0205 rad/s all the time, and openpilot and the panda
     keep the command within 0.002 of what it says (asked left 89 times, 62 went out right or zero). Galaxy's "Use Pinion
     Yaw Sensor" (upstream's) takes the wheel angle instead: on since that day, better on the road. The two blind spot
-    modules are in the car (Ford's factory data: 0x7C4, 0x7C6, with serial numbers) but switched off; README section 3.
+    modules are in the car (Ford's factory data: 0x7C4, 0x7C6, with serial numbers), switched on in FORScan the same evening; README section 3.
     Dec 30, the first drive with the comma wired in (17 min, no car picked, listening only; wired with comma's Q4 harness,
     its TO CAR plug's CAN0 pair, the developer connector was lost): replayed through this code with the Explorer picked,
     CAN valid in every frame, the panda's Ford checks all good (checksums, counters, quality), and lane messages following
     the wheel all taken by the panda (20111 LMC, none refused). Gear, brake, gas, signals, belt, regular cruise (on, set,
     +, -, resume) read right. The PSCM says lateral control "Unavailable" / "NoModeAvailable" / denied the whole drive -
-    no camera talks to it; to be looked at once openpilot sends. The blind spot messages (0x3A6 / 0x3A7) are there but say
-    "Disabled" and never change: HAS_BSM is set and always reads clear, so don't rely on it for lane changes. The unused
+    no camera talks to it; to be looked at once openpilot sends. The blind spot messages (0x3A6 / 0x3A7) were there but said
+    "Disabled" and never changed, always clear (until they were switched on in FORScan late that day: README section 3). The unused
     CAN1 pair (pink / blue), open-ended, picks up ~19000 interrupts a second: panda fault `interruptRateCan2` a few
     seconds after every start, which blocks engaging and Always On Lateral (`starpilot/aol/panda_faults.py`; upstream
     exempts only some Hondas, a Sonata and a Bolt). Fixed in the wiring - 120 ohm between pink and blue - not by an
