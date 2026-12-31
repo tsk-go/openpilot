@@ -1,4 +1,4 @@
-"""As pack_steer.py, the last 75 minutes, with what the driving model saw, the calibration, the learned values and the settings, and
+"""As pack_steer.py, the last 5 minutes recorded (or as many as given: pack_model.py 30), with what the driving model saw, the calibration, the learned values and the settings, and
 every 0x3D3 with what the wheel did. Saves /data/forddrive/ford-steer.zip. No video, no places, no VIN."""
 
 import sys
@@ -29,7 +29,8 @@ try:
 except Exception as x:
   H["model"] = repr(x)
 S = sorted(glob.glob("/data/media/0/realdata/*--*/rlog.zst"), key=os.path.getmtime)
-S = [p for p in S if os.path.getmtime(p) > os.path.getmtime(S[-1]) - 4500][-50:]
+MIN = int(sys.argv[1]) if len(sys.argv) > 1 else 5
+S = [p for p in S if os.path.getmtime(p) > os.path.getmtime(S[-1]) - 60 * MIN]
 os.makedirs("/data/forddrive", exist_ok=True)
 F = "/data/forddrive/ford-steer.zip"
 Z = zipfile.ZipFile(F, "w", zipfile.ZIP_DEFLATED)
