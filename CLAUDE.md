@@ -200,7 +200,8 @@ F8. The brakes hear a camera from the key on (Dec 30; since the ABS change a cru
     still refused, with U0102:00 (transfer case) failing and U0146:00 (gateway) earlier in that start, and "Unknown
     Vehicle Variant": F9. Confirmed on the car with F9 the same evening: the brakes accept from 4.2 s after the key and
     stay with openpilot running, the car's cruise button works again, the engine computer says "normal" in Park; U0102:00
-    is still there and doesn't matter to them.
+    is still there and doesn't matter to them. Dec 31: they also refuse, from the first start on, while the all-wheel-drive module is silent (0x261 and 0x41C gone, ABS
+    U011D:87 and U0146:00), most likely from a low 12 V battery: not ours to fix, `tools/ford_interceptor/awd.py` shows it (README section 6).
 F9. Our panda is no camera (Dec 30; "Unknown Vehicle Variant" on the comma). `starview_interceptor.detected` knows the
     Interceptor by hearing none of the camera's messages, but until openpilot takes over the relay is closed, the camera's
     side is one wire with the car's (his logs: ~1865 of the car's messages a second on it) and hears F8's 0x186 and 0x187

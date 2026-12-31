@@ -171,6 +171,12 @@ never given made-up radar.
 
 Trouble codes left in the ABS, all harmless so far: U0102:00 (transfer case, still set), U023A:87 and U0146:00 (old).
 
+**The brakes refuse again though the comma sends everything** (Dec 31, every start from 01:35 on). ABS: U011D:87 (all-wheel-drive module), U0146:00 (gateway)
+and U0102:00 all "now", the camera's U023A:87 "old". `changed.py` against the last good minutes: two messages gone, 0x261 and 0x41C, 20 a second each -
+the all-wheel-drive module's (0x261 is `AWD_4x4_Data` in an older Ford list). They were missing on the first drive with the comma too (Dec 30, noon), before anything
+in the ABS was changed. The 12 V battery at the same starts: down to 10.4 - 12.2 V, 12.0 - 13.4 at the good ones; the module had P0562 (voltage low) stored
+the evening before. Most likely it doesn't come up when the battery is low. FORScan has a "Module Reboot" for it.
+
 ## 7. First road test of gas and brake (Dec 30, with F10)
 
 25 minutes, End to End on, set speed 20 - 34 mph, up to 28 mph. openpilot had gas and brake for 826 s in 80 stretches.
@@ -363,6 +369,7 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
+| `awd.py` | Does the all-wheel-drive module talk, the 12 V battery, do the brakes accept | No |
 | `changed.py` | When the brakes began to refuse adaptive cruise, and what is different on the car's CAN since | No |
 | `lane.py` | Why a lane change did or didn't start, last 10 minutes | No |
 | `errors.py` | What went wrong in the last 20 minutes (`errors.py 60`: 60): alerts, CAN, panda, restarts | No |
