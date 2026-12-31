@@ -86,8 +86,8 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     Ford Controller belongs on it (README section 8, `steer_report.py`). Left
     corrections were held back above 20 mph: the yaw sensor reads -0.0205 rad/s all the time, and openpilot and the panda
     keep the command within 0.002 of what it says (asked left 89 times, 62 went out right or zero). Galaxy's "Use Pinion
-    Yaw Sensor" (upstream's) takes the wheel angle instead: on since that day, better on the road. No blind spot sensors
-    in the car (its body computer says so).
+    Yaw Sensor" (upstream's) takes the wheel angle instead: on since that day, better on the road. The two blind spot
+    modules are in the car (Ford's factory data: 0x7C4, 0x7C6, with serial numbers) but switched off; README section 3.
     Dec 30, the first drive with the comma wired in (17 min, no car picked, listening only; wired with comma's Q4 harness,
     its TO CAR plug's CAN0 pair, the developer connector was lost): replayed through this code with the Explorer picked,
     CAN valid in every frame, the panda's Ford checks all good (checksums, counters, quality), and lane messages following
@@ -235,7 +235,7 @@ F11. Everything of the project that isn't code (Dec 30): `tools/ford_interceptor
     the tests on a PC. The scripts are the ones run on the car, only laid out for reading (same program: compared by syntax
     tree), but for `report.py` (all events, and `report.txt`), `start.py` (runs the `check.py` beside it) and the folder they
     save in, made if missing. `read_can.py` is new: signals out of the packed logs. Nothing in openpilot starts any of
-    them. No VIN, logs or photos in the repo. Tests: `test_ford_tools.py` (17).
+    them. No VIN, logs or photos in the repo. Tests: `test_ford_tools.py` (18).
 F12. Steering leads in town, with Ford Controller on BluePilot Curvature (Dec 30; the car hardly followed under 20 mph). Two
     causes in the afternoon's log. (1) BluePilot mixes 0.4 of the model's curvature 0.2 s from now into its command; at these
     speeds that is what the car already does: sent = 0.6 asked + 0.4 wheel (R2 0.97 - 0.99), every correction to 0.6. (2) The

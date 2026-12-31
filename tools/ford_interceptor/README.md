@@ -1,7 +1,7 @@
 # The Police Interceptor on openpilot, from A to Z
 
 A 2020 Ford Police Interceptor Utility, 3.3L hybrid AWD, driven by a comma 3X on branch `ford-interceptor`. It was sold without the
-windshield camera, the cruise radar and the blind spot sensors, with regular cruise only. This file holds what the code can't show:
+windshield camera and the cruise radar, with regular cruise only, and with its blind spot modules switched off. This file holds what the code can't show:
 the wiring, the settings changed in the car with their old values, what was measured, and how to build it again. What each patch does
 in the code is in `CLAUDE.md` (F1, F2, ...).
 
@@ -15,7 +15,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
-| Blind spot warning | None. The car has no sensors, openpilot always reads "clear" |
+| Blind spot warning | Not yet. The two modules are in the car but switched off ("disabled" on CAN), so openpilot always reads "clear". Section 3 |
 
 Keep on, always: **Alpha Longitudinal** (off: the brakes refuse as soon as the cruise is set) and **Use CAN Ignition Only** (off: the brakes
 hear no camera at the start, refuse, and the cruise button is dead).
@@ -29,6 +29,7 @@ hear no camera at the start, refuse, and the cruise button is dead).
 | Engine computer (PCM) | 0x7E0 | `LB5A-14C204-FRB` | Police calibration. Not reachable from the comma's bus |
 | Body computer (BdyCM) | 0x726 | | Not reachable from the comma's bus |
 | Dashboard (IPC) | 0x720 | | Not reachable from the comma's bus |
+| Blind spot, left and right (SODL, SODR) | 0x7C4, 0x7C6 | `LB5T-14D368-CC` / `-DC`, parts `LB5T-14C689-CD` / `-DD` | In the car from the factory; Ford's police option "Perimeter Alert" uses them too |
 | Camera, radar | 0x706, 0x764 | | Not in the car |
 
 ## 2. Wiring
@@ -69,6 +70,11 @@ With LDW and LKA on too, `730-02-02` should read `FFFF FFFF 0037` (a civilian Ex
 
 **Undo gas and brake:** ABS back to 1 - Not Present, BdyCM back to 2 - Cruise Control, Alpha Longitudinal off. The car's own cruise
 should then work as from the factory (not tried). **Undo steering:** `730-02-02` back to `0000 0000 003B`.
+
+**Blind spot, not changed yet.** Factory lines: SODL `7C4-01-01` `3006 03`, SODR `7C6-01-01` `3006 05`; a civilian Explorer with blind spot and
+cross traffic on has `B400 81` and `B400 83`, nearly all the rest is the same (only the VIN lines and `-15-01` differ). The body computer
+lists SODL and SODR as Not Available. To be switched by name in FORScan, module by module, the lines above as a check. openpilot
+needs nothing more: it reads 0x3A6 / 0x3A7 already, and counts everything but "nothing there" as a car. `blindspot.py` shows them live.
 
 BdyCM's choices for Cruise Control: 1 without, 2 regular, 3 adaptive, 4 adaptive Stop&Go, 6 adaptive brake limit 2, 7 adaptive
 Stop&Go brake limit 2, 8 adaptive with ACC to CC toggling, 9 Stop&Go with toggling, 16 = 6 with toggling, 17 = 7 with toggling.
@@ -244,6 +250,7 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `check.py` | Status and trouble codes | Reads codes only |
 | `button.py` | The cruise button | No |
 | `start.py` | A whole start with times | Reads codes only |
+| `blindspot.py` | What the blind spot modules say, live | No |
 | `steer_check.py` | Car picked, panda faults, power steering | No |
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
