@@ -287,9 +287,9 @@ def test_tablet_map_says_whether_the_blinker_is_a_turn(no_turn, expected):
 
 
 @pytest.mark.parametrize('no_turn', [None, False, True])
-def test_without_the_models_forecast_no_turn_whatever_the_tablet_says(no_turn):
-  """Upstream (Dec 23, fce7a8f833): a signalled turn without a route needs the model's own turn forecast. The tablet's
-  map only ever takes a turn away, never adds one the model doesn't see."""
+def test_without_the_models_forecast_or_a_street_no_turn(no_turn):
+  """Upstream (Dec 23, fce7a8f833): a signalled turn without a route needs the model's own turn forecast. Only a street the
+  tablet's map has there stands in for it (street_turn.py, test_street_turn.py)."""
   owner, sm = _guided(forecast=False)
   if no_turn is not None:
     owner.starview_no_turn = no_turn

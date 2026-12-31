@@ -11,6 +11,7 @@ from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT, va
 from openpilot.starpilot.lateral.model_turn_assist import STOP_GUARD_DIST, STOP_HOLD_MAX_SPEED, STOP_HOLD_MIN_DECEL, stopping_distance
 from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
 from openpilot.starpilot.system.starview import stop_first  # fork: a stop before the turn comes first
+from openpilot.starpilot.system.starview import street_turn  # fork: the street map says the blinker is for a turn
 from openpilot.starpilot.system.starview import turn_pullaway  # fork: the route's turn when pulling away
 
 SERVICE = 'starpilotNavigation'
@@ -637,9 +638,11 @@ class TurnIntent:
         self.signal_stop_hold = self.signal_stop_completed = False
       stopping = stop_first.signal(self, sm, now_ns, bool(model_stop or plan.shouldStop))  # fork: patch 138
       turn_pullaway.after_signal_latch(self, cs, now_ns, stopping)  # fork: patch 111
-      if self.signal_stop_hold or stop_ahead or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
-        return current_desire
       if getattr(self, 'starview_no_turn', False):  # fork: StarView's map has no street to turn into there (lanes.py)
+        return current_desire
+      if (street := street_turn.desire(self, sm, stop_ahead)) is not None:  # fork: ... or has one (patch 148)
+        return street
+      if self.signal_stop_hold or stop_ahead or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
       # A signal alone can make the model steer across a straight road. Check the
       # independent forecast after processing stops, even below lane-change speed.

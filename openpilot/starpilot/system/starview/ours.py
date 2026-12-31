@@ -18,7 +18,7 @@ CHANGED = {
   # Steering & Torque
   "TurnAssist": "It can use the full steering force limit you set, not just 1500.",
   # Lane Changes (Automatic Turn Initiation is on Steering & Torque too)
-  "lane_change:automatic_turn_initiation": "It also follows the tablet's blinker, and doesn't turn where the tablet's map shows no street.",
+  "lane_change:automatic_turn_initiation": "It also follows the tablet's blinker. The comma's map (or the tablet's) says whether there is a street to turn into.",
   "lane_change:enabled": "One you confirm on the tablet starts without a nudge, and you can set on the tablet how hard a nudge has to be.",
   "lane_change:auto": "It doesn't start on the tablet's early signal for an exit.",
   # Lane Centering

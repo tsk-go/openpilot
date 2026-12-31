@@ -7,7 +7,8 @@ Upstream's files only call in here, so a sync meets a few hook lines instead of 
   selfdrive/controls/lib/desire_helper.py   `self.starview = LaneInputs()` (no tablet: nothing changes),
                                `self.starview.begin(...)` at the top of update and `self.starview.pre_lane_change(...)`
                                in its preLaneChange step, just before it decides
-  starpilot/navigation/intent.py   TurnIntent.signal_desire: no turn while `starview_no_turn`
+  starpilot/navigation/intent.py   TurnIntent.signal_desire: no turn while `starview_no_turn`, and the turn at once where
+                               the map has the street (street_turn.py)
 
 What the tablet says (starviewd's files in /dev/shm):
   - why it holds the blinker (blinker_signal.py):
@@ -22,12 +23,14 @@ What the tablet says (starviewd's files in /dev/shm):
     "lane" and "exit" are never a turn (neither Turn Signal Guidance's nor the route's) and keep the lane change
     helper's desire.
   - whether its street map has a street to turn into on the blinker's side within 250 ft (blinker_turn.py, patch 38):
-    "no" -> no turn from Turn Signal Guidance (pulling over). No say -> upstream as it is.
+    "no" -> no turn from Turn Signal Guidance (pulling over); "turn" -> the turn, without waiting for the model's own
+    forecast (street_turn.py, patch 148). No say -> the comma's own map (street_turn.CommaMap), else upstream as it is.
   - the nudge strength (nudge.py, patch 10, Toyota): the driver's torque toward that side held NUDGE_HOLD_S instead of
     the car's own steeringPressed. No setting -> the stock rule.
 """
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
+from openpilot.starpilot.system.starview import street_turn
 from openpilot.starpilot.system.starview.blinker_signal import StarViewSignal
 from openpilot.starpilot.system.starview.blinker_turn import BlinkerTurn
 from openpilot.starpilot.system.starview.nudge import NudgeSetting
@@ -112,6 +115,7 @@ class StarViewLanes(LaneInputs):
     self.turn_intent = turn_intent
     self.signal = StarViewSignal()
     self.street = BlinkerTurn()
+    self.comma_map = street_turn.CommaMap()
     self.nudge = NudgeSetting(brand)
 
   def automatic_turns(self) -> bool:
@@ -121,7 +125,15 @@ class StarViewLanes(LaneInputs):
     """Before TurnIntent.select."""
     car_state = sm['carState']
     self.why = self.signal.for_blinker(car_state)
-    self.turn_intent.starview_no_turn = self.why in NOT_A_TURN or self.street.for_blinker(car_state) == "no"
+    word = self.street.for_blinker(car_state)
+    self.turn_intent.starview_no_turn = self.why in NOT_A_TURN or word == "no"
+    street_turn.say(self.turn_intent, car_state, word, self.why in NOT_A_TURN, self._comma_street(sm))
+
+  def _comma_street(self, sm) -> bool:
+    try:
+      return self.comma_map.street(sm['carState'], float(sm['controlsState'].curvature))
+    except Exception:           # the map must never stop the model; no say then
+      return False
 
   def after_turn(self, desire, dh):
     """After TurnIntent.select: a lane change or our lane's exit keeps the lane change helper's desire (TurnIntent

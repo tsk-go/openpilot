@@ -5,8 +5,8 @@ too. StarView's tablet knows the streets: while a blinker is on, its switch ("Re
 our street on its map, it says every half second (starviewd "turn_intent" {side}) whether there is a street to turn into
 on that side within about 250 ft ahead - not a one-way coming at us, not a driveway - or right at the corner while we
 wait: "left" / "right" = yes for that side, "none" = no street there. starviewd writes PATH: "<side> <monotonic>".
-navigation/intent.py then gives the turn only when the tablet says yes (or has no say). Older than MAX_AGE, the switch
-off, or no map: no say - Turn Signal Guidance as upstream. Guidance off in Galaxy: no turn either way.
+navigation/intent.py then gives the turn when the tablet says yes (street_turn.py), never when it says no. Older than
+MAX_AGE, the switch off, or no map: no say - Turn Signal Guidance as upstream. Guidance off in Galaxy: no turn either way.
 """
 import os
 import time
