@@ -42,7 +42,7 @@ def g(k):
 
 
 v = subprocess.run(["git", "-C", "/data/openpilot", "log", "-1", "--format=%h"], capture_output=True, text=True).stdout.strip()
-f = "RAMP_IMMEDIATELY" in open("/data/openpilot/opendbc_repo/opendbc/car/ford/starview_interceptor.py").read()
+f = "MODULE_K2" in open("/data/openpilot/opendbc_repo/opendbc/car/ford/starview_interceptor.py").read()
 out(
   "comma has",
   v,

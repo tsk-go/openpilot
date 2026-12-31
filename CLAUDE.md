@@ -42,7 +42,7 @@ few plain technical words. No places, road names, addresses or people, and never
   panda rebuild: `opendbc/car/toyota/tests/test_starview_eps.py`, `test_starview_ramp.py`, `starview/tests/test_eps_limit.py`,
   `opendbc/safety/tests/test_toyota_starview.py`. And the Ford's: `opendbc/car/ford/tests/test_starview_interceptor.py`,
   `opendbc/safety/tests/test_ford_starview.py`, `test_ford_starview_key.py`, `starview/tests/test_ford_idle.py`,
-  `test_ford_key.py`, `test_ford_tools.py`, `test_ford_quick.py`, `test_ford_lot.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
+  `test_ford_key.py`, `test_ford_tools.py`, `test_ford_quick.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
 - Dec 30: synced with `testing` `77e9b444d`. Its new driving helpers are the Sienna's only, so none acts in the Ford.
 
 # Panda images
@@ -269,16 +269,9 @@ F14. What F12 and F13 were after, without their lead and ramp (Dec 30, from the 
     later instead of 12 - 25 off; replayed on his drives steering the wrong way goes from 4 to 2 % of the time in town. It doesn't make
     the power steering quicker: curves in town stay weak. BluePilot's own release (1.5 s past 45 deg) stays. No panda change. Tests:
     `test_ford_quick.py` (55; with that creeping target).
-F15. An empty lot test: does anything in Ford's steering message turn the wheel faster than the curvature (Dec 30; under 17 mph that is
-    8 deg/s, F14)? `tools/ford_interceptor/steer_test.py` asks, `opendbc/car/ford/starview_steer_test.py` (`SteerTest`, around BluePilot's
-    `step_lateral` and `step_lka`, put in by `town_steering`: no new hook) does it: 2.5 s each, left and right, of the curvature
-    alone, with a path angle of 0.25 rad, with a path offset of 1 m, with both, the path angle alone (0.25; 0.5 as BluePilot's angle mode, with
-    its flag for the panda), "comfortable", and LatCtl_D_Rq 2 / 3. Then the quicker ones again. The order is a file in /dev/shm with
-    the time in it: older than 0.3 s it is none, so without the script running the bytes are the ones of F14. Only at 4.5 - 13.9 mph,
-    openpilot steering with BluePilot Curvature, hands off, wheel within 75 deg, 4 s at most; else that step is over and path angle and
-    offset go back at BluePilot's rates. Panda and its checks unchanged, every message goes through them in the tests; the curvature
-    rate stays 0. The script puts "Pause steering below" to 0 for the test and back. Tests: `starview/tests/test_ford_lot.py` (111: the
-    whole test on a simulated lot too). Not run on the car yet. Goes out again once it is answered.
+F15. An empty lot test, done and taken out again with F17 (Dec 30; `069f75d13` has it): does anything in Ford's steering message turn the
+    wheel faster than the curvature? Yes, the path angle. 2.5 s each at 5 - 14 mph: curvature alone 10.8 deg/s, with a path angle of 0.25
+    rad 24, path angle alone 15, path offset, "comfortable" and LatCtl_D_Rq 2 / 3 next to nothing. README section 8.
 F16. The comma no longer thrown off the car's CAN as openpilot disengages (Dec 30; "CAN Bus Disconnected" for a few seconds, then a new
     drive). Read from the recording: openpilot's cancel button and the car's own are the same message (0x083). Started at the same
     instant they destroy each other, both senders try again together, and after 32 errors the comma's CAN controller on the car's side
@@ -288,4 +281,18 @@ F16. The comma no longer thrown off the car's CAN as openpilot disengages (Dec 3
     mode brought it back. (1) `starview_interceptor.sends` (one line at the end of carcontroller.py's update): nothing to the camera's
     side, and 0x083 only within 30 ms after the car's own, which comes every 100 ms. (2) `ford_starview_idle_tick`: a car side found
     stopped (CCCR.INIT) is started again, 8 times a second, once this car has been heard. Only `panda_h7_can_ignition_only` differs (+ 68 bytes).
-    A real Explorer: unchanged. Tests: `test_starview_interceptor.py` (5 more), `test_ford_idle.py` (4 more). Not seen on the car yet.
+    A real Explorer: unchanged. Tests: `test_starview_interceptor.py` (5 more), `test_ford_idle.py` (4 more). On the car the same evening: 18 minutes
+    without a gap, but only one disengagement in them.
+F17. Town steering by the power steering's own numbers (Dec 30; README section 8). BluePilot's library has them since v0.4: a table of Ford's
+    steering modules read from their calibration, this car's program among them (`L1MC-14D003-AL`, "Explorer 2020-24"). Inside, the power
+    steering keeps copies of the curvature and the path angle it is sent, which creep to new values at 0.003 1/m (8.7 deg of wheel) and 0.1
+    rad a second, and steers for curvature + K2 * path angle (K2 0.0475 in town). Checked against the owner's recordings: the wheel did 0.85 - 1.1
+    of that in 28 minutes at 3 - 28 mph, only its delay fitted. That is F14's "target that creeps", and why path angle by itself (StarPilot
+    Controller, BluePilot Angle: 1.3 * speed * curvature) gets a third of a turn at 11 mph. `TownSteering` now does what BluePilot's newer
+    "Database Tuning" does: the curvature as before, and what the power steering's copy of it still lacks, or has too much, as a path angle
+    (at most 0.25 rad, the panda's limit beside a curvature; at 0.1 rad a second; for turns of up to 3 m/s2; nothing added while the driver holds
+    the wheel). While the driver turns the car himself (F14's rule) it isn't asked to steer at all, which empties both copies at once, instead
+    of 5 deg. Up to 30 mph, gone by 40, from there BluePilot's bytes. Simulated with those numbers: 40 deg of wheel after 2 s instead of 5 - 6,
+    90 deg possible instead of 58, back to straight in 2.5 s; from 20 mph on the way back starts 0.5 s later (the panda's band around the
+    measured curvature). The library itself stays at v0.2.1: taking the new one means its panda safety too, and its start bits don't fit
+    StarPilot's. No panda change. Tests: `test_ford_quick.py` (105, on a power steering with those numbers). Not driven yet.

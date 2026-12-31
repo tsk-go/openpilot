@@ -16,17 +16,16 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
   - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
   - nothing is sent to the empty camera side, and openpilot's buttons keep clear of the car's (sends, patch F16)
-  - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14)
+  - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14, F17)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
 import math
-from types import SimpleNamespace
 
 import numpy as np
 
+from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from opendbc.car import structs
-from opendbc.car.ford import starview_steer_test
 from opendbc.car.ford.discovery import normal_bus0_queries
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import CAR, FordSafetyFlags
@@ -42,15 +41,24 @@ ENGINE_PROOF_MESSAGES = 10  # 1 s at 10 Hz
 ENGINE_LOST_MESSAGES = 50  # 5 s
 BRAKES_REFUSING_FRAMES = 25  # 0.25 s
 
-# TownSteering, "BluePilot Curvature" in town, from the owner's Dec 30 drives. The power steering has a target of its own that creeps
-# toward the command at 7 - 11 deg of wheel a second under 20 mph, whatever is asked, and goes on creeping while the driver turns:
-# after he lets go it steers to that old target first. A command ahead of what is wanted or the ramp "immediately" (patches F12, F13)
-# don't make it quicker, so there are none
-TOWN_SPEEDS = (30. * 0.44704, 40. * 0.44704)  # m/s: nothing of the model's mixed in up to 30 mph, all of it from 40
+# TownSteering, "BluePilot Curvature" in town. What this car's power steering does inside (its program is L1MC-14D003-AL), from
+# BluePilot's table of Ford's steering modules (BluePilotDev/bluepilot-lateral v0.6.0, core/module_tables.py, "Explorer 2020-24", MIT):
+# it keeps its own copy of the curvature and of the path angle it is sent, each creeping to the new value at a rate of its own, drops both
+# as soon as it isn't asked to steer, and steers for curvature + K2 * path angle, K2 going by how far ahead it looks. True for this car:
+# the wheel did 0.85 - 1.1 of that in 28 minutes of the owner's drives, and 0.32 - 0.40 of the curvature sent by itself under 22 mph
+CALL = .05  # s
+MODULE_CURVATURE_STEP = .003 * CALL  # 1/m a call: 8.7 deg of wheel a second (2912 deg per 1/m)
+MODULE_ANGLE_STEP = .1 * CALL  # rad a call: another 13.8 deg a second at the K2 of town speeds
+MODULE_DISTANCES = (70., 80., 100., 150.)  # m
+MODULE_K2 = (.0571, .05, .04, .0266)  # 1/m per rad
+MODULE_LOOKS = (85., 140.)  # m: never nearer, never further
+MODULE_TIMES, MODULE_TIME_PER_CURVATURE, MODULE_TIME_STEP = (3., 5.), 40., .2 * CALL  # s ahead: shorter in a curve, back at 0.2 s a second
+ANGLE_MOST = .25  # rad: the panda's limit for it beside a curvature, 35 deg of wheel
+LATERAL_ACCEL = 3.  # m/s^2: no more of a turn than this is asked for (comma's own limit)
+TOWN_SPEEDS = (30. * 0.44704, 40. * 0.44704)  # m/s: ours up to 30 mph, from 40 on BluePilot's alone (and the model's part mixed in)
 DRIVER_TURN_SPEED = 25. * 0.44704  # m/s: under it, while the driver turns the car himself,
 DRIVER_TURN_ANGLE = 30.  # deg: the wheel this far round
-DRIVER_TURN_CALLS = 6  # 0.3 s at 20 Hz of him holding it
-DRIVER_TURN_CURVATURE = 5. / 2912.  # 1/m: no more than 5 deg of wheel is asked for (2912 deg per 1/m), so its target waits near straight
+DRIVER_TURN_CALLS = 6  # 0.3 s at 20 Hz of him holding it: not asked to steer at all until he lets go
 
 STEERING_DATA = 0x83  # the steering wheel's buttons: the car's own, ten times a second, and openpilot's cancel and resume
 BUTTONS_AFTER = 30_000_000  # ns: ours only this long after the car's, which is next heard 90 - 110 ms after it
@@ -197,37 +205,66 @@ def sends(CP, CAN, car_state, can_sends, now_nanos: int) -> list:
   return [msg for msg in can_sends if msg[2] != CAN.camera and (msg[0] != STEERING_DATA or 0 <= since <= BUTTONS_AFTER)]
 
 
-class TownSteering:
-  """Stands in for the BluePilot curvature strategy's update: the same strategy, for a power steering this slow (patches F12 - F14).
+def toward(value: float, target: float, step: float) -> float:
+  return min(max(target, value - step), value + step)
 
-  - none of the model's "what the car does in 0.2 s" mixed into the command up to 30 mph: it took every correction to 0.6
-  - while the driver turns the car himself hardly anything is asked for, so the power steering's own slow target isn't far off to one
-    side when he lets go
+
+class TownSteering:
+  """Around the BluePilot curvature strategy, for a power steering this slow (patches F12 - F14, F17).
+
+  - the curvature as before, and none of the model's "what the car does in 0.2 s" mixed into it up to 30 mph: it took every correction to 0.6
+  - what the power steering's own copy of the curvature still lacks (or has too much) of what is wanted, as a path angle, in its own K2:
+    what BluePilot's firmware control does since v0.4 (core/carcontroller_ext.py _path), here inside the limits of the panda this library has
+  - while the driver turns the car himself it isn't asked to steer, so nothing old is left in it when he lets go
   Everything after it is BluePilot's own: 0.02 1/m, its rate limits, the band around the measured curvature from 20 mph, its own
   hand-back to a turning driver (1.5 s past 45 deg); and the panda's checks are what they were."""
 
-  def __init__(self, curv):
-    self.curv = curv
-    self.inner = curv.update
-    self.blends = curv.pc_blend_ratio_low_C, curv.pc_blend_ratio_high_C
+  def __init__(self, bp):
+    self.bp, self.curv = bp, bp.curv
+    self.inner, self.lateral = bp.curv.update, bp.step_lateral
+    self.blends = self.curv.pc_blend_ratio_low_C, self.curv.pc_blend_ratio_high_C
     self.held = 0
     self.driver_turns = False
+    self.curvature = self.angle = self.time = 0.  # the power steering's copies, and how far ahead it looks, s
+
+  def step_lateral(self, CC, CS, actuators, apply_curvature_last):
+    self.held = self.held + 1 if CS.out.steeringPressed else 0
+    self.driver_turns = CS.out.vEgoRaw < DRIVER_TURN_SPEED and self.held > 0 and (
+      self.driver_turns or (self.held >= DRIVER_TURN_CALLS and abs(CS.out.steeringAngleDeg) > DRIVER_TURN_ANGLE))
+    ours = self.curv.primary_lateral_control == PrimaryLateralControl.curvature
+    if not (CC.latActive and self.driver_turns and ours):
+      return self.lateral(CC, CS, actuators, apply_curvature_last)
+    done = self.lateral(structs.CarControl.new_message(latActive=False), CS, actuators, apply_curvature_last)
+    self.bp.lateral_active = True  # StarPilot's: openpilot is steering, what it shows stays
+    return done
+
+  def gain(self, v_ego: float) -> float:
+    self.time = min(self.time + MODULE_TIME_STEP, max(MODULE_TIMES[1] - MODULE_TIME_PER_CURVATURE * abs(self.curvature), MODULE_TIMES[0]))
+    return float(np.interp(np.clip(.28 * v_ego * 3.6 * self.time, *MODULE_LOOKS), MODULE_DISTANCES, MODULE_K2))
 
   def update(self, CC, CS, actuators, apply_curvature_last, CP):
-    v_ego, wanted = CS.out.vEgoRaw, actuators.curvature
-    blend = float(np.interp(v_ego, TOWN_SPEEDS, (0., 1.)))
-    self.curv.pc_blend_ratio_low_C, self.curv.pc_blend_ratio_high_C = (blend * was for was in self.blends)
-    self.held = self.held + 1 if CS.out.steeringPressed else 0
-    self.driver_turns = v_ego < DRIVER_TURN_SPEED and self.held > 0 and (
-      self.driver_turns or (self.held >= DRIVER_TURN_CALLS and abs(CS.out.steeringAngleDeg) > DRIVER_TURN_ANGLE))
-    if self.driver_turns:
-      wanted = float(np.clip(wanted, -DRIVER_TURN_CURVATURE, DRIVER_TURN_CURVATURE))
-    return self.inner(CC, CS, SimpleNamespace(curvature=wanted), apply_curvature_last, CP)
+    v_ego = CS.out.vEgoRaw
+    town = float(np.interp(v_ego, TOWN_SPEEDS, (1., 0.)))
+    self.curv.pc_blend_ratio_low_C, self.curv.pc_blend_ratio_high_C = ((1. - town) * was for was in self.blends)
+    result = self.inner(CC, CS, actuators, apply_curvature_last, CP)
+    if not CC.latActive:
+      self.curvature = self.angle = 0.
+      self.gain(v_ego)
+      return result
+    self.curvature = toward(self.curvature, result.apply_curvature, MODULE_CURVATURE_STEP)
+    gain = self.gain(v_ego)
+    most = LATERAL_ACCEL / max(v_ego, 1.) ** 2
+    wanted = 0. if self.curv.reset_steering_last else float(np.clip(actuators.curvature, -most, most))
+    # two parts: what takes back what its copy of the curvature still has, and what adds to it. That one not while the driver holds the wheel:
+    # it gives way to him then and would do it all when he lets go
+    back, adds = -self.curvature / gain, 0. if CS.out.steeringPressed else ANGLE_MOST
+    angle = float(np.clip((wanted - self.curvature) / gain, min(back, 0.) - adds, max(back, 0.) + adds))
+    self.angle = toward(self.angle, town * float(np.clip(angle, -ANGLE_MOST, ANGLE_MOST)), MODULE_ANGLE_STEP)
+    return result._replace(path_angle=(1. - town) * result.path_angle + self.angle)
 
 
 def town_steering(bp, CP) -> None:
   """In the Ford CarController, every frame before the steering: StarPilot puts its own BluePilot object in after the start."""
-  if selected(CP):
-    if not isinstance(getattr(bp.curv.update, "__self__", None), TownSteering):
-      bp.curv.update = TownSteering(bp.curv).update
-    starview_steer_test.install(bp)
+  if selected(CP) and not isinstance(getattr(bp.curv.update, "__self__", None), TownSteering):
+    ours = TownSteering(bp)
+    bp.curv.update, bp.step_lateral = ours.update, ours.step_lateral

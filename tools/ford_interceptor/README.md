@@ -11,7 +11,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 
 | | |
 |---|---|
-| Steering | Works, no minimum speed. Good on open road from ~17 mph, with Ford Controller on **BluePilot Curvature**. In town weak, and that is the power steering's own limit: it turns the wheel at 7 - 11 deg/s only (section 8). No tight turns |
+| Steering | Works, no minimum speed. Good on open road from ~17 mph, with Ford Controller on **BluePilot Curvature**. In town it was weak: the power steering follows the curvature at 9 deg of wheel a second only. Since F17 the path angle does the rest (22 deg/s, up to ~90 deg of wheel), not driven yet (section 8). Corners at an intersection stay the driver's |
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
@@ -244,11 +244,48 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
 - He took the wheel 22 times in 4.7 minutes: about a third his own turns, a quarter tighter than Ford's message can say, a third
   with the wheel behind what openpilot asked. No right lane line was seen in any of it: town streets with parked cars.
 - F14: no lead, BluePilot's own ramp again, and hardly anything asked while the driver turns.
-- Being tried: the message's other fields, on an empty lot (F15, `steer_test.py`): path angle and path offset beside the curvature, the
-  path angle alone, "comfortable", a lane keeping push. The curvature rate isn't: the panda's safety only takes 0 there, as BluePilot
-  has it, and that isn't opened for a test. In the afternoon the path angle alone turned the wheel faster the larger it was: 0.2 - 0.35
-  rad half the time at 7 deg/s, 1 in 10 over 20, 28 at most. The curvature hardly ever passes 11.
-- Not tried: slowing down for curves so that 8 deg/s is enough.
+- Not tried: slowing down for curves so that the wheel gets there.
+
+**The empty lot** (Dec 30, F15: 22 steps of 2.5 s at 5 - 14 mph, hands off, left and right; the script is in `069f75d13`):
+
+| Asked for | Wheel, deg/s | Turned in 2.5 s |
+|---|---|---|
+| Curvature 0.02 1/m alone (as until then) | 10.8 | 17 deg |
+| with a path angle of 0.25 rad | 23.9 | 40 |
+| with a path offset of 1 m | 13.2 | 20 |
+| with both | 25.1 | 49 |
+| Path angle 0.25 rad alone | 15.1 | 28 |
+| Path angle 0.5 rad alone (BluePilot's angle mode) | 29.2 | 49 |
+| "Comfortable" / LatCtl_D_Rq 2 and 3 | 11.2 / 12.1 | 18 / 23 |
+
+**What the power steering does inside.** BluePilot's library has a table of Ford's steering modules, read from their own calibration
+(github.com/BluePilotDev/bluepilot-lateral, v0.6.0, `core/module_tables.py`), and this car's is in it: program `L1MC-14D003-AL`, "Explorer 2020-24".
+
+- It has its own copies of the two signals. The copy of the curvature creeps to what is sent at 0.003 1/m a second, 8.7 deg of wheel; the
+  copy of the path angle at 0.1 rad a second. Not asked to steer (LatCtl_D_Rq 0): both are zero at once.
+- It steers for curvature + K2 * path angle. K2 goes by how far ahead it looks, 85 - 140 m: 0.0475 up to ~38 mph. So 0.25 rad is 35 deg of wheel, 13.8 deg/s.
+- Put next to the owner's drives (28 minutes hands off, only the delay fitted): the wheel does this much of that sum, 0.1 - 0.2 s later:
+
+| mph | of the sum | of the curvature sent alone |
+|---|---|---|
+| 3 - 8 | 0.94 | 0.34 |
+| 8 - 12 | 0.96 | 0.37 |
+| 12 - 17 | 0.85 | 0.32 |
+| 17 - 22 | 0.99 | 0.40 |
+| 22 - 28 | 1.11 | 1.08 |
+
+- Not explained: 0.5 rad alone on the lot turned the wheel twice as quickly as this says. F17 stays at 0.25, where it fits.
+- It also explains the table at the top: path angle by itself (StarPilot Controller, BluePilot Angle) sends 1.3 * speed * curvature, which
+  times 0.0475 is a third of the turn at 11 mph and all of it from 36.
+- F17 sends the curvature as before and the path angle for what its copy still lacks. Simulated, 40 deg of wheel asked for:
+
+| after | 1 s | 1.5 s | 2 s | 3 s | 5 s |
+|---|---|---|---|---|---|
+| Before | 6 deg | 10 | 14 | 23 | 39 |
+| F17 | 15 | 26 | 37 | 41 | 41 |
+
+- BluePilot's own version of this ("Database Tuning", on by default there) comes with its own panda safety. StarPilot has v0.2.1 without it.
+  Once StarPilot takes a newer one, F17 can go.
 
 ## 9. CAN cheat sheet (HS-CAN2, the comma's bus 0)
 
@@ -279,7 +316,6 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `button.py` | The cruise button | No |
 | `start.py` | A whole start with times | Reads codes only |
 | `blindspot.py` | What the blind spot modules say, live | No |
-| `steer_test.py` | Empty lot: which part of Ford's steering message turns the wheel fastest (F15) | Through openpilot |
 | `steer_check.py` | Car picked, panda faults, power steering | No |
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
