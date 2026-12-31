@@ -1,8 +1,9 @@
 # The Ford branch
 
 `ford-interceptor`: StarPilot for a 2020 Ford Police Interceptor Utility 3.3L hybrid with a comma 3X. This file holds the
-Ford's notes only. StarView's and the Toyota's notes and rules are in `testing`'s CLAUDE.md, and their code is changed there,
-never here.
+Ford's notes only. The wiring, the settings changed in the car with their old values, the measurements and how to build it
+again: `tools/ford_interceptor/README.md`, the scripts used on the car beside it; new results go there too. StarView's and
+the Toyota's notes and rules are in `testing`'s CLAUDE.md, and their code is changed there, never here.
 
 # Commits
 
@@ -41,7 +42,7 @@ few plain technical words. No places, road names, addresses or people, and never
   panda rebuild: `opendbc/car/toyota/tests/test_starview_eps.py`, `test_starview_ramp.py`, `starview/tests/test_eps_limit.py`,
   `opendbc/safety/tests/test_toyota_starview.py`. And the Ford's: `opendbc/car/ford/tests/test_starview_interceptor.py`,
   `opendbc/safety/tests/test_ford_starview.py`, `test_ford_starview_key.py`, `starview/tests/test_ford_idle.py`,
-  `test_ford_key.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
+  `test_ford_key.py`, `test_ford_tools.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
 - Dec 30: synced with `testing` `77e9b444d`. Its new driving helpers are the Sienna's only, so none acts in the Ford.
 
 # Panda images
@@ -61,8 +62,8 @@ Size against `testing`'s images: + 112 bytes (F4) / + 204 (H7 and paired) for F5
 
 # What this branch adds
 
-Started Dec 25 from `testing` `9760c1e5`. Paths are under `openpilot/` or `opendbc_repo/`. Scripts used on the car are in
-`/data/forddrive/` on the comma.
+Started Dec 25 from `testing` `9760c1e5`. Paths are under `openpilot/` or `opendbc_repo/`. Scripts used on the car:
+`tools/ford_interceptor/` (what they save, and older copies of them: `/data/forddrive/` on the comma).
 
 F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 25). The owner's 2020 3.3L hybrid has the
     Explorer's own power steering and ABS software (`L1MC-14D003-AL`, `L1MC-2D053-BJ`, both in upstream's Explorer list);
@@ -193,8 +194,7 @@ F8. The brakes hear a camera from the key on (Dec 30; since the ABS change a cru
     0x186): leave it on. Hooks: can_common.h (the include), fdcan.h `can_rx`, can_comms.h (two lines), main.c
     `tick_handler`. The `ours.py` note says it. Replayed: his recorded start gets the first ones 20 ms after the key (140
     ms with the panda silent). Tests: `starview/tests/test_ford_idle.py` (32, compiles the header with the panda faked).
-    Whether 0x451 is needed was not tried apart. Next: the engine computer (7E0-03-04), then the first tests of gas and
-    brake. First run on the car the same evening: the ABS's camera code U023A:87 "not failed this start", but the brakes
+    Whether 0x451 is needed was not tried apart. First run on the car the same evening: the ABS's camera code U023A:87 "not failed this start", but the brakes
     still refused, with U0102:00 (transfer case) failing and U0146:00 (gateway) earlier in that start, and "Unknown
     Vehicle Variant": F9. Confirmed on the car with F9 the same evening: the brakes accept from 4.2 s after the key and
     stay with openpilot running, the car's cruise button works again, the engine computer says "normal" in Park; U0102:00
@@ -223,4 +223,14 @@ F10. The dashboard hears "adaptive" (Dec 30; the brakes accepted, but the dashbo
     the gateway's, none a radar's (it talks to the camera on a wire of its own), so there is nothing to send for it, and
     openpilot is never given made-up radar. Tests: `test_ford_idle.py` (2 more), `test_starview_interceptor.py` (3 more),
     the discovery test. Confirmed on the car Dec 30, parked: the dashboard says adaptive, openpilot's gas and brake are
-    unlocked. Next: the first test of them on the road.
+    unlocked. First road test the same evening, 25 minutes, up to 28 mph, End to End on: openpilot had gas and brake for
+    826 s, 14 rolling stops to 0, held up to 36 s, off again by itself 4 times. Above 10 mph the car does what is asked
+    within 0.1 m/s2 or so, 0.3 - 0.4 s later; under it the brakes give 0.1 - 0.3 more, the gas as much less; the hardest
+    end of a stop was -2.87 for an asked -2.0. To look at: it often stops 8 - 16 m behind the car ahead, and the driver
+    gave gas often (`report.txt` of `report.py` says when).
+F11. Everything of the project that isn't code (Dec 30): `tools/ford_interceptor/`. README.md: wiring, as-built values before
+    and after, settings, how to build it again, how each piece was found, the first road test, a CAN cheat sheet, how to run
+    the tests on a PC. The scripts are the ones run on the car, only laid out for reading (same program: compared by syntax
+    tree), but for `report.py` (all events, and `report.txt`), `start.py` (runs the `check.py` beside it) and the folder they
+    save in, made if missing. `read_can.py` is new: signals out of the packed logs. Nothing in openpilot starts any of
+    them. No VIN, logs or photos in the repo. Tests: `test_ford_tools.py` (16).

@@ -1,0 +1,236 @@
+# The Police Interceptor on openpilot, from A to Z
+
+A 2020 Ford Police Interceptor Utility, 3.3L hybrid AWD, driven by a comma 3X on branch `ford-interceptor`. It was sold without the
+windshield camera, the cruise radar and the blind spot sensors, with regular cruise only. This file holds what the code can't show:
+the wiring, the settings changed in the car with their old values, what was measured, and how to build it again. What each patch does
+in the code is in `CLAUDE.md` (F1, F2, ...).
+
+The car's identity is left out on purpose (this repo is public): no VIN, no raw drive logs, no photos.
+
+## Where it stands (Dec 30, 2026)
+
+| | |
+|---|---|
+| Steering | Works, no minimum speed. Weak under ~20 mph |
+| Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
+| Car's own cruise button | Works |
+| Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
+| Blind spot warning | None. The car has no sensors, openpilot always reads "clear" |
+
+Keep on, always: **Alpha Longitudinal** (off: the brakes refuse as soon as the cruise is set) and **Use CAN Ignition Only** (off: the brakes
+hear no camera at the start, refuse, and the cruise button is dead).
+
+## 1. The car
+
+| Module | Address | Software | Note |
+|---|---|---|---|
+| Power steering (PSCM) | 0x730 | `L1MC-14D003-AL`, calibration `L1MC-14D004-BL`, part `L1MC-3F964-BL` | In upstream's Explorer list |
+| Brakes (ABS) | 0x760 | `L1MC-2D053-BJ`, part `L1MC-2C219-CD`, calibration level `L1MC-2C219-CH` | In upstream's Explorer list. Police brakes, column shifter |
+| Engine computer (PCM) | 0x7E0 | `LB5A-14C204-FRB` | Police calibration. Not reachable from the comma's bus |
+| Body computer (BdyCM) | 0x726 | | Not reachable from the comma's bus |
+| Dashboard (IPC) | 0x720 | | Not reachable from the comma's bus |
+| Camera, radar | 0x706, 0x764 | | Not in the car |
+
+## 2. Wiring
+
+comma's Ford Q4 harness, cut at the **TO CAR** plug (the big one with metal pins inside), four wires. comma's drawing:
+`harness/v3/Ford_Q4_Harness.pdf` in `commaai/hardware`.
+
+| Wire | TO CAR pin | Harness box pin | Goes to |
+|---|---|---|---|
+| Orange, CAN0 high | 8 | 4 | Gateway connector C2431 pin 18 (green / orange wire), HS-CAN2 |
+| Green, CAN0 low | 7 | 6 | Gateway connector C2431 pin 17 (gray / blue wire), HS-CAN2 |
+| Black, ground | 9 | 1 | Bare metal |
+| Brown, ignition | 11 | 2 | **Steady 12 V**, so the comma has to tell from CAN that the car is off (F7) |
+
+- Tap the gateway wires, don't cut them. The brakes and airbags are on this bus too: battery off first, then measure between orange
+  and green: about 60 ohm.
+- The TO MODULE plug has the same colors and is the wrong side. Nothing is plugged in there.
+- **Pink and blue (CAN1) need 120 ohm across them** (brown, red, brown, gold). Left open they pick up noise, ~19000 interrupts a
+  second, over the panda's 16000: a fault that keeps openpilot from engaging. Both pinks are one wire inside the box, both blues
+  too, so one resistor does it: pins 20 and 19 of either big plug.
+- Every other loose wire taped by itself. The other brown has 12 V on it.
+- The normal wiring for brown is fuse 36 (on with the ignition), through a fuse tap. Not needed since F7.
+
+## 3. Settings changed in the car (FORScan)
+
+One at a time, by name where FORScan has a name. Never copy a whole module from another car.
+
+| Module | Setting | As found | Now | Why |
+|---|---|---|---|---|
+| PSCM | Lane Centering, Traffic Jam Assist: line `730-02-02` | `0000 0000 003B` | `0000 FFFF 0039` | openpilot stays in dashcam mode without it |
+| PSCM | Lane Departure Warning, Lane Keep Assist (the first `0000` of that line) | Disabled | Enabled | Until then the PSCM denied lane control (`LaActDeny` 1) |
+| ABS | Adaptive Cruise Control | 1 - Not Present | 2 - Present | The brakes said "adaptive cruise braking disabled" |
+| BdyCM | Cruise Control | 2 - Cruise Control | 4 - Adaptive Cruise control, Stop&Go | The ABS set U2101:00: its setting has to match the body computer's |
+| IPC | Adaptive Cruise Control, and its Menu | Disabled | On, by what the dashboard shows and says on CAN | The cruise menu, "adaptive" on CAN |
+| PCM | Line `7E0-03-04` | `0001 0000 00EF` | Not read back | Leave it. The engine computer says adaptive cruise is "normal" |
+
+With LDW and LKA on too, `730-02-02` should read `FFFF FFFF 0037` (a civilian Explorer hybrid has exactly that). Not read back.
+
+**Undo gas and brake:** ABS back to 1 - Not Present, BdyCM back to 2 - Cruise Control, Alpha Longitudinal off. The car's own cruise
+should then work as from the factory (not tried). **Undo steering:** `730-02-02` back to `0000 0000 003B`.
+
+BdyCM's choices for Cruise Control: 1 without, 2 regular, 3 adaptive, 4 adaptive Stop&Go, 6 adaptive brake limit 2, 7 adaptive
+Stop&Go brake limit 2, 8 adaptive with ACC to CC toggling, 9 Stop&Go with toggling, 16 = 6 with toggling, 17 = 7 with toggling.
+
+<details><summary>As-built lines before any change</summary>
+
+The first ABS block is the VIN and is left out. Ford's own factory file is not a valid backup for this ABS: its software was updated
+since, and three lines differ.
+
+```
+PSCM  730-01-01 FF00 0000 023A   730-01-02 0002 FF00 003B   730-01-03 0000 0000 003B   730-01-04 0000 0000 003C   730-01-05 0000 0000 3D
+      730-02-01 FFFF FF00 FF36   730-02-02 0000 0000 003B   730-02-03 0000 0000 003C   730-02-04 0000 0000 003D   730-02-05 0000 0000 3E
+      730-03-01 FF00 FF01 003A   730-03-02 00FF 0000 003B   730-03-03 0000 0000 003D   730-03-04 0000 0000 003E   730-03-05 0000 0000 3F
+ABS   760-02-01 0403 0201 0377   760-02-02 0101 0502 0175
+      760-03-01 0001 0101 016F   760-03-02 0101 0001 006F   760-03-03 0102 0101 0173   760-03-04 0101 0070
+      760-04-01 0102 0102 0072   760-04-02 0100 0100 006F   760-04-03 0000 0021 6BFA   760-04-04 0000 0000 006F
+PCM   7E0-02-01 00FE 00FE 6F55   7E0-02-02 0122 0010 001E   7E0-02-03 to -06 0000 0000   7E0-02-07 0000 F0
+      7E0-03-01 3000 0000 011C   7E0-03-02 0111 45AE DDCE   7E0-03-03 0004 0100 00F2   7E0-03-04 0001 0000 00EF
+      7E0-03-05 0000 0000 00EF   7E0-03-06 0000 0000 00F0   7E0-03-07 0000 F1
+      7E0-05-01 0100 0101 4A3A   7E0-05-02 42D7 495E 00AE   7E0-05-03 0003 9600 0088   7E0-05-04 3EDD 0A72 D55C   7E0-05-05 2800 0000 19
+```
+
+In Ford's factory files the PCM's 7E0-0N is called 7E0-16(N-1). The cruise line of the body computer there, `726-16-01`:
+`C110 4188 20FE` here, `C110 4190 6046` on a civilian Explorer hybrid with adaptive cruise (whose PCM line is `0002`).
+
+</details>
+
+## 4. Settings on the comma
+
+| Setting | Value |
+|---|---|
+| Settings > Vehicle Settings > Vehicle selection | Ford > Ford Explorer Mk6 (by hand: there is no camera to recognise it by) |
+| Always On Lateral | On |
+| Alpha Longitudinal | **On** |
+| Use CAN Ignition Only | **On**, then restart the comma (it picks the panda's image) |
+| Use Pinion Yaw Sensor (Galaxy, BluePilot Controller Options) | On. The car's yaw sensor is off by -0.0205 rad/s all the time |
+| End to End | On in the first gas and brake test |
+
+The dashboard's own Normal / Adaptive menu always goes back to Adaptive by itself. That is F10.
+
+## 5. From nothing to driving
+
+1. FORScan: save every module first. Then the PSCM lines of section 3. Clear the codes, turn the key off and on, read them back.
+2. Wire it as in section 2, with the resistor.
+3. FORScan: ABS, body computer, dashboard, one at a time, the key off and on in between.
+4. Install `tsk-go/ford-interceptor` on the comma (`installer.comma.ai/tsk-go/ford-interceptor`).
+5. Settings > System > Force Drive State > Offroad, then section 4. Restart the comma. It goes back to Auto by itself.
+6. Car off, count to 20, car on, in Park. After 20 seconds, on the comma:
+   `python3 /data/openpilot/tools/ford_interceptor/lock.py`
+   Wanted: 1 yes, 2 yes, 3 no, 4 normal, 5 adaptive, 8 open.
+7. First drive on an empty road, foot over the brake.
+
+If it doesn't come out right:
+
+| What you see | Most likely |
+|---|---|
+| Unknown Vehicle Variant | The car wasn't picked, or something answers as a camera (F9) |
+| Cruise fault at every start, cruise button dead | The brakes hear no camera: Use CAN Ignition Only off, or the comma not restarted since (F8) |
+| "Adaptive Cruise Disabled" | The lock of F6. `lock.py` says which condition |
+| Dashboard menu greyed out, "regular" | No 0x18A from the panda (F10) |
+| A panda fault a few seconds after the start | The resistor on pink and blue (`steer_check.py`) |
+| The comma never goes offroad | Use CAN Ignition Only off (F7) |
+
+## 6. How the pieces were found (Dec 30)
+
+| Measured | Result | Patch |
+|---|---|---|
+| First drive, listening only, 17 min | All messages the Explorer port needs but the shifter's. Gear is in 0x176 | F4 |
+| First start with the Explorer picked | 0 lane messages out: the empty camera side fills the panda's queue | F5 |
+| Lane control denied by the PSCM | Gone with LDW and LKA enabled | |
+| ABS set to adaptive cruise | Brakes ready but refusing, cruise "denied", code U2101:00 | F6 |
+| Body computer set to Stop&Go | U2101 and three more codes gone, U023A:87 (no camera) left, still refusing | |
+| `brakes.py`, `starts.py` | The brakes decide in the first 3.4 s after the key. All three of 0x186, 0x187, 0x451 there by then: accept at 4.3 s. 0x186 alone: refuse until the next start. Later in the start: too late. A pause of 0.6 s is fine, of 1 s they refuse, and come back 1 s after | F8 |
+| Same start with F8 | Unknown Vehicle Variant: openpilot heard our own panda as a camera | F9 |
+| `start.py` | Panda sends 0.02 s after the key, brakes accept at 4.2 s, engine computer "normal" at 6.2 s, openpilot takes over at 10.2 s without a gap | |
+| `lock.py` | All ready but the dashboard, which says "regular" | |
+| `dash.py` | The dashboard follows bit 36 of 0x18A within 0.2 s: 1 adaptive, 0 regular. None at all: menu greyed out, adaptive denied | F10 |
+| `lock.py` | Everything ready, gas and brake open | |
+
+**No radar needed.** Compared with recordings of five Ford models that have one: every message on the car's bus that this car lacks comes
+from the camera or the gateway, none from a radar (it talks to the camera on a wire of its own). Nothing waits for it. openpilot is
+never given made-up radar.
+
+**The missing gateway message** 0x40A (its configuration broadcast) was never sent by this car, before the changes either.
+
+Trouble codes left in the ABS, all harmless so far: U0102:00 (transfer case, still set), U023A:87 and U0146:00 (old).
+
+## 7. First road test of gas and brake (Dec 30, with F10)
+
+25 minutes, End to End on, set speed 20 - 34 mph, up to 28 mph. openpilot had gas and brake for 826 s in 80 stretches.
+
+| Asked (m/s2), 10 - 30 mph | Got 0.5 s later |
+|---|---|
+| +1.49 | +1.35 |
+| +0.98 | +0.87 |
+| +0.60 | +0.52 |
+| -0.40 | -0.41 |
+| -0.59 | -0.66 |
+| -0.85 | -0.89 |
+| -1.14 | -1.08 |
+
+- The brakes come on within 0.1 s of the request. The car follows best with 0.3 - 0.4 s of delay.
+- Under 10 mph the brakes give 0.1 - 0.3 more than asked, the gas 0.1 - 0.3 less.
+- 14 rolling stops to 0, 9 of them with no car seen ahead. Held up to 36 s without creeping. Off again by itself 4 times.
+- Hardest end of a stop: asked -2.0, got -2.87.
+
+To look at next:
+
+1. **Stops far back:** often 8 - 16 m (26 - 54 ft) behind the car ahead, by the camera's estimate.
+2. **Why each stretch ended.** By the speeds in between, ~46 times the driver's gas (32 of them while openpilot slowed or held) and
+   ~20 times his brake. The events, and any fault, are in `report.txt` of `report.py`; not looked at yet.
+3. **The last 6 mph of a stop**, where the brakes bite harder than asked.
+
+## 8. CAN cheat sheet (HS-CAN2, the comma's bus 0)
+
+| Message | From | What is used |
+|---|---|---|
+| 0x213 DesiredTorqBrk | ABS | byte 5: bit 4 adaptive braking disabled, bit 3 braking for cruise, bit 2 refuses, bit 7 cruise must stay off. Byte 4 bit 0: parking brake side disabled |
+| 0x165 EngBrakeData | PCM | byte 1 bits 0-2 cruise: 0 off, 1 denied, 2 standby denied, 3 ready, 4 and 5 active. Byte 0 bits 0-2 adaptive cruise: 0 normal, 1 waiting, 2 not allowed |
+| 0x430 Cluster_Info1 | IPC | byte 4 bit 3: 1 adaptive, 0 regular. Byte 0 bit 7: denies adaptive |
+| 0x186 ACCDATA | camera | gas and brake, 50 Hz. Idle: `1408000000000000`. Byte 6 bit 7: brake asked |
+| 0x187 ACCDATA_2 | camera | 50 Hz. Idle: `CS 14 08 00 00 N0 01 00`, N counts up every 5th, CS = E3 - N |
+| 0x451 Image_Processing_Data | camera | 1 Hz. Idle: `0024100000000000` |
+| 0x18A ACCDATA_3 | camera | 5 Hz. Bit 36: the driver's choice, 1 adaptive. Idle: `0000000010000000` |
+| 0x3D3 LateralMotionControl | camera | steering, 20 Hz |
+| 0x3CC Lane_Assist_Data3 | PSCM | `LaActDeny_B_Actl`: 1 denies lane control |
+| 0x3B3 BodyInfo_3 | BdyCM | byte 0 high half, the key: 1 off, 2 accessory, 4 run, 8 start |
+| 0x415 BrakeSysFeatures | ABS | bytes 0-1 speed, 0.01 km/h, 50 Hz |
+| 0x176 PowertrainData_10 | PCM | byte 3 low half, the gear: 0 is Park |
+| 0x083 Steering_Data | SCCM | cruise buttons. On / off is bit 38 |
+
+## 9. The scripts here
+
+On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they save goes to `/data/forddrive/`.
+
+| Script | For | Sends? |
+|---|---|---|
+| `lock.py` | Is gas and brake open, and if not, why | No |
+| `check.py` | Status and trouble codes | Reads codes only |
+| `button.py` | The cruise button | No |
+| `start.py` | A whole start with times | Reads codes only |
+| `steer_check.py` | Car picked, panda faults, power steering | No |
+| `report.py` | What gas and brake did in the last drive | No |
+| `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
+| `read_can.py` | For a computer: reads those files | No |
+| `brakes.py`, `starts.py`, `dash.py` | The parked experiments of section 6. Done, kept for the record | **Yes, parked only** |
+
+"Panda disconnected" on the screen while one of them holds the car is normal. openpilot comes back by itself.
+
+## 10. Running the tests on a PC
+
+`PYTHONPATH=<repo>:<repo>/opendbc_repo:<repo>/panda python3 -m pytest <test>` with capnp, zstandard and the raylib package
+installed. The repo's `openpilot/common/libparams_c.so` is the comma's (aarch64): build one for the PC in a **copy** of the repo, never
+over it. msgq isn't built on a PC either; this stand-in is enough, as a pytest plugin (`-p fakemsgq`):
+
+```python
+import sys, types
+class M(types.ModuleType):
+  def __getattr__(s, n):
+    if n.startswith('__'): raise AttributeError(n)
+    return type(n, (Exception,) if n.endswith('Error') else (object,), {'__init__': lambda s, *a, **k: None})
+sys.modules['msgq'] = M('msgq'); sys.modules['msgq.visionipc'] = M('msgq.visionipc')
+```
+
+Which tests, and how to build the panda images: `CLAUDE.md`.
