@@ -15,10 +15,14 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     queries stay on the car's bus: the all-brand scan switches the panda to the OBD wires, which aren't connected here,
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
   - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
+  - in town its power steering follows a curvature command slowly, so the command leads by what is still missing (F12)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
 import math
+from types import SimpleNamespace
+
+import numpy as np
 
 from opendbc.car import structs
 from opendbc.car.ford.discovery import normal_bus0_queries
@@ -35,6 +39,18 @@ ENGINE_NORMAL, ENGINE_STANDBY = 0, 1  # AccEngStat_D_Actl
 ENGINE_PROOF_MESSAGES = 10  # 1 s at 10 Hz
 ENGINE_LOST_MESSAGES = 50  # 5 s
 BRAKES_REFUSING_FRAMES = 25  # 0.25 s
+
+# QuickSteering, "BluePilot Curvature" in town. The power steering's answer to a curvature command, fitted on the owner's Dec 30
+# drive (hands off): it gets there with a time constant of 2 - 4 s under 17 mph, half to all of the way. And 0.4 of BluePilot's
+# command is the model's curvature 0.2 s from now, which at these speeds is what the car already does: every correction to 0.6
+QUICK_SPEEDS = (15. * 0.44704, 25. * 0.44704)  # m/s: nothing of the model's mixed in up to 15 mph, all of it from 25
+# m/s: no lead standing still, all of it up to 15 mph, none from 20: how quick the power steering is there wasn't measured, and
+# other Fords' takes 0.2 - 0.3 s from 20 mph, where a lead would make it swing
+QUICK_LEAD_SPEEDS = (.5, 1.5, 15. * 0.44704, 20. * 0.44704), (0., 1., 1., 0.)
+QUICK_GAIN = 2.  # the command asks for this much more of what the wheel is short of (or past)
+QUICK_LEAD_MAX = .01  # 1/m, half of what the message can say
+QUICK_STEP = .05  # s, 20 Hz
+QUICK_RETURN = 1.  # s from the driver letting go of the wheel to all of the lead
 
 EPAS_INFO = 0x82  # from the power steering: the car's bus is being heard
 POWERTRAIN_DATA_10 = 0x176  # the gear (TrnRng_D_Rq)
@@ -164,3 +180,43 @@ def dashboard(car_state) -> None:
   at once (patch F10). Adaptive with openpilot's gas and brake, as our panda says while openpilot sends nothing."""
   if selected(car_state.CP) and car_state.CP.openpilotLongitudinalControl:
     car_state.acc_tja_status_stock_values = {**car_state.acc_tja_status_stock_values, "AccMemEnbl_B_RqDrv": 1}
+
+
+class QuickSteering:
+  """Stands in for the BluePilot curvature strategy's update: the same strategy with a command that leads in town (patch F12).
+
+  curvature asked = what openpilot wants + QUICK_GAIN * (what it wants - what the wheel does), and none of the model's "what
+  the car does in 0.2 s" mixed in. Everything after it is BluePilot's own: 0.02 1/m, its rate limits, the band around the
+  measured curvature from 20 mph, the hand-back to a turning driver; and the panda's checks are what they were. While the
+  driver holds the wheel there is no lead: it would pull against him."""
+
+  def __init__(self, curv):
+    self.curv = curv
+    self.inner = curv.update
+    self.blends = curv.pc_blend_ratio_low_C, curv.pc_blend_ratio_high_C
+    self.hands_off = 0.
+
+  def wheel_curvature(self, CS) -> float | None:
+    """BluePilot's pinion measurement, whatever "Use Pinion Yaw Sensor" says: the yaw sensor's bias is a turn at these speeds."""
+    lp, VM = self.curv.inputs.lp, self.curv.inputs.VM
+    if lp is None:
+      return None
+    curvature = -VM.calc_curvature(math.radians(CS.out.steeringAngleDeg - lp.angleOffsetDeg), CS.out.vEgoRaw, lp.roll)
+    return curvature if math.isfinite(curvature) else None
+
+  def update(self, CC, CS, actuators, apply_curvature_last, CP):
+    v_ego, wanted = CS.out.vEgoRaw, actuators.curvature
+    town = float(np.interp(v_ego, QUICK_SPEEDS, (1., 0.)))
+    self.hands_off = min(self.hands_off + QUICK_STEP, QUICK_RETURN) if CC.latActive and not CS.out.steeringPressed else 0.
+    self.curv.pc_blend_ratio_low_C, self.curv.pc_blend_ratio_high_C = ((1. - town) * blend for blend in self.blends)
+    wheel = self.wheel_curvature(CS)
+    if CC.latActive and wheel is not None:
+      share = float(np.interp(v_ego, *QUICK_LEAD_SPEEDS)) * self.hands_off / QUICK_RETURN
+      wanted += share * float(np.clip(QUICK_GAIN * (wanted - wheel), -QUICK_LEAD_MAX, QUICK_LEAD_MAX))
+    return self.inner(CC, CS, SimpleNamespace(curvature=wanted), apply_curvature_last, CP)
+
+
+def quick_steering(bp, CP) -> None:
+  """In the Ford CarController, every frame before the steering: StarPilot puts its own BluePilot object in after the start."""
+  if selected(CP) and not isinstance(getattr(bp.curv.update, "__self__", None), QuickSteering):
+    bp.curv.update = QuickSteering(bp.curv).update

@@ -5,6 +5,7 @@ from opendbc.can import CANPacker
 from opendbc.bluepilot_lateral.hosts.starpilot.lateral import BluePilotLateral, FrameInputs  # BluePilot
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, apply_hysteresis, structs
 from opendbc.car.ford import fordcan
+from opendbc.car.ford import starview_interceptor  # fork
 from opendbc.car.ford.aol import qualified as qualified_aol
 from opendbc.car.ford.stock_cruise import FordStockCruiseButton, qualified as stock_switch_qualified
 from opendbc.car.ford.aol import profile_word
@@ -258,6 +259,7 @@ class CarController(CarControllerBase):
     can_sends = []
     frame_inputs = self.bluepilot_inputs.update() if self.bluepilot_inputs is not None else FrameInputs()
     bp_active = self.bp.update(frame_inputs, self.frame)  # BluePilot
+    starview_interceptor.quick_steering(self.bp, self.CP)  # fork
     if self.hands_free_cluster_input is not None:
       self.hands_free_cluster_input.update()
     if not CC.latActive:

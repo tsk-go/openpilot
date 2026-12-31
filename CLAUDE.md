@@ -42,7 +42,7 @@ few plain technical words. No places, road names, addresses or people, and never
   panda rebuild: `opendbc/car/toyota/tests/test_starview_eps.py`, `test_starview_ramp.py`, `starview/tests/test_eps_limit.py`,
   `opendbc/safety/tests/test_toyota_starview.py`. And the Ford's: `opendbc/car/ford/tests/test_starview_interceptor.py`,
   `opendbc/safety/tests/test_ford_starview.py`, `test_ford_starview_key.py`, `starview/tests/test_ford_idle.py`,
-  `test_ford_key.py`, `test_ford_tools.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
+  `test_ford_key.py`, `test_ford_tools.py`, `test_ford_quick.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
 - Dec 30: synced with `testing` `77e9b444d`. Its new driving helpers are the Sienna's only, so none acts in the Ford.
 
 # Panda images
@@ -236,3 +236,16 @@ F11. Everything of the project that isn't code (Dec 30): `tools/ford_interceptor
     tree), but for `report.py` (all events, and `report.txt`), `start.py` (runs the `check.py` beside it) and the folder they
     save in, made if missing. `read_can.py` is new: signals out of the packed logs. Nothing in openpilot starts any of
     them. No VIN, logs or photos in the repo. Tests: `test_ford_tools.py` (17).
+F12. Steering leads in town, with Ford Controller on BluePilot Curvature (Dec 30; the car hardly followed under 20 mph). Two
+    causes in the afternoon's log. (1) BluePilot mixes 0.4 of the model's curvature 0.2 s from now into its command; at these
+    speeds that is what the car already does: sent = 0.6 asked + 0.4 wheel (R2 0.97 - 0.99), every correction to 0.6. (2) The
+    power steering's answer to a curvature command has a time constant of 2 - 4 s under 17 mph. `starview_interceptor.
+    QuickSteering` stands in for the library's curvature update (the library is pinned and stays as it is): nothing of the
+    model's mixed in up to 15 mph, all of it again from 25; and the command asks for 2 x what the wheel is still short of on
+    top, at most 0.01 1/m, up to 15 mph, none from 20 - how quick the power steering is there isn't measured, and with other
+    Fords' 0.2 - 0.3 s it would swing. No lead while the driver holds the wheel (over 1 Nm), back over 1 s after. The wheel is
+    measured by its angle, whatever "Use Pinion Yaw Sensor" says. BluePilot's limits and the panda's stay as they are, from 25
+    mph on the same bytes; a real Explorer, the other controllers: unchanged. One hook (carcontroller.py: an import and a line
+    after `self.bp.update`, every frame, as StarPilot swaps in its own object after the start). Simulated with the fitted
+    answer, 15 mph: 80 % of a turn after 2 s instead of 38 %; 10 mph: 60 instead of 17. No panda change. Tests:
+    `starview/tests/test_ford_quick.py` (34: the whole chain and the panda's safety around that power steering). Not driven yet.

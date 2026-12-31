@@ -11,7 +11,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 
 | | |
 |---|---|
-| Steering | Works, no minimum speed. In town only with Ford Controller on **BluePilot Curvature** (section 8); slow under ~20 mph even so. No tight turns |
+| Steering | Works, no minimum speed. In town only with Ford Controller on **BluePilot Curvature** (section 8); it was slow under ~20 mph even so, F12 is the fix (not driven yet). No tight turns |
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
@@ -200,6 +200,9 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
 - The yaw sensor's error isn't what slows or weakens the power steering itself: what the wheel does doesn't depend on it (fitted).
 - Ford's curvature message ends at 0.02 1/m, a circle of 164 ft radius. Tighter turns (corners at an intersection) are the driver's,
   with either method. In town the model asked for more than that 15 - 40 % of the time under 17 mph.
+- **Why it was slow** (F12): what went out was 0.6 of what openpilot wanted + 0.4 of what the wheel already did (BluePilot mixes in the
+  model's near future), and the power steering takes 2 - 4 s to follow. Fitted, per second: 5 mph `0.25 command - 0.54 wheel`, 10 mph
+  `0.16 - 0.13`, 15 mph `0.41 - 0.40`. Not known yet: the same from 17 to 28 mph.
 
 ## 9. CAN cheat sheet (HS-CAN2, the comma's bus 0)
 
