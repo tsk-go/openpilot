@@ -363,6 +363,7 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
+| `changed.py` | When the brakes began to refuse adaptive cruise, and what is different on the car's CAN since | No |
 | `lane.py` | Why a lane change did or didn't start, last 10 minutes | No |
 | `errors.py` | What went wrong in the last 20 minutes (`errors.py 60`: 60): alerts, CAN, panda, restarts | No |
 | `pack_model.py` | The last 5 minutes (`pack_model.py 30`: 30) as `pack_steer.py`, with what the driving model saw, the calibration and the settings | No |
