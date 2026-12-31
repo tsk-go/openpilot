@@ -34,8 +34,8 @@ MODULE = "openpilot.starpilot.system.starview.starviewd"
 # AGNOS 20.5.2's /usr/lib/systemd/system/service.d/background.conf caps every service at 128 MB. starviewd alone uses
 # ~110 MB, so its jobs (the log copy, the doors & belts scan, ~40 MB each) were killed by the memory cgroup every time
 # they started (Nov 16). A drop-in overrides the main unit, and drop-ins apply in file-name order, so ours is named to
-# come after background.conf; 320 MB stays well inside system.slice's 512 MB.
-MEMORY_MAX = "320M"
+# come after background.conf; 400 MB (320 until light_watch.py, ~100 MB, Dec 31) stays inside system.slice's 512 MB.
+MEMORY_MAX = "400M"
 DROPIN = Path(f"/run/systemd/system/{UNIT}.service.d/zz-starview.conf")
 # set by systemd for the manager itself; must not leak into the new unit
 SKIP_ENV = {"INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES",

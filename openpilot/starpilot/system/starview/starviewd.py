@@ -3640,6 +3640,24 @@ def auto_wipers_thread(hub, period: float = 2.0, rounds=None):
     sup.stop()
 
 
+def light_watch_thread(hub, period: float = 2.0, rounds=None):
+  """Traffic lights, watching only (light_watch.py, fork patch 149): its own process while openpilot is started (not a
+  drive replay). It reads the road camera and writes to /data/starview/lights/; nothing reads that while driving."""
+  from openpilot.starpilot.system.starview import light_watch
+  sup = light_watch.supervisor(log=cloudlog.warning)
+  try:
+    while rounds is None or rounds > 0:
+      try:
+        sup.tick(bool(hub.started) and not hub._replaying() and not light_watch.off(), time.monotonic())
+      except Exception as e:
+        cloudlog.warning(f"starview: light watch: {e}")
+      if rounds is not None:
+        rounds -= 1
+      time.sleep(period)
+  finally:
+    sup.stop()
+
+
 def start_autolock(hub):
   """StarLock auto-lock / auto-unlock (autolock.py): idle (two stat() calls every 0.5 s) unless switched on in StarLock
   and armed by the driver's door closing in Park."""
@@ -3665,6 +3683,7 @@ def main():
   start_autolock(app["hub"])
   start_fob(app["hub"])
   threading.Thread(target=auto_wipers_thread, args=(app["hub"],), name="starview-autowipers", daemon=True).start()
+  threading.Thread(target=light_watch_thread, args=(app["hub"],), name="starview-lightwatch", daemon=True).start()
   threading.Thread(target=app["hub"].route_prompts.run, name="starview-routeprompts", daemon=True).start()
   app.add_routes([
     web.get("/", http_index),

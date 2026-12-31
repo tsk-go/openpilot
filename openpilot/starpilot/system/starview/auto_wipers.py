@@ -1086,6 +1086,11 @@ class Supervisor:
   isn't off; one that exits by itself is tried again after RETRY_S."""
   RETRY_S = 30.0
   MODULE = "openpilot.starpilot.system.starview.auto_wipers"
+  NAME = "auto wipers watcher"
+
+  @staticmethod
+  def folder() -> str:
+    return LOG_DIR
 
   def __init__(self, popen=None, log=None):
     import subprocess
@@ -1097,20 +1102,20 @@ class Supervisor:
   def tick(self, want: bool, now: float) -> None:
     import subprocess
     if self.proc is not None and self.proc.poll() is not None:
-      self._log(f"starview: auto wipers watcher exited ({self.proc.returncode})")
+      self._log(f"starview: {self.NAME} exited ({self.proc.returncode})")
       self.proc = None
       self.next_try = now + self.RETRY_S
     if want and self.proc is None and now >= self.next_try:
       try:
-        os.makedirs(LOG_DIR, exist_ok=True)
-        err = open(os.path.join(LOG_DIR, "process.log"), "w")
+        os.makedirs(self.folder(), exist_ok=True)
+        err = open(os.path.join(self.folder(), "process.log"), "w")
       except OSError:
         err = subprocess.DEVNULL
       try:
         self.proc = self._popen(["nice", "-n", "10", sys.executable, "-m", self.MODULE], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=err)
       except OSError as e:
-        self._log(f"starview: auto wipers watcher: {e}")
+        self._log(f"starview: {self.NAME}: {e}")
         self.next_try = now + self.RETRY_S
       finally:
         if err is not subprocess.DEVNULL:

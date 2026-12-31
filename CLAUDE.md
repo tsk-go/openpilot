@@ -86,7 +86,7 @@ hooks - an import and one-line calls, each marked `# fork`:
   intent), `car_doors.py` (card), `nav_routes.py` (route_engine, owner, runtime, google_places), `nav_rtk.py` (runtime: off the route by the RTK fix), `nav_away.py` (runtime: driving away from the route's turn), `auto_wipers.py` (starviewd only: the camera's view of the wipers and the rain; the stalk's position from card), `advice.py` (planner,
   Lane Centering), `techstream/pandad_gate.py` (process_config), `encoder_restart.py` (process_config's encoderd),
   `live_hold.py` (webrtcd's teardown), `offline.py` (`through_door` in the model, sound and state map downloads), `ui_export.py` (the replay owner's and render worker's
-  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `street_turn.py` (navigation/intent.py's signal_desire: the blinker's turn where the map has a street), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: our turn helpers rest while a route is driven), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed), `smooth_wheel.py` (controlsd, after hold_force: the wheel's own movement damped), `turned_car.py` (radard's main, between its update and publish: a car that turned ahead of us); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
+  hooks for the tablet's video exports), `turn_speed.py` (the longitudinal planner, after the navigation ceiling: slower turns), `steady_foot.py` (the longitudinal planner's publish: small ups and downs of the gas), `stop_first.py` (modeld, and navigation/intent.py's turn_pullaway lines: a stop before the turn), `street_turn.py` (navigation/intent.py's signal_desire: the blinker's turn where the map has a street), `sign_go.py` (enhanced_stop_runtime, after keep_stop: goes by itself after a stop sign), `forced_offroad.py` (the replay owner's authority: Force Offroad is enough), `export_room.py` (export.py's disk_budget and finalize: room on a full comma), `comma_pair.py` (the comma four's Device page and its Settings › Device menu: the pairing code), `nav_drive.py` (modeld and the longitudinal planner: our turn helpers rest while a route is driven), `ours.py` (galaxy/settings.py's `_projection`: the star beside our switches; drawn by galaxy/web/js/starview-ours.js, one tag in galaxy-setting-row.js); `hold_force.py` (controlsd, after LaC.update: the right force at low speed), `smooth_wheel.py` (controlsd, after hold_force: the wheel's own movement damped), `turned_car.py` (radard's main, between its update and publish: a car that turned ahead of us), `light_watch.py` (starviewd only: traffic lights, watching); fork fixes in `starview/fixes/` (full_update, parked_restart, offline_uploads, keep_learned, keep_stop); the Toyota car side in
   `opendbc_repo/opendbc/car/toyota/starview_doors.py`, `starview_stalk.py` (the wiper stalk's position: toyota
   carcontroller, card), `starview_ramp.py` (the force builds faster at low speed: toyota
   carcontroller; Galaxy row `starview/fast_ramp.py`) and `starview_eps.py` (the flashed EPS's limit: toyota
@@ -2026,6 +2026,25 @@ Paths are under `openpilot/` unless noted.
     beside it), lanes.py's before_turn. Logs `starview.street_turn` (say: the tablet, comma: the comma's map, held = why not).
     Tests: `starview/tests/test_street_turn.py` (`test_upstream_alone_waits_for_the_model` fails when upstream does it by itself
     again). Not yet driven.
+
+89. Traffic lights, watching only (patch 149, Dec 31): upstream has no rule for an orange light, and following a truck the van
+    drove on through 4 s of orange and 0.9 s of red, with room for a gentle stop the whole time; the model's plan never
+    hesitated, so the light itself has to be read. `starview/light_watch.py` reads it and writes it down, nothing else (no
+    message, no param; `test_it_only_watches`): spots in a lamp's colors in the camera's color plane (red, orange and green lie
+    far from sky and trees there), followed by the van's speed, turning and tilt (deviceMotion; without the tilt a far light's
+    distance is twice off when the nose lifts), height and distance from its climb, and YOLOX-Nano (`starview/assets/`,
+    Apache 2.0, input cut to 128 pixels) for "is this a light"; at night, when it can't see the housing, a spot that hung still
+    at a light's height for 22 m counts too. On the full-quality clip of that light: orange and red at the exact frame, 37 m read
+    for 39 measured, 2 ms a look on x86. On six low-quality minutes at night: the real ones found from 40 - 50 m, a lit
+    pedestrian sign and roadwork lamps taken for lights (`score`, `by` and the cut-outs show them); left arrows flash orange there
+    after red ("may turn after yielding"), marked "*" / `flash`: a rule must not take that for an orange about to turn red. The
+    small video (qcamera) loses the colors beyond ~30 m: clips to test on have to be cut from fcamera.hevc. starviewd runs it as its own
+    process while openpilot is started (little cores, nice 15, under 12 % of a core, first to go when memory runs out;
+    starviewd's own memory limit 400 MB instead of 320). /data/starview/lights/YYYY-MM-DD.jsonl: "light" (first sure), "color",
+    "gone" (its color as the van went past), "see" once a second, "no" / "maybe" (what it left out), "alive" once a minute (ms a
+    look); the changes also in the rlog (`starview.light`). Off: /data/starview/no_light_watch. Stopping for a light is the next
+    step, only once a few days of this show how often it is wrong. Tests: `starview/tests/test_light_watch.py`. Not yet run on the
+    comma.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
