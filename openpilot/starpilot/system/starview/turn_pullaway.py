@@ -1,5 +1,4 @@
-"""Start the route's turn when pulling away (patch 106, Dec 16; owner's bookmark: a left turn from a red light that
-openpilot didn't finish - "Why didn't it finish the turn").
+"""Start the route's turn when pulling away (patch 106, Dec 16; a left turn from a red light it didn't finish).
 
 Upstream's TurnIntent holds a route turn back while the planner wants to stop (`stop_hold`: set by the model's or the
 planner's shouldStop while the blinker is on and the van moves, cleared only at a standstill), so the turn doesn't
@@ -15,12 +14,12 @@ This is that release for the route turn: when the latch was set within the first
 (the stop just left, still in the last samples), it is let go as soon as neither the model nor the planner says stop.
 A stop request that lasts past that second is a real stop ahead, and upstream's latch holds the turn while it lasts.
 
-Patch 111 (Dec 17; owner: "there could be a few cars ahead of me ... it's going to take more than 5 seconds to go in
-to the intersection"): upstream's latch also sets while rolling in a line of cars (the stopped car ahead is "stop" to
+Patch 111 (Dec 17; waiting in a line of cars): upstream's latch also sets while rolling in a line of cars (the stopped
+car ahead is "stop" to
 the planner) and stays until a full standstill, so a line that moves on before the van quite stops - or a light that
 turns green as it rolls up - held the route's turn back through the corner. Now any latch is let go once neither the
 model nor the planner has said stop for a full second while moving; a stop that comes back sets it again. The same for
-turns signalled without a route (no destination, no tablet - owner: "this should be a regular thing"): upstream's
+turns signalled without a route (no destination, no tablet): upstream's
 signal path has its own latch (`signal_stop_hold`, let go only after a completed stop), released the same way by
 `after_signal_latch` (one hook line in signal_desire, after upstream's latch).
 

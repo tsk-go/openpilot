@@ -109,13 +109,18 @@ def test_navigation_uses_it_only_without_a_comma_or_car_fix(tmp_path):
   assert select_source(NoGps(), 7_400_000_000, mode="comma", phone_fix=fix) is None   # Galaxy's "comma only" still wins
 
   class CommaGps(NoGps):
+    latitude = fix[1].latitude
     valid = {"gpsLocation": True}
     logMonoTime = {"gpsLocation": 7_300_000_000}
     def __getitem__(self, key):
       if key != "gpsLocation":
         raise KeyError(key)
-      return SimpleNamespace(hasFix=True, latitude=40.7, longitude=-74.0, horizontalAccuracy=8., source="qcomdiag")
+      return SimpleNamespace(hasFix=True, latitude=self.latitude, longitude=fix[1].longitude, horizontalAccuracy=8., source="qcomdiag")
   assert select_source(CommaGps(), 7_400_000_000, mode="backup", phone_fix=fix)[0] == "comma"
+  far = CommaGps()                                 # a comma fix off the road by more than both could be: the receiver's
+  far.latitude += .0005
+  assert select_source(far, 7_400_000_000, mode="backup", phone_fix=fix)[0] == "phone"
+  assert select_source(far, 7_400_000_000, mode="comma", phone_fix=fix)[0] == "comma"
 
   # at most 5 a second; an unusable fix leaves the last good one to age out
   path.unlink()

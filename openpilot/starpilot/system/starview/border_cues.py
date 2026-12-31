@@ -21,8 +21,8 @@ personality or drive-mode change, a bookmark: small or mid, not critical, no pro
 "Keep the comma four border animated through informational notices"). Anything stale or unreadable -> "off".
 Upstream's timestamp pairing between the plans is left out: the tablet's pulse is a picture, not a control input.
 
-The border's colour (Dec 18, owner: "add it back but to make sure it's the same way that's on the device of course don't
-use the same pixels"): StarView 2.97.0 had taken the border away - the tablet worked its colour out itself and with End
+The border's colour (Dec 18): StarView 2.97.0 had taken the border away - the tablet worked its colour out itself and
+with End
 to End always on (Dec 16) it was always orange. Now the comma works it out as the comma four does (onroad.py
 `displayed_edge_color` / `axis_status_color` on `compact_edge_state`, runtime_snapshot's inputs) and sends it as "edgeC"
 (rrggbb) in the "i" block; the tablet draws it in its own frame. `Cues.color`:

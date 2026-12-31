@@ -3,7 +3,7 @@
 Upstream's replay owner (starpilot/replay/owner.py, LiveAuthority) lets a replay or an export run only when the comma is
 offroad AND the car's ignition is off (parked_evidence.fresh_parked: "Turn off the vehicle before replaying a drive").
 Galaxy's parked-only settings already take Force Offroad with the ignition on as parked (fresh_offroad), and the owner
-asked for the same here (Dec 23: "Why do I totally need to shut off the car why it's going off-road not enough").
+asked for the same here (Dec 23).
 
 `Authority` wraps upstream's: upstream's answer first; when that is no, the same checks again with fresh_offroad instead
 of fresh_parked - but only while Galaxy's Force drive state is "Offroad" (a deliberate choice, not a moment of Auto

@@ -34,6 +34,7 @@ from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEA
 from openpilot.starpilot.longitudinal.encouragement import BOOST_DEFAULT_PERCENT, BOOST_KEYS, BOOST_STRENGTH_KEYS, KEY as NUDGE_KEY, MAX_BOOST_PERCENT
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
+from openpilot.starpilot.longitudinal.enhanced_stop_hold import AUTO_RESUME_DESCRIPTION
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY, save_selection
 
 from openpilot.starpilot.longitudinal.profile_document import (
@@ -63,6 +64,7 @@ from opendbc.car.honda.cluster_profile import CLUSTER_KEY, cluster_supported
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
+from openpilot.starpilot.car.volvo import vehicle_settings as volvo_vehicle_settings
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
 from openpilot.starpilot.feature_capabilities import longitudinal_supported as feature_longitudinal_supported
 from openpilot.starpilot.lateral.torque_settings import DOCUMENT_KEY, LEGACY_KEYS
@@ -246,7 +248,9 @@ class FeatureSettingsOwner:
       ('Off', 'On') if valid else (), default_value='Off', capability=capability, vehicle_fingerprint=self.vehicle_fingerprint(),
       available=valid and parked and self.authority('parked_preferences') and self.authority('preferences'),
       reason='Let StarPilot control acceleration and braking instead of factory ACC. ' +
-             'Takes effect next drive. May disable factory Automatic Emergency Braking.', level=SettingLevel.SIMPLE),)
+             'Takes effect next drive. May disable factory Automatic Emergency Braking.' +
+             (' ' + volvo_vehicle_settings.ALPHA_LONG_WARNING if volvo_vehicle_settings.is_v40(self.vehicle_fingerprint()) else ''),
+      level=SettingLevel.SIMPLE),)
 
   def _apply_alpha_long(self, request):
     from openpilot.starpilot.saved_document import commit_exact
@@ -551,6 +555,23 @@ class FeatureSettingsOwner:
     return commit_exact(self.params, key="SNGHack", max_bytes=8, expected=request.expected,
                         raw=b"1" if request.value == "On" else b"0", authorized=authorized,
                         temp_prefix=".toyota-sng-").verified
+
+  def _experimental_navigation_capability(self):
+    from openpilot.starpilot.lateral.auto_lane_change import steering_capable
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if steering_capable(cp) else None
+
+  def _apply_experimental_navigation(self, request):
+    if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
+      return False
+
+    def authorized():
+      return (self.authority("parked_preferences") and request.expected in (None, b"0", b"1") and
+              bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
+              request.capability is not None and request.capability == self._experimental_navigation_capability())
+
+    return commit_exact(self.params, key="NavAutoDrive", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".experimental-navigation-").verified
 
   def _toyota_dash_gap_capability(self):
     from openpilot.starpilot.car.toyota.gap_personality import supported
@@ -975,7 +996,7 @@ class FeatureSettingsOwner:
       if (kona_radar_capability(self) is not None or
           self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
-          self._toyota_dash_gap_capability() is not None or
+          self._toyota_dash_gap_capability() is not None or self._experimental_navigation_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._honda_cluster_capability() is not None or
@@ -1076,6 +1097,10 @@ class FeatureSettingsOwner:
       rows.extend(eps_limit.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import fast_ramp  # fork: the force builds faster at low speed
       rows.extend(fast_ramp.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import hold_force  # fork: the right force at low speed
+      rows.extend(hold_force.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import smooth_wheel  # fork: the wheel's own movement, damped
+      rows.extend(smooth_wheel.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_curve  # fork: the whole curve in slow turns
       rows.extend(turn_curve.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_hold  # fork: keep turning through a stop
@@ -1084,6 +1109,8 @@ class FeatureSettingsOwner:
       rows.extend(turn_pullaway.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_finish  # fork: finish route turns
       rows.extend(turn_finish.rows(self, configurable))  # fork
+      from openpilot.starpilot.system.starview import turn_speed  # fork: slower, sooner turns
+      rows.extend(turn_speed.rows(self, configurable))  # fork
       from openpilot.starpilot.system.starview import turn_lead  # fork: start turns sooner
       rows.extend(turn_lead.rows(self, configurable))  # fork
       setup_row = self.controller.setup_row()
@@ -1249,8 +1276,11 @@ class FeatureSettingsOwner:
       force_enabled, _, _ = self._value("ForceStops")
       rows.append(self._bool_row(
         "ForceStops", "Enhanced Stops", allowed or (force_enabled == "1" and self.authority("preferences")),
-        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue."
+        reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Resume manually by default."
                 if system_long else "Inactive with factory cruise. Enhanced Stops requires StarPilot longitudinal control.")))
+      if force_enabled == "1":
+        rows.append(self._bool_row("AutoResumeStopSigns", "Auto Resume for stopsigns", allowed and parked,
+                                   reason=AUTO_RESUME_DESCRIPTION, level=SettingLevel.ADVANCED))
       offset_row = self._number_row("ForceStopDistanceOffset", "Stop Distance Adjustment", allowed and force_enabled == "1")
       rows.extend(self.conditional.rows(page, parked))
       rows.append(replace(offset_row, default_reset_available=allowed and parked and offset_row.step > 0,
@@ -1263,6 +1293,8 @@ class FeatureSettingsOwner:
                                 reason="Improves launches from a stop and responds sooner when a lead starts moving. " +
                                        "Selected acceleration profiles, stop detection and vehicle limits still apply."))
       rows.append(self._bool_row(NUDGE_KEY, "Add Extra Boost", self.authority("preferences")))
+      from openpilot.starpilot.system.starview import steady_foot  # fork: small ups and downs ridden out
+      rows.extend(steady_foot.rows(self, allowed))  # fork
       downhill_allowed = allowed and self.authority("long") and self._value(PLANNER_SELECTION_KEY)[0] == "1"
       downhill = self._bool_row(DOWNHILL_KEY, "Coast Downhills", downhill_allowed,
                                 "Lets gravity carry the car above set speed without targeting a higher speed. Changes apply while driving.")
@@ -1507,9 +1539,21 @@ class FeatureSettingsOwner:
     if key == "starview:turn_finish":  # fork: finish route turns
       from openpilot.starpilot.system.starview import turn_finish  # fork
       return turn_finish.apply(self, request)  # fork
+    if key == "starview:turn_speed":  # fork: slower, sooner turns
+      from openpilot.starpilot.system.starview import turn_speed  # fork
+      return turn_speed.apply(self, request)  # fork
+    if key == "starview:steady_foot":  # fork: small ups and downs ridden out
+      from openpilot.starpilot.system.starview import steady_foot  # fork
+      return steady_foot.apply(self, request)  # fork
     if key == "starview:turn_lead":  # fork: start turns sooner
       from openpilot.starpilot.system.starview import turn_lead  # fork
       return turn_lead.apply(self, request)  # fork
+    if key == "starview:hold_force":  # fork: the right force at low speed
+      from openpilot.starpilot.system.starview import hold_force  # fork
+      return hold_force.apply(self, request)  # fork
+    if key == "starview:smooth_wheel":  # fork: the wheel's own movement, damped
+      from openpilot.starpilot.system.starview import smooth_wheel  # fork
+      return smooth_wheel.apply(self, request)  # fork
     if key == "starview:fast_ramp":  # fork: the force builds faster at low speed
       from openpilot.starpilot.system.starview import fast_ramp  # fork
       return fast_ramp.apply(self, request)  # fork
@@ -1569,6 +1613,8 @@ class FeatureSettingsOwner:
       return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":
       return subaru_software_cruise.apply(self, request)
+    if key in volvo_vehicle_settings.KEYS:
+      return volvo_vehicle_settings.apply(self, request)
     if key in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode"):
       return self._apply_gm_stop(request)
     if key == "LongPitch":
@@ -1589,6 +1635,8 @@ class FeatureSettingsOwner:
       return self._apply_vehicle_preference(request, self._toyota_dash_gap_capability)
     if key in ("ToyotaFarRadarLead", "EarlyRadarLead") and request.capability and request.capability[-1] == key:
       return self._apply_vehicle_preference(request, self._far_lead_capability)
+    if key == "NavAutoDrive":
+      return self._apply_experimental_navigation(request)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
     if key == "ToyotaAutoHold":
@@ -1653,7 +1701,7 @@ class FeatureSettingsOwner:
       group = "long"
     elif key in BOOL_DEFAULTS or key in FLOAT_SPECS or key in (*SOURCE_PRIORITY_KEYS, *ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY, VISION_MINIMUM_KEY):
       source_key = key
-      long_key = (key in ("CustomPersonalities", "ForceStops", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
+      long_key = (key in ("CustomPersonalities", "ForceStops", "AutoResumeStopSigns", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, *DRIVE_MODE_KEYS) or
                   "Personality" in key or key.endswith(("Follow", "FollowHigh")) or "Jerk" in key)
       if key in ("ShowSpeedLimits", "AlwaysAllowUploads", *SOURCE_PRIORITY_KEYS) or (key == "ForceStops" and request.value == "Off"):
         group = "preferences"
@@ -1699,6 +1747,8 @@ class FeatureSettingsOwner:
           return False
       if (key in ("LaneCenteringPauseOnSignal", "LaneCenteringMinSpeedEnabled") and self._value("LaneCentering")[0] != "1" and
           not (reset_default and request.value == ("On" if self._default(key) == "1" else "Off"))):
+        return False
+      if key == "AutoResumeStopSigns" and (not self.authority("parked_preferences") or self._value("ForceStops")[0] != "1"):
         return False
       if key == "ForceStopDistanceOffset" and self._value("ForceStops")[0] != "1" and not (reset_default and float(request.value) == float(self._default(key))):
         return False

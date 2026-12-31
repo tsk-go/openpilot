@@ -78,6 +78,10 @@ class DeviceLayout(Widget):
     comma_pair.add_large(items, self._pair_device_btn)  # fork: StarView & StarLock pairing QR (comma_pair.py)
     return items
 
+  def show_event(self):
+    super().show_event()
+    ui_state.prime_state.start_onroad_fetch_window()
+
   def _offroad_transition(self):
     self._power_off_btn.action_item.right_button.set_visible(ui_state.is_offroad())
 

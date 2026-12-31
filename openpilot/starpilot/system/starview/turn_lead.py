@@ -1,5 +1,5 @@
-"""Start turns sooner (patch 125, Dec 24; the owner: "the eps doesn't allow more than 100 ... can we change it on low
-speeds", then "I will do 1 and 2" to asking for the turn sooner and to a faster force ramp, opendbc's starview_ramp.py).
+"""Start turns sooner (patch 125, Dec 24; more steering at low
+speed without more torque: this and a faster force ramp, opendbc's starview_ramp.py).
 
 In 81 logged slow turns the van's wheel ran a median 0.74 s behind openpilot's ask; the driving model is told to allow
 0.44 s (lateralDelay). So on the 4th-gen Sienna, while modeld gives the model a turn desire and the van's curve is still
@@ -28,6 +28,7 @@ import os
 import threading
 from collections import deque
 
+from openpilot.starpilot.system.starview import nav_drive
 from openpilot.starpilot.system.starview import turn_curve
 
 KEY = "starview:turn_lead"
@@ -190,7 +191,7 @@ def rows(owner, configurable: bool) -> tuple:
   return (FeatureRow(KEY, LABEL, label(current), str(current).encode(), tuple(LEADS),
                      available=bool(configurable and owner.authority("torque")), default_value="Off",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=capability,
-                     reason=REASON if configurable else "Unavailable with the current vehicle or feature settings"),)
+                     reason=REASON + nav_drive.NOTE if configurable else "Unavailable with the current vehicle or feature settings"),)
 
 
 def apply(owner, request) -> bool:

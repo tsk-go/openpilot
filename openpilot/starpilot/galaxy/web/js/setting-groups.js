@@ -8,7 +8,7 @@ const CARDS = {
       "ScreenBrightnessOnroad", "ScreenTimeout", "ScreenTimeoutOnroad"]),
     card("sleep", "Screen Sleep", "bi-moon-stars", ["TurnOffCommaScreen", "OnroadScreenOffMinutes", "KeepScreenOnGpuLoading"]),
     card("driving", "Driving Screen & Indicators", "bi-window-fullscreen", ["CameraView", "DriverCamera", "HideLeadMarker", "LeadInfo",
-      "ShowBrakeStatus", "WheelBrakeLights", "RetainCameraSaturation", "DeveloperSidebar", "StockConfidenceBallWidget", "HidePersonalityAlerts"]),
+      "ShowBrakeStatus", "WheelBrakeLights", "RetainCameraSaturation", "DeveloperSidebar", "StockConfidenceBallWidget", "HidePersonalityAlerts", "DisablePostDriveStats"]),
     card("border", "Border & Motion", "bi-border-outer", ["BlindSpotMetrics", "SignalMetrics", "DisableBorderAnimations", "ReduceBorderAnimations"],
       { collapsed: true, desc: "Colored border signals and how much they animate." }),
   ],
@@ -22,7 +22,7 @@ const CARDS = {
       { terse: true, desc: "Drive this much above or below the accepted limit in each speed range." }),
   ],
   profiles: [
-    card("stopping", "Stopping", "bi-sign-stop", ["ForceStops", "ForceStopDistanceOffset", "conditional:cem:stop_lights",
+    card("stopping", "Stopping", "bi-sign-stop", ["ForceStops", "AutoResumeStopSigns", "ForceStopDistanceOffset", "conditional:cem:stop_lights",
       "conditional:cem:model_stop_s", "profile:stopped_gap"]),
     card("feel", "Driving Feel", "bi-speedometer", ["LeadApproachBuffer", "FasterLeadTakeoff", "ConvergeToSetSpeed", "CoastDownhills",
       "DownhillSpeedSurplus", "LowSpeedCruiseOnSet", "DisengageOnAccelerator"]),
@@ -66,7 +66,7 @@ const CHILDREN = {
   slc: [["SpeedLimitController", "Off", ["SLCOnEngage", "SLCConfirmation", "SLCOverrideMode", "SLCWheelOverride",
     "SLCAdvanceHigherSeconds", "SLCAdvanceLowerSeconds", "slc:offset:*", "slc_reset"]]],
   // Stop lights and Model stop time stay: conditional mode and takeoffs use them without Enhanced Stops.
-  profiles: [["ForceStops", "Off", ["ForceStopDistanceOffset"]], ["CoastDownhills", "Off", ["DownhillSpeedSurplus"]]],
+  profiles: [["ForceStops", "Off", ["AutoResumeStopSigns", "ForceStopDistanceOffset"]], ["CoastDownhills", "Off", ["DownhillSpeedSurplus"]]],
   sounds: [["LoudBlindspotAlertWhenDisengaged", "Off", ["LoudBlindspotAlertMuteAtStandstill"]]],
   lane_change: [
     ["lane_change:auto", "Off", ["lane_change:require_cruise", "lane_change:delay", "lane_change:width"]],

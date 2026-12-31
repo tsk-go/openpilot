@@ -1,5 +1,4 @@
-"""StarView's star beside our switches in Galaxy (patch 127, Dec 24; the owner: "something that should mark which is our
-own switches and not upstream's", "the same way when advanced is turned on it shows a tiny logo on each one").
+"""StarView's star beside our switches in Galaxy (patch 127, Dec 24).
 
 Each row Galaxy sends (galaxy/settings.py _projection, one hook) may carry `ours` {kind, note}:
 - "added": a switch of ours, StarPilot doesn't have it. Every row of ours has a key starting with "starview:", so a new
@@ -27,6 +26,9 @@ CHANGED = {
   "LaneCenterOffset": _LANE,
   # each driving personality's following distance
   **{f"{name}{part}": _FOLLOW for name in ("Traffic", "Aggressive", "Standard", "Relaxed") for part in ("Follow", "FollowHigh")},
+  # stops
+  "ForceStops": "After a full stop at a stop sign the van goes by itself when the driving model wants to. Watch for cars.",
+  "AutoResumeStopSigns": "On the Sienna the van goes by itself at stop signs with this off too, after 2 seconds.",
   # the comma itself
   "TurnOffCommaScreen": "The comma's screen also stays off by itself while the tablet shows the drive.",
   "power:enabled": "After a parked shutdown, the comma goes back off in 2 minutes if the car wakes it, not an hour.",

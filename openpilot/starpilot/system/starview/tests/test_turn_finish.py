@@ -435,11 +435,13 @@ def test_the_hooks_are_in_place():
   assert ("      else:\n        creep_turn_state = 0.\n        creep_departure = False\n" +
           "      turn_lead.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: start turns sooner (after the creep correction)\n" +
           "      turn_finish.update(modelv2_send.modelV2, v_ego, desire, sm)  # fork: finish turns (after the creep correction)\n" +
+          "      stop_first.saw(modelv2_send.modelV2)  # fork: does the model plan to stop before the turn\n" +
           "\n      desire_state = modelv2_send.modelV2.meta.desireState\n") in modeld
   assert modeld.count("turn_finish.update(") == 1
   runtime = (OPENPILOT / "starpilot/navigation/runtime.py").read_text()
   assert "from openpilot.starpilot.system.starview import turn_finish  # fork" in runtime
   assert ("    progress = nav_rtk.progress(self, progress, now_ns)  # fork\n" +
+          "    progress = nav_away.progress(self, progress, coordinates, speed, bearing)  # fork\n" +
           "    turn_finish.route_turn(self.route, progress, now_ns)  # fork\n") in runtime
   owner = (OPENPILOT / "starpilot/ui/feature_settings_owner.py").read_text()
   assert "      rows.extend(turn_finish.rows(self, configurable))  # fork\n" in owner

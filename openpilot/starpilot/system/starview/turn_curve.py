@@ -1,5 +1,4 @@
-"""The whole curve in slow turns (patch 103, Dec 15; owner, about turning onto another street from a stop: "the plan
-giving up in tight corners").
+"""The whole curve in slow turns (patch 103, Dec 15; in tight corners the plan gives up).
 
 modeld turns the driving model's sideways push (its action: lateral acceleration) into a curve by dividing it by the
 speed squared - but since comma's #39182 (our Nov 3 sync) by at least 2.5 m/s (5.6 mph) squared, against wobble at a
@@ -36,6 +35,8 @@ import os
 import threading
 
 from openpilot.cereal import log
+
+from openpilot.starpilot.system.starview import nav_drive
 
 KEY = "starview:turn_curve"
 LABEL = "Full curve in slow turns"
@@ -160,7 +161,7 @@ def rows(owner, configurable: bool) -> tuple:
   return (FeatureRow(KEY, LABEL, "On" if on else "Off", b"1" if on else b"0", ("Off", "On"),
                      available=bool(configurable and owner.authority("torque")), default_value="On",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=capability,
-                     reason=REASON if configurable else "Unavailable with the current vehicle or feature settings"),)
+                     reason=REASON + nav_drive.NOTE if configurable else "Unavailable with the current vehicle or feature settings"),)
 
 
 def apply(owner, request) -> bool:

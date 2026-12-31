@@ -207,8 +207,8 @@ def test_the_confirmed_setup_is_kept(files):
   toyota_h = (safety / "toyota.h").read_text()
   limits = toyota_h[toyota_h.index("TOYOTA_TORQUE_STEERING_LIMITS = {"):]
   limits = limits[:limits.index("};")]
-  # the rate up: 15 / 450 as upstream's; since Dec 24, at the owner's word ("I will do 1 and 2 but a bit higher 20 to 25
-  # mph", patch 126), 25 / 750 for the same cars at or under 12.5 m/s by the panda's own speed, and nothing else
+  # the rate up: 15 / 450 as upstream's; since Dec 24, at the owner's word (patch 126),
+  # 25 / 750 for the same cars at or under 12.5 m/s by the panda's own speed, and nothing else
   for line in (".max_torque = TOYOTA_STARVIEW_MAX_TORQUE(1500),", ".max_rate_up = TOYOTA_STARVIEW_RATE_UP(15),",
                ".max_rate_down = 25,", ".max_torque_error = 350,", ".max_rt_delta = TOYOTA_STARVIEW_RT_DELTA(450),",
                ".type = TorqueMotorLimited,"):

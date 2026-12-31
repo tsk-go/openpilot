@@ -11,13 +11,19 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback
-from openpilot.starpilot.tests.test_ford_reverse_intent import NOW, PRODUCER, change, native_change, sample
+from openpilot.starpilot.tests.test_ford_reverse_intent import NOW, PRODUCER, SESSION, change, native_change, sample
 
 
-IDENTITIES = (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE)
+IDENTITIES = (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE, 'wind')
+PE_LONG = (CAR.HYUNDAI_IONIQ_5_PE, 'wind')
 
 
 def profile(identity):
+  if identity == 'wind':
+    from opendbc.car.hyundai.tests.test_wind_voacc_integration import stock
+    cp = pe_candidate(stock(), enabled=True, is_release=False)
+    cp.alternativeExperience = 32
+    return cp
   cp = (ev9_candidate if identity == CAR.KIA_EV9 else pe_candidate)(params(candidate=identity), enabled=True, is_release=False)
   cp.alternativeExperience = 32
   return cp
@@ -208,9 +214,10 @@ def test_actual_card_disarming_preserves_intent_then_brake_fallback(identity):
     assert axes.lateral_active and not axes.longitudinal_active
 
 
+@pytest.mark.parametrize('identity', PE_LONG)
 @pytest.mark.parametrize('native_first', [True, False])
-def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(native_first):
-  cp = profile(CAR.HYUNDAI_IONIQ_5_PE)
+def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(identity, native_first):
+  cp = profile(identity)
   cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=1., vEgoRaw=1.)
   cs.cruiseState.available = cs.cruiseState.enabled = True
   feedback = TransportPauseFeedback(cp)
@@ -232,9 +239,10 @@ def test_pe_brake_at_stop_preserves_armed_lateral_across_long_withdrawal(native_
     assert not feedback.failed
 
 
+@pytest.mark.parametrize('identity', PE_LONG)
 @pytest.mark.parametrize('fault', ['timeout', 'heartbeat', 'eps', 'can'])
-def test_pe_stopped_brake_handoff_fails_closed(fault):
-  cp = profile(CAR.HYUNDAI_IONIQ_5_PE)
+def test_pe_stopped_brake_handoff_fails_closed(identity, fault):
+  cp = profile(identity)
   cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=1., vEgoRaw=1.)
   cs.cruiseState.available = cs.cruiseState.enabled = True
   feedback = TransportPauseFeedback(cp)
@@ -286,3 +294,33 @@ def test_combined_rollout_requires_unchanged_healthy_stop(identity, fault):
   elif fault == 'can':
     cs.canValid = False
   assert feedback.observe(sm, cp, cs, now, latched=True, intent_producer_session=PRODUCER)
+
+
+@pytest.mark.parametrize('identity', IDENTITIES)
+@pytest.mark.parametrize('fault', [None, 'moving', 'eps', 'eps_temporary', 'can', 'timeout', 'acc', 'gear', 'allowed', 'request'])
+def test_selfdrived_stopped_lateral_denial_matches_stop(identity, fault):
+  from openpilot.starpilot.car.hyundai.aol import expected_stopped_lateral_denial
+  cp = profile(identity)
+  cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=.05, vEgoRaw=.05, standstill=True)
+  cs.cruiseState.available = cs.cruiseState.enabled = True
+  sm, native = full_sample(cp, NOW, 1, allowed=False)
+  if fault == 'moving':
+    cs.vEgoRaw = cs.vEgo = 1.
+  elif fault == 'eps':
+    cs.steerFaultPermanent = True
+  elif fault == 'eps_temporary':
+    cs.steerFaultTemporary = True
+  elif fault == 'can':
+    cs.canValid = False
+  elif fault == 'timeout':
+    cs.canTimeout = True
+  elif fault == 'acc':
+    cs.accFaulted = True
+  elif fault == 'gear':
+    cs.gearShifter = 'reverse'
+  elif fault == 'allowed':
+    native = native_change(sm, native, lateralAllowed=True)
+  elif fault == 'request':
+    native = native_change(sm, native, requestedLateral=False)
+  assert native.requestedLateral == (fault != 'request') and native.lateralAllowed == (fault == 'allowed')
+  assert expected_stopped_lateral_denial(cp, cs, native, sm=sm, axis_session_id=SESSION, now_ns=NOW) == (fault is None)

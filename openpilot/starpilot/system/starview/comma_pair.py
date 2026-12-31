@@ -1,6 +1,4 @@
-"""The StarView / StarLock pairing QR code on the comma's own screen again (patch 118, Dec 18; owner: "on the device
-there used to be somewhere on the device that will show a barcode to scan it for pairing I don't see it anymore",
-"Starlock also used to have a barcode for pairing. It's missing").
+"""The StarView / StarLock pairing QR code on the comma's own screen again (patch 118, Dec 18; it was missing).
 
 On StarPilot 6 the comma four's settings had a "starview" button with the QR code (Oct 7, 40844dc87); StarPilot 7's new
 screens (Oct 15) left it out, and since then the QR only came from an SSH terminal (`pair.py`) - StarLock's too: both
@@ -17,7 +15,7 @@ Device tools, its button on the last card; the owner looked in Settings › Devi
 System) and didn't find it. So `umbra` (one hook line in umbra/settings.py's install) adds a "StarView & StarLock" card
 to that Device menu, after System, that opens the same page. Both show it parked or standing still.
 
-The comma 3X (Ford patch F3, Dec 29; owner, with StarPilot on his 3X: "how to I pair it with starview?"): its big screen
+The comma 3X (Ford patch F3, Dec 29): its big screen
 has none of those pages, so there the code still came only from SSH. `add_large` (one hook line in the big UI's
 DeviceLayout) puts a "StarView & StarLock" row after "Pair Device" in Settings › Device, and `large_page` is upstream's own
 pairing window (PairingDialog: its close button, its QR drawing and refresh) with our link and our three lines. It also
@@ -249,6 +247,8 @@ def large_page():
 
 
 def _make_large_class():
+  from openpilot.common.qrcode import make_texture
+  from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.ui.widgets.pairing_dialog import PairingDialog
   from openpilot.starpilot.ui.raylib import rl
   from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -259,8 +259,14 @@ def _make_large_class():
     """Upstream's pairing window with StarView's link; its own text, since upstream's names comma connect."""
     QR_REFRESH_INTERVAL = REFRESH_S
 
-    def _get_pairing_url(self) -> str:
-      return uri(self.params)
+    def _generate_qr_code(self) -> None:     # upstream's makes comma connect's
+      try:
+        if self.qr_texture and self.qr_texture.id != 0:
+          rl.unload_texture(self.qr_texture)
+        self.qr_texture = make_texture(uri())
+      except Exception:
+        cloudlog.exception("starview: the pairing code could not be made")
+        self.qr_texture = None
 
     def _update_state(self):     # not upstream's: that one closes once comma connect is paired
       if not parked() and gui_app.get_active_widget() is self:

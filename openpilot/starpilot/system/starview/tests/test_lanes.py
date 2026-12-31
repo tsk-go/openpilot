@@ -349,7 +349,7 @@ def test_modeld_calls_the_hooks_in_order():
   assert any(call.startswith("StarViewLanes(CP.brand, navigation_turn)") for call in calls)
   src = (OPENPILOT / "selfdrive/modeld/modeld.py").read_text()
   assert "starview = DH.starview = StarViewLanes(CP.brand, navigation_turn)" in src
-  assert _index(calls, "starview.before_turn(sm)") < _index(calls, "navigation_turn.select(") < \
+  assert _index(calls, "starview.before_turn(sm)") < _index(calls, "select_desire(") < \
          _index(calls, "starview.after_turn(desire, DH)")
   assert _index(calls, "navigation_turn.signal_model.observe(") < _index(calls, "starview.before_lane_change(") < \
          _index(calls, "DH.update(")

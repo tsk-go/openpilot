@@ -232,7 +232,10 @@ class PairingDialog:
   QR_REFRESH_INTERVAL = 300
 
   def __init__(self):
-    self.params = "params"
+    self.qr_texture = None
+
+  def _generate_qr_code(self):
+    raise AssertionError("upstream's: comma connect's code")
 
   def _update_state(self):
     raise AssertionError("upstream's: closes once comma connect is paired")
@@ -241,6 +244,7 @@ class PairingDialog:
 @pytest.fixture
 def big(ui, monkeypatch):
   pushed, offroad = ui
+  dropped = []
   app = sys.modules["openpilot.system.ui.lib.application"].gui_app
   app.get_active_widget = lambda: pushed[-1] if pushed else None
   app.pop_widget = lambda: pushed.pop()
@@ -252,10 +256,13 @@ def big(ui, monkeypatch):
     "openpilot.selfdrive.ui.widgets.pairing_dialog": {"PairingDialog": PairingDialog},
     "openpilot.system.ui.lib.text_measure": {"measure_text_cached": None},
     "openpilot.system.ui.lib.wrap_text": {"wrap_text": None},
+    "openpilot.common.qrcode": {"make_texture": lambda text: types.SimpleNamespace(id=7, text=text)},
+    "openpilot.starpilot.ui.raylib": {"rl": types.SimpleNamespace(unload_texture=lambda t: dropped.append(t.text))},
   }.items():
     monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     vars(sys.modules[name]).update(members)
   monkeypatch.setattr(comma_pair, "_large_class", None)
+  offroad["dropped"] = dropped
   return pushed, offroad
 
 
@@ -267,7 +274,12 @@ def test_the_3x_row_sits_after_pair_device_and_opens_the_code(big):
   assert items == ["dongle", pair, row, other] and row.title == "StarView & StarLock" and row.text == "SHOW CODE"
   row.callback()
   assert len(pushed) == 1 and isinstance(pushed[0], PairingDialog)
-  assert pushed[0]._get_pairing_url() == "starview://pair?k=x" and pushed[0].QR_REFRESH_INTERVAL == comma_pair.REFRESH_S
+  window = pushed[0]
+  assert window.QR_REFRESH_INTERVAL == comma_pair.REFRESH_S
+  window._generate_qr_code()
+  assert window.qr_texture.text == "starview://pair?k=x" and offroad["dropped"] == []
+  window._generate_qr_code()                                                # made again: the old one is let go
+  assert window.qr_texture.id == 7 and offroad["dropped"] == ["starview://pair?k=x"]
   assert comma_pair.add_large(items2 := ["a"], pair) is items2[-1]          # no "Pair Device": at the end
 
 
@@ -307,7 +319,7 @@ def test_3x_hook_in_place_and_upstreams_window_is_as_we_use_it():
   src = (REPO / "openpilot/selfdrive/ui/widgets/pairing_dialog.py").read_text()
   window = next(c for c in ast.walk(ast.parse(src)) if isinstance(c, ast.ClassDef) and c.name == "PairingDialog")
   methods = {n.name: ast.unparse(n) for n in window.body if isinstance(n, ast.FunctionDef)}
-  assert {"_get_pairing_url", "_check_qr_refresh", "_render_qr_code", "_render_instructions", "_update_state", "_render"} <= set(methods)
-  assert "make_texture(self._get_pairing_url())" in methods["_generate_qr_code"]
-  assert "self.QR_REFRESH_INTERVAL" in methods["_check_qr_refresh"]
-  assert "self._close_btn" in methods["__init__"] and "self.params = Params()" in methods["__init__"]
+  assert {"_generate_qr_code", "_check_qr_refresh", "_render_qr_code", "_render_instructions", "_update_state", "_render"} <= set(methods)
+  assert "self.qr_texture = make_texture(" in methods["_generate_qr_code"] and "self.qr_texture" in methods["_render_qr_code"]
+  assert "self.QR_REFRESH_INTERVAL" in methods["_check_qr_refresh"] and "self._generate_qr_code()" in methods["_check_qr_refresh"]
+  assert "self._close_btn" in methods["__init__"] and "self.qr_texture" in methods["__init__"]

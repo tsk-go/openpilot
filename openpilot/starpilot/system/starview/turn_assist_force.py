@@ -1,5 +1,4 @@
-"""Turn Assist up to the flashed EPS's limit (patch 102, Dec 15; owner: "Turn Assist caps the force at 1500 where 2250
-is allowed").
+"""Turn Assist up to the flashed EPS's limit (patch 102, Dec 15; it capped the force at 1500 where 2250 is allowed).
 
 Upstream's Turn Assist (starpilot/lateral/torque_turn_assist.py, on for every torque car by default, Galaxy's "Turn
 Assist") runs in a turn the driver signalled and openpilot took (controlsd's turn_admitted) and borrows the Ioniq 6's
