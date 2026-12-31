@@ -248,4 +248,15 @@ F12. Steering leads in town, with Ford Controller on BluePilot Curvature (Dec 30
     mph on the same bytes; a real Explorer, the other controllers: unchanged. One hook (carcontroller.py: an import and a line
     after `self.bp.update`, every frame, as StarPilot swaps in its own object after the start). Simulated with the fitted
     answer, 15 mph: 80 % of a turn after 2 s instead of 38 %; 10 mph: 60 instead of 17. No panda change. Tests:
-    `starview/tests/test_ford_quick.py` (34: the whole chain and the panda's safety around that power steering). Not driven yet.
+    `starview/tests/test_ford_quick.py` (the whole chain and the panda's safety around that power steering). Driven once, 6
+    minutes at 3 - 12 mph: no better. The numbers above are superseded by F13.
+F13. The same, rebuilt on what the power steering really does (Dec 30, from three evening drives, 45 minutes). It isn't slow by
+    a time constant: up to 17 mph it turns the wheel at 8 - 9 deg/s (1 in 10 over 10 - 15) however far it is behind, with
+    BluePilot's ramp "fast"; small corrections it follows in 0.2 - 0.9 s from 12 mph on, 0.4 - 0.6 s at 17 - 25, 0.2 at 25 - 30.
+    There F12's lead goes 30 - 80 % past the turn and back. Now: the ramp "immediately" (LatCtlRampType_D_Rq 3, what comma's
+    Explorer had with path angles; the panda doesn't look at it) under 25 mph, the command itself at most 60 deg/s of wheel;
+    the lead only beyond 0.002 - 0.003 1/m (6 - 9 deg) of what is missing, gone by 20 mph as before; nothing of the model's
+    mixed in up to 30 mph, all of it from 40, where the bytes are BluePilot's. Whether "immediately" lifts the 8 - 9 deg/s is
+    not known: `steer_report.py` shows it (first line of its last table). If it doesn't, that is this car's limit in town. At 17 - 30
+    mph it sat 0.3 - 0.8 ft right of the lane's middle, left turns 57 - 60 % carried out, right 87 - 89 (small ones; the wheel's
+    own zero not taken off): open. Tests: `test_ford_quick.py` (83; as measured, and with one that does follow immediately).

@@ -15,7 +15,7 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     queries stay on the car's bus: the all-brand scan switches the panda to the OBD wires, which aren't connected here,
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
   - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
-  - in town its power steering follows a curvature command slowly, so the command leads by what is still missing (F12)
+  - in town its power steering turns the wheel slowly, so it is asked to follow immediately (QuickSteering, F12 and F13)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
@@ -40,14 +40,18 @@ ENGINE_PROOF_MESSAGES = 10  # 1 s at 10 Hz
 ENGINE_LOST_MESSAGES = 50  # 5 s
 BRAKES_REFUSING_FRAMES = 25  # 0.25 s
 
-# QuickSteering, "BluePilot Curvature" in town. The power steering's answer to a curvature command, fitted on the owner's Dec 30
-# drive (hands off): it gets there with a time constant of 2 - 4 s under 17 mph, half to all of the way. And 0.4 of BluePilot's
-# command is the model's curvature 0.2 s from now, which at these speeds is what the car already does: every correction to 0.6
-QUICK_SPEEDS = (15. * 0.44704, 25. * 0.44704)  # m/s: nothing of the model's mixed in up to 15 mph, all of it from 25
-# m/s: no lead standing still, all of it up to 15 mph, none from 20: how quick the power steering is there wasn't measured, and
-# other Fords' takes 0.2 - 0.3 s from 20 mph, where a lead would make it swing
+# QuickSteering, "BluePilot Curvature" in town, from the owner's Dec 30 drives (hands off). Up to 17 mph the power steering turns
+# the wheel at 8 - 9 deg/s, hardly ever over 15, however far it is behind: with the ramp BluePilot asks for, "fast". Small corrections
+# it follows in 0.2 - 0.9 s from 12 mph on. And 0.4 of BluePilot's command is the model's curvature 0.2 s from now, which at these
+# speeds is what the car already does: every correction to 0.6
+QUICK_SPEEDS = (30. * 0.44704, 40. * 0.44704)  # m/s: nothing of the model's mixed in up to 30 mph, all of it from 40
+QUICK_RAMP_SPEED = 25. * 0.44704  # m/s: under it the ramp "immediately", BluePilot's own "fast" from there
+RAMP_FAST, RAMP_IMMEDIATELY = 2, 3  # LatCtlRampType_D_Rq
+QUICK_WHEEL_RATE = 60. / 2912.  # 1/m per s: the command itself then moves no faster than 60 deg/s of wheel (2912 deg per 1/m)
+# m/s: no lead standing still, all of it up to 15 mph, none from 20
 QUICK_LEAD_SPEEDS = (.5, 1.5, 15. * 0.44704, 20. * 0.44704), (0., 1., 1., 0.)
-QUICK_GAIN = 2.  # the command asks for this much more of what the wheel is short of (or past)
+QUICK_GAIN = 2.  # the command asks for this much more of what the wheel is short of (or past) beyond the slack:
+QUICK_SLACK = (8. * 0.44704, 12. * 0.44704), (.002, .003)  # m/s, 1/m: 6 - 9 deg of wheel. Without it a quick answer overshoots
 QUICK_LEAD_MAX = .01  # 1/m, half of what the message can say
 QUICK_STEP = .05  # s, 20 Hz
 QUICK_RETURN = 1.  # s from the driver letting go of the wheel to all of the lead
@@ -183,12 +187,14 @@ def dashboard(car_state) -> None:
 
 
 class QuickSteering:
-  """Stands in for the BluePilot curvature strategy's update: the same strategy with a command that leads in town (patch F12).
+  """Stands in for the BluePilot curvature strategy's update: the same strategy, quicker in town (patches F12, F13).
 
-  curvature asked = what openpilot wants + QUICK_GAIN * (what it wants - what the wheel does), and none of the model's "what
-  the car does in 0.2 s" mixed in. Everything after it is BluePilot's own: 0.02 1/m, its rate limits, the band around the
-  measured curvature from 20 mph, the hand-back to a turning driver; and the panda's checks are what they were. While the
-  driver holds the wheel there is no lead: it would pull against him."""
+  - none of the model's "what the car does in 0.2 s" mixed into the command
+  - the power steering is asked to follow "immediately" instead of "fast", by a command that moves at most 60 deg/s of wheel
+  - far behind (beyond QUICK_SLACK), the command leads by QUICK_GAIN times the rest, so it turns back in time too
+  Everything after it is BluePilot's own: 0.02 1/m, its rate limits, the band around the measured curvature from 20 mph, the
+  hand-back to a turning driver; and the panda's checks are what they were. While the driver holds the wheel there is no lead: it
+  would pull against him."""
 
   def __init__(self, curv):
     self.curv = curv
@@ -206,14 +212,21 @@ class QuickSteering:
 
   def update(self, CC, CS, actuators, apply_curvature_last, CP):
     v_ego, wanted = CS.out.vEgoRaw, actuators.curvature
-    town = float(np.interp(v_ego, QUICK_SPEEDS, (1., 0.)))
+    blend = float(np.interp(v_ego, QUICK_SPEEDS, (0., 1.)))
+    self.curv.pc_blend_ratio_low_C, self.curv.pc_blend_ratio_high_C = (blend * was for was in self.blends)
     self.hands_off = min(self.hands_off + QUICK_STEP, QUICK_RETURN) if CC.latActive and not CS.out.steeringPressed else 0.
-    self.curv.pc_blend_ratio_low_C, self.curv.pc_blend_ratio_high_C = ((1. - town) * blend for blend in self.blends)
-    wheel = self.wheel_curvature(CS)
-    if CC.latActive and wheel is not None:
-      share = float(np.interp(v_ego, *QUICK_LEAD_SPEEDS)) * self.hands_off / QUICK_RETURN
-      wanted += share * float(np.clip(QUICK_GAIN * (wanted - wheel), -QUICK_LEAD_MAX, QUICK_LEAD_MAX))
-    return self.inner(CC, CS, SimpleNamespace(curvature=wanted), apply_curvature_last, CP)
+    immediately = CC.latActive and v_ego < QUICK_RAMP_SPEED
+    if immediately:
+      wheel = self.wheel_curvature(CS)
+      if wheel is not None:
+        slack = float(np.interp(v_ego, *QUICK_SLACK))
+        behind = wanted - wheel - float(np.clip(wanted - wheel, -slack, slack))
+        share = float(np.interp(v_ego, *QUICK_LEAD_SPEEDS)) * self.hands_off / QUICK_RETURN
+        wanted += share * float(np.clip(QUICK_GAIN * behind, -QUICK_LEAD_MAX, QUICK_LEAD_MAX))
+      step = QUICK_WHEEL_RATE * QUICK_STEP
+      wanted = float(np.clip(wanted, apply_curvature_last - step, apply_curvature_last + step))
+    result = self.inner(CC, CS, SimpleNamespace(curvature=wanted), apply_curvature_last, CP)
+    return result._replace(ramp_type=RAMP_IMMEDIATELY) if immediately and result.ramp_type == RAMP_FAST else result
 
 
 def quick_steering(bp, CP) -> None:

@@ -11,7 +11,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 
 | | |
 |---|---|
-| Steering | Works, no minimum speed. In town only with Ford Controller on **BluePilot Curvature** (section 8); it was slow under ~20 mph even so, F12 is the fix (not driven yet). No tight turns |
+| Steering | Works, no minimum speed. In town only with Ford Controller on **BluePilot Curvature** (section 8); under ~17 mph the power steering turns the wheel at 8 - 9 deg/s only; F13 tries to lift that (not driven yet). No tight turns |
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
@@ -202,7 +202,19 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
   with either method. In town the model asked for more than that 15 - 40 % of the time under 17 mph.
 - **Why it was slow** (F12): what went out was 0.6 of what openpilot wanted + 0.4 of what the wheel already did (BluePilot mixes in the
   model's near future), and the power steering takes 2 - 4 s to follow. Fitted, per second: 5 mph `0.25 command - 0.54 wheel`, 10 mph
-  `0.16 - 0.13`, 15 mph `0.41 - 0.40`. Not known yet: the same from 17 to 28 mph.
+  `0.16 - 0.13`, 15 mph `0.41 - 0.40`. Those were big turns; the evening showed it is a limit, not a delay:
+
+| mph | Wheel speed when more than 20 deg behind, half the time / 1 in 10 | Small corrections: answer (to command / back), after |
+|---|---|---|
+| 3 - 8 | 3 / 15 deg/s | 0.20 / 0.59, 1.4 s |
+| 8 - 12 | 8 / 10 | 0.42 / 1.51, 1.6 s |
+| 12 - 17 | 9 / 14 | 0.77 / 1.16, 1.2 s (another drive: 3.5 / 3.9, 0.4 s) |
+| 17 - 20 | | 1.72 / 1.86, 0.6 s |
+| 20 - 25 | | 2.58 / 2.77, 0.6 s |
+| 25 - 30 | | 4.34 / 4.35, at once |
+
+- F12's lead overshoots a power steering that answers this quickly to small corrections; F13 doesn't, and asks for the ramp
+  "immediately" instead of "fast". `steer_report.py` prints the wheel speed: compare with this table.
 
 ## 9. CAN cheat sheet (HS-CAN2, the comma's bus 0)
 
@@ -234,7 +246,7 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `start.py` | A whole start with times | Reads codes only |
 | `steer_check.py` | Car picked, panda faults, power steering | No |
 | `report.py` | What gas and brake did in the last drive | No |
-| `steer_report.py` | What steering did in the last two drives | No |
+| `steer_report.py` | What steering did in the last three drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
 | `read_can.py` | For a computer: reads those files | No |
 | `brakes.py`, `starts.py`, `dash.py` | The parked experiments of section 6. Done, kept for the record | **Yes, parked only** |

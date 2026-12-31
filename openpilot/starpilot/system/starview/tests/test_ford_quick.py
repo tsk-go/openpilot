@@ -1,5 +1,5 @@
-"""The Ford's steering leads in town (branch ford-interceptor, patch F12, starview_interceptor.QuickSteering): the whole chain,
-StarPilot's own BluePilot controller and the panda's Ford safety, around a power steering that answers as the car's did."""
+"""The Ford's steering in town (branch ford-interceptor, patches F12 and F13, starview_interceptor.QuickSteering): the whole
+chain, StarPilot's own BluePilot controller and the panda's Ford safety, around a power steering that answers as the car's did."""
 import inspect
 import math
 
@@ -22,8 +22,11 @@ from openpilot.starpilot.car.ford.controller_selection import FordController
 MPH = 0.44704
 LMC = 0x3D3
 RATIO, WHEELBASE = 16.8, 3.025
-# d(wheel)/dt = to * command - back * wheel, fitted on the Dec 30 drive around these speeds (1/s)
-ANSWER = {5.: (.25, .54), 10.: (.16, .13), 15.: (.41, .40)}
+# d(wheel)/dt = to * command - back * wheel (1/s), for small corrections, and never faster than the ramp: the Dec 30 drives
+ANSWER = {5.: (.20, .59), 10.: (.42, 1.51), 15.: (1.2, 1.5), 18.5: (1.72, 1.86), 22.5: (2.58, 2.77), 27.5: (4.34, 4.35)}
+DEGREES = 2912.  # of wheel per 1/m
+RAMP = 12. / DEGREES
+QUICK = {"steering": (4.3, 4.3), "ramp": 150. / DEGREES}  # if it does follow "immediately"
 
 
 def answer(mph):
@@ -47,9 +50,9 @@ class Road(StraightRoadInputs):
 
 
 def drive(asked, mph, seconds=4., quick=True, hands=None, wheel=0., car_fw=None, choice=FordController.BLUEPILOT_CURVATURE, pinion=True,
-          steering=None, dead=.1):
+          steering=None, ramp=RAMP, dead=.1):
   """20 Hz: (time, curvature sent, wheel's curvature), openpilot's sign. asked and hands (Nm) may be functions of the time;
-  steering: another power steering's (to, back); dead: its dead time, s."""
+  steering, ramp: another power steering's (to, back) and limit; dead: its dead time, s."""
   cp = params() if car_fw is None else params(car_fw=car_fw)
   init_ford_safety_param_starpilot(cp, STARTUP["on+pinion" if pinion else "on"])
   controller, inputs = CarController(DBC[cp.carFingerprint], cp), Road(choice, pinion)
@@ -97,7 +100,7 @@ def drive(asked, mph, seconds=4., quick=True, hands=None, wheel=0., car_fw=None,
           sent = -((((data[0] << 3) | (data[1] >> 5)) * 2e-5) - .02)
           out.append((t, sent, wheel, data))
           queue.append(sent)
-          wheel += .05 * (to * queue.pop(0) - back * wheel)
+          wheel += .05 * float(np.clip(to * queue.pop(0) - back * wheel, -ramp, ramp))
   finally:
     safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0)
     if not quick:
@@ -109,15 +112,37 @@ def at(run, t):
   return next(row for row in run if row[0] >= t - 1e-6)
 
 
+def ramp_type(data):
+  return data[6] >> 4 & 3
+
+
 @pytest.mark.parametrize("sign", (-1., 1.))
-@pytest.mark.parametrize("mph, asked, now, before", [
-  (5., .006, .40, .25), (10., .006, .50, .22), (15., .002, .85, .45), (15., .006, .80, .45), (15., .012, .75, .45)])
-def test_it_gets_there_much_sooner_and_not_past_it(mph, asked, now, before, sign):
+@pytest.mark.parametrize("mph, asked, better", [(5., .012, 1.6), (10., .004, 1.5), (10., .012, 1.8), (15., .002, 1.2), (15., .006, 1.2), (22., .002, 1.05)])
+def test_with_the_power_steering_as_it_was_it_gets_further(mph, asked, better, sign):
   quick, plain = drive(sign * asked, mph, 8.), drive(sign * asked, mph, 8., quick=False)
-  assert at(plain, 2.)[2] / (sign * asked) < before
-  assert at(quick, 2.)[2] / (sign * asked) > now
-  assert max(row[2] / (sign * asked) for row in quick) < 1.08
+  assert at(quick, 2.)[2] / at(plain, 2.)[2] > better
+  assert max(row[2] / (sign * asked) for row in quick) < 1.03
   assert max(abs(row[1]) for row in quick) <= .02
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("dead", (.1, .2))
+@pytest.mark.parametrize("mph, asked", [(5., .001), (5., .004), (5., .012), (10., .001), (10., .004), (10., .012), (15., .001), (15., .004), (15., .012),
+                                        (18., .002), (22., .002), (27., .001)])
+def test_with_one_that_follows_immediately_it_is_there_in_a_second_and_doesnt_swing(mph, asked, dead, sign):
+  # F12 went 30 - 80 % past it here
+  run = [row[2] / (sign * asked) for row in drive(sign * asked, mph, 8., dead=dead, **QUICK)]
+  assert run[24] > .85 and max(run) < 1.15 and np.ptp(run[-60:]) < .02
+
+
+def test_the_command_never_moves_faster_than_60_degrees_a_second_in_town():
+  run = drive(lambda t: .02 if int(t) % 2 else -.02, 12., 6., **QUICK)
+  assert max(np.abs(np.diff([row[1] for row in run]))) * DEGREES / .05 < 63.
+
+
+def test_the_ramp_is_immediately_in_town_and_bluepilots_from_25_mph():
+  assert {ramp_type(row[3]) for row in drive(.002, 12., 1.)} == {ramp_type(row[3]) for row in drive(.002, 24.9, 1.)} == {3}
+  assert {ramp_type(row[3]) for row in drive(.002, 25.1, 1.)} == {ramp_type(row[3]) for row in drive(.002, 12., 1., quick=False)} == {2}
 
 
 def test_without_ours_the_command_is_the_logs():
@@ -126,37 +151,34 @@ def test_without_ours_the_command_is_the_logs():
     assert sent == pytest.approx(.6 * .004 + .4 * wheel, abs=4e-5)
 
 
-@pytest.mark.parametrize("mph", (5., 15., 24.))
+@pytest.mark.parametrize("mph", (5., 15., 24., 28.))
 def test_straight_ahead_it_does_nothing(mph):
   assert all(sent == pytest.approx(0., abs=1e-9) for _, sent, _, _ in drive(0., mph, 2.))
 
 
-def test_it_comes_back_to_straight_without_swinging_through():
-  run = drive(lambda t: .008 if t < 4 else 0., 15., 9.)
-  assert at(run, 4.)[2] > .0072 and at(run, 5.5)[2] < .0032
-  assert min(row[2] for row in run) > -.0004
+@pytest.mark.parametrize("kind", ({}, QUICK))
+def test_it_comes_back_to_straight_without_swinging_through(kind):
+  run = drive(lambda t: .008 if t < 4 else 0., 15., 9., **kind)
+  assert at(run, 4.)[2] > .0055 and at(run, 6.5)[2] < .0015
+  assert min(row[2] for row in run) > -.0006
 
 
-def test_a_weaving_request_isnt_blown_up():
-  # 0.4 Hz, a fast lane correction: what the car does stays under what is asked for
-  run = drive(lambda t: .003 * math.sin(2 * math.pi * .4 * t), 15., 12.)
-  assert .0012 < max(row[2] for row in run[100:]) < .003
+@pytest.mark.parametrize("kind", ({}, QUICK))
+def test_a_weaving_request_isnt_blown_up(kind):
+  # 0.4 Hz, a fast lane correction
+  run = drive(lambda t: .003 * math.sin(2 * math.pi * .4 * t), 15., 12., **kind)
+  assert .0006 < max(row[2] for row in run[100:]) < .0033
 
 
-@pytest.mark.parametrize("mph, steering, dead, past", [
-  (15., None, .4, 1.1),  # the fit can't tell a dead time up to this from none
-  (15., (.9, .9), .3, 1.1),  # twice as quick as measured
-  (18., (3.3, 3.3), .2, 1.15), (20., (3.3, 3.3), .2, 1.05)])  # as quick as other Fords' above 20 mph
-def test_a_quicker_or_later_power_steering_doesnt_swing(mph, steering, dead, past):
-  run = drive(.0015, mph, 8., steering=steering, dead=dead)
-  assert max(row[2] for row in run) < past * .0015
-  assert np.ptp([row[2] for row in run[-40:]]) < .0001
-
-
-def test_the_lead_has_an_end_and_there_is_none_standing_still():
-  still = (0., 0.)
-  assert at(drive(0., 12., 2., wheel=.02, steering=still), 1.9)[1] == pytest.approx(-.01, abs=4e-5)
-  assert at(drive(.004, 1., 2., steering=still), 1.9)[1] == pytest.approx(.004, abs=4e-5)
+def test_the_lead_begins_beyond_the_slack_has_an_end_and_there_is_none_standing_still():
+  still = {"steering": (0., 0.)}
+  sent = lambda asked, mph, wheel=0.: at(drive(asked, mph, 3., wheel=wheel, **still), 2.9)[1]  # noqa: E731
+  assert sent(.0028, 15.) == pytest.approx(.0028, abs=4e-5)
+  assert sent(.005, 15.) == pytest.approx(.005 + 2 * (.005 - .003), abs=6e-5)
+  assert sent(.005, 5.) == pytest.approx(.005 + 2 * (.005 - .002), abs=6e-5)
+  assert sent(.005, 17.5) == pytest.approx(.005 + (.005 - .003), abs=6e-5)
+  assert sent(.005, 1.) == pytest.approx(.005, abs=4e-5)
+  assert sent(0., 12., .02) == pytest.approx(-.01, abs=4e-5)
 
 
 @pytest.mark.parametrize("push", (-2., 2.))
@@ -167,21 +189,20 @@ def test_no_lead_against_a_driver_holding_the_wheel(push):
 
 
 def test_after_the_driver_lets_go_the_lead_comes_back_over_a_second():
-  run = drive(.004, 15., 3., hands=lambda t: 2. if t < 1. else 0.)
-  assert all(sent <= .004 + 4e-5 for t, sent, _, _ in run if t < 1.)
-  lead = [sent - .004 for t, sent, _, _ in run if 1. <= t < 1.5]
-  assert max(np.diff(lead)) < .0006 and lead[-1] > .002
+  run = drive(.008, 15., 3., hands=lambda t: 2. if t < 1. else 0., steering=(0., 0.))
+  assert all(sent <= .008 + 4e-5 for t, sent, _, _ in run if t < 1.)
+  assert at(run, 1.5)[1] == pytest.approx(.008 + .5 * .01, abs=.0011) and at(run, 2.3)[1] == pytest.approx(.018, abs=6e-5)
 
 
-@pytest.mark.parametrize("mph", (25., 28., 45.))
+@pytest.mark.parametrize("mph", (40., 55.))
 @pytest.mark.parametrize("asked", (.0005, -.003))
-def test_from_25_mph_on_it_is_bluepilots_to_the_bit(mph, asked):
+def test_from_40_mph_on_it_is_bluepilots_to_the_bit(mph, asked):
   assert [row[3] for row in drive(asked, mph, 2.)] == [row[3] for row in drive(asked, mph, 2., quick=False)]
 
 
-def test_in_between_it_fades():
-  sent = [at(drive(.002, mph, 1.3, wheel=.001, steering=(0., 0.)), 1.2)[1] for mph in (15., 17.5, 20., 22.5, 25.)]
-  assert sent == pytest.approx([.004, .9 * .003 + .1 * .001, .002 - .2 * .001, .002 - .3 * .001, .002 - .4 * .001], abs=6e-5)
+def test_the_models_part_comes_back_from_30_to_40_mph():
+  sent = [at(drive(.002, mph, 2.5, wheel=.001, steering=(0., 0.)), 2.4)[1] for mph in (22., 30., 35., 39.9)]
+  assert sent == pytest.approx([.002, .002, .002 - .2 * .001, .002 - .4 * .001], abs=6e-5)
 
 
 def test_the_wheel_is_measured_by_its_angle_with_the_pinion_setting_off_too():
