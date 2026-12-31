@@ -60,7 +60,7 @@ ANGLE_TOWN_SPEEDS = (15. * 0.44704, 20. * 0.44704)  # m/s
 # what the curvature's copy lacks at that moment, so arriving sooner can't take the wheel past what is wanted
 ANGLE_STEP = .4 * CALL
 LATERAL_ACCEL = 3.  # m/s^2: no more of a turn than this is asked for (comma's own limit)
-TOWN_SPEEDS = (30. * 0.44704, 40. * 0.44704)  # m/s: ours up to 30 mph, from 40 on BluePilot's alone (and the model's part mixed in)
+TOWN_SPEEDS = (35. * 0.44704, 45. * 0.44704)  # m/s: ours up to 35 mph, from 45 on BluePilot's alone (and the model's part mixed in)
 DRIVER_TURN_SPEED = 25. * 0.44704  # m/s: under it, while the driver turns the car himself,
 DRIVER_TURN_ANGLE = 30.  # deg: the wheel this far round
 DRIVER_TURN_CALLS = 6  # 0.3 s at 20 Hz of him holding it: not asked to steer at all until he lets go
@@ -217,7 +217,7 @@ def toward(value: float, target: float, step: float) -> float:
 class TownSteering:
   """Around the BluePilot curvature strategy, for a power steering this slow (patches F12 - F14, F17 - F19).
 
-  - the curvature as before, and none of the model's "what the car does in 0.2 s" mixed into it up to 30 mph: it took every correction to 0.6
+  - the curvature as before, and none of the model's "what the car does in 0.2 s" mixed into it up to 35 mph: it took every correction to 0.6
   - what the power steering's own copy of the curvature still lacks (or has too much) of what is wanted, as a path angle, in its own K2:
     what BluePilot's firmware control does since v0.4 (core/carcontroller_ext.py _path), here with a panda that takes as much of it in town
   - while the driver turns the car himself it isn't asked to steer, so nothing old is left in it when he lets go

@@ -313,3 +313,7 @@ F19. Twice the path angle in town (Dec 30; the owner's decision, told what it me
     (180000): with a camera, or up to 0.25 rad, not one decided differently. `TownSteering`: 0.5 up to 15 mph, 0.25 from 20. Simulated: 90 deg of wheel
     after 4 s instead of 7, 105 - 109 after 5 s of a tighter turn instead of 75, 127 at most; out of that it takes 1 - 1.5 s longer to be straight (4.5 s).
     All panda images rebuilt. Tests: `test_ford_starview.py` (24 more), `test_ford_quick.py` (132). Not driven yet.
+F20. The path angle at full strength up to 35 mph, gone by 45 (Dec 31; F17: 30 and 40, so half of it at 35). Simulated at 35 mph, the hardest turn asked
+    for (3 m/s2, 36 deg of wheel) after 2 s: 32 - 34 deg instead of 23 - 25. F19's larger limit stays at 22 mph: from 30 on the hardest turn never needs
+    more than 0.25 rad for long, so it would change nothing there (the same to the degree), and a wrong 0.5 rad would be a turn of 5.8 m/s2 and more.
+    No panda change. Tests: `test_ford_quick.py` (146). Not driven yet.

@@ -224,7 +224,7 @@ def test_the_curvature_is_what_is_wanted_and_the_angle_goes_again(mph, asked, si
 
 
 @pytest.mark.parametrize("kind", ({}, QUICK, LOT, {"k2": .8}, {"dead": .3}))
-@pytest.mark.parametrize("mph", (6., 15., 24., 28., 33.))
+@pytest.mark.parametrize("mph", (6., 15., 24., 28., 33., 38., 44.))
 def test_the_power_steering_is_never_asked_for_more_than_a_turn_of_3_ms2_or_faster_than_it_goes(mph, kind):
   run = drive(lambda t: .04 if t < 3 else -.04 if t < 7 else 0., mph, 10., **kind)
   copy = 0.
@@ -317,16 +317,25 @@ def test_the_display_stays_openpilots_while_he_turns():
   assert applied == 0.
 
 
-@pytest.mark.parametrize("mph", (40., 55.))
+@pytest.mark.parametrize("mph", (45., 60.))
 @pytest.mark.parametrize("asked", (.0005, -.003))
-def test_from_40_mph_on_it_is_bluepilots_to_the_bit(mph, asked):
+def test_from_45_mph_on_it_is_bluepilots_to_the_bit(mph, asked):
   assert [row[3] for row in drive(asked, mph, 2.)] == [row[3] for row in drive(asked, mph, 2., quick=False)]
 
 
-def test_the_angle_is_gone_by_40_mph():
-  assert [max(abs(row[4]) for row in drive(.003, mph, 2.)) > .01 for mph in (28., 34., 40.)] == [True, True, False]
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("kind", ({}, LOT))
+def test_up_to_35_mph_the_hardest_turn_is_there_in_2_seconds(kind, sign):
+  # 3 m/s2: 36 deg of wheel. More than 0.25 rad would change nothing here
+  run, plain = drive(sign * town_limit(35.), 35., 4., **kind), drive(sign * town_limit(35.), 35., 4., quick=False, **kind)
+  assert at(run, 2.)[2] / town_limit(35.) * sign > .87 and at(plain, 2.)[2] / town_limit(35.) * sign < .6
+  assert max(row[2] * sign for row in run) < town_limit(35.) * 1.02 and max(abs(row[4]) for row in run) < .25
+
+
+def test_the_angle_is_gone_by_45_mph():
+  assert [max(abs(row[4]) for row in drive(.003, mph, 2.)) > .01 for mph in (33., 39., 45.)] == [True, True, False]
   # and going faster in a turn nothing of it stays
-  run = drive(.005, lambda t: 28. + 4. * t, 4.)
+  run = drive(.005, lambda t: 33. + 4. * t, 4.)
   assert max(abs(row[4]) for row in run) > .03 and all(row[4] == 0. for row in run if row[0] > 3.4)
 
 
