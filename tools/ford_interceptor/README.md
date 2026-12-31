@@ -309,6 +309,24 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
   turns there took 230 - 600. So corners stay his; what can be better is when it begins (the plan had both turns 1.2 s earlier) and how strong it is
   after he lets go (it was weak for 2 - 4 s when it hadn't been asked to steer meanwhile): F21.
 
+- **On F21** (Dec 31, 5 minutes). Where the wheel stops, hands off, its copies at 105 - 127 deg by the table's numbers, the motor at 0 A:
+
+| mph | 7.5 | 8 - 13 | 10 - 15 | 10 (Dec 30, F19) |
+|---|---|---|---|---|
+| The wheel, deg | 104 | 95 | 87 - 90 | 83 |
+
+  So it is a limit of its own, about 0.03 1/m. And a turn it was left alone with at the end (6 mph):
+
+| | 0 s | 0.5 | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 |
+|---|---|---|---|---|---|---|---|---|
+| Asked for, deg | 62 | 32 | 28 | 11 | 4 | 3 | 2 | 3 |
+| The wheel | 86 | 77 | 65 | 52 | 41 | 27 | 16 | 2 |
+| Simulated, F21 | 80 | 73 | 63 | 51 | 40 | 29 | 18 | 7 |
+| Simulated, F22 | 80 | 73 | 37 | 18 | 12 | 3 | -6 | -6 |
+
+  Its copies only creep back, 22 deg a second. When the driver lets go of a turn and hardly anything is asked for, the wheel comes back by itself as
+  if on a spring: 147, 119, 81, 62, 43, 23, 10 deg every 0.25 s. After the 0.1 s without being asked (F21) it had 50 - 90 % of its strength at once.
+
 - BluePilot's own version of this ("Database Tuning", on by default there) comes with its own panda safety. StarPilot has v0.2.1 without it.
   Once StarPilot takes a newer one, F17 can go.
 

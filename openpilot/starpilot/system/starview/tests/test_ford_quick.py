@@ -1,4 +1,4 @@
-"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14 and F17 - F21, starview_interceptor.TownSteering): the whole
+"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14 and F17 - F22, starview_interceptor.TownSteering): the whole
 chain, StarPilot's own BluePilot controller and the panda's Ford safety, around a power steering that does what the car's does."""
 import inspect
 import math
@@ -33,9 +33,11 @@ class PowerSteering:
   """As BluePilot's table has it (starview_interceptor), and the wheel after it: 0.1 s dead and then 0.3 s, the owner's Dec 30 recording with
   the path angle in it (30 stretches hands off, 4 deg off on average, nothing fitted but these two)."""
 
-  def __init__(self, wheel=0., dead=.1, lag=.3, rate=1., k2=1., angle_rate=.1, weak=0.):
+  def __init__(self, wheel=0., dead=.1, lag=.3, rate=1., k2=1., angle_rate=.1, weak=0., back=0., stops=9.):
     self.curvature, self.angle, self.time, self.wheel = wheel, 0., 5., wheel
     self.lag, self.rate, self.k2, self.angle_rate = lag, rate, k2, angle_rate
+    self.stops = stops  # 1/m: no further than this, whatever its copies hold
+    self.back = back  # s: how the wheel comes back by itself, the steering can't pull it faster than that
     self.weak, self.since = weak, 1e3  # s: asked again after a pause it starts at a third of its strength, all of it after so long
     self.queue = [wheel] * round(dead / .05)
     self.target = wheel
@@ -51,8 +53,11 @@ class PowerSteering:
     self.time = min(self.time + .01, max(5. - 40. * abs(self.curvature), 3.))
     ahead = min(max(.28 * speed * 3.6 * self.time, 85.), 140.)
     self.target = self.curvature + self.k2 * float(np.interp(ahead, (80., 100., 150.), (.05, .04, .0266))) * self.angle
-    self.queue.append(self.target * (min(.33 + .67 * self.since / self.weak, 1.) if self.weak else 1.))
-    self.wheel += (self.queue.pop(0) - self.wheel) * .05 / self.lag
+    self.queue.append(min(max(self.target, -self.stops), self.stops) * (min(.33 + .67 * self.since / self.weak, 1.) if self.weak else 1.))
+    step = (self.queue.pop(0) - self.wheel) * .05 / self.lag
+    if self.back and step * self.wheel < 0.:
+      step = math.copysign(min(abs(step), abs(self.wheel) * .05 / self.back + 10. / DEGREES * .05), step)
+    self.wheel += step
 
 
 class Road(StraightRoadInputs):
@@ -213,7 +218,7 @@ def test_from_20_mph_a_quarter_of_a_radian(sign):
 def test_speeding_up_out_of_a_turn_the_panda_takes_every_message(a_second, sign):
   # drive() itself fails on a refused one. The car's best is some 10 mph a second
   run = drive(sign * .06, lambda t: 10. + a_second * max(t - 3., 0.), 6.)
-  assert abs(at(run, 3.)[4]) > .45 and all(abs(row[4]) <= .2505 for row in run if 10. + a_second * (row[0] - 3.) > 22.)
+  assert abs(at(run, 3.)[4]) > .4 and all(abs(row[4]) <= .2505 for row in run if 10. + a_second * (row[0] - 3.) > 22.)
 
 
 @pytest.mark.parametrize("kind", ({}, LOT))
@@ -238,7 +243,8 @@ def test_the_power_steering_is_never_asked_for_more_than_a_turn_of_3_ms2_or_fast
   copy = 0.
   for before, row in zip(run, run[1:], strict=False):
     copy = min(max(row[1], copy - .00015), copy + .00015)
-    assert abs(row[4] - before[4]) <= .02 + 5e-4 + 1e-9 and abs(row[4]) <= (.5 if mph < 20. else .25)
+    assert not mode(row[3]) or not mode(before[3]) or abs(row[4] - before[4]) <= .02 + 5e-4 + 1e-9
+    assert abs(row[4]) <= (.5 if mph < 20. else .25)
     assert abs(row[4]) * .029 * np.sign(row[4]) * np.sign(copy) + abs(copy) <= max(town_limit(mph), abs(copy)) + 1e-4
 
 
@@ -390,6 +396,104 @@ def test_a_plan_that_flickers_is_no_turn():
   for there in (lambda t: int(t * 20. + 1e-6) % 2, lambda t: .5 <= t < .64):
     run = drive(0., 8., 2., plan=lambda now, ahead, there=there: .03 * bool(there(now)) * min(ahead, 1.))
     assert all(row[4] == 0. and row[1] == pytest.approx(0., abs=1e-9) for row in run)
+
+
+def before_f22(monkeypatch):
+  for name, value in (("RELEASE_OVER", 9.), ("WHEEL_AHEAD", 9.)):
+    monkeypatch.setattr(interceptor, name, value)
+
+
+def back_at(run, since, degrees, sign=1.):
+  return next(row[0] for row in run if row[0] > since and row[2] * sign * DEGREES < degrees) - since
+
+
+def its_plan(asked):
+  return lambda t, later: asked(t + max(later - .5, 0.))  # what openpilot asks for is half a second ahead
+
+
+CAR = {"back": .8, "lag": .2, "stops": 95. / DEGREES}  # Dec 31: the wheel by itself, and where it stops
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("mph", (6., 12., 18.))
+@pytest.mark.parametrize("turn, there, much", [(40., .6, .2), (90., 1.2, 1.8)])
+def test_out_of_a_turn_the_wheel_is_back_much_sooner(turn, there, much, mph, sign, monkeypatch):
+  if turn == 90. and mph == 18.:
+    pytest.skip("more than 3 m/s2")
+  # as openpilot asks for it: less and less over a second
+  asked = lambda t: sign * turn / DEGREES * min(max(6. - t, 0.), 1.)  # noqa: E731
+  run = drive(asked, mph, 11., plan=its_plan(asked), **CAR)
+  off = [i for i, row in enumerate(run) if mode(row[3]) == 0]
+  assert len(off) == 2 and off[1] == off[0] + 1 and 5. < run[off[0]][0] < 6. and all(run[i][1] == run[i][4] == 0. for i in off)
+  assert back_at(run, 6., 8., sign) < there and min(row[2] * sign for row in run) * DEGREES > -4.
+  before_f22(monkeypatch)
+  late = drive(asked, mph, 11., plan=its_plan(asked), **CAR)
+  assert back_at(late, 6., 8., sign) > back_at(run, 6., 8., sign) + much
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+def test_it_holds_on_to_a_turn_that_only_eases_or_goes_on(sign):
+  eases = drive(lambda t: sign * (60. if t < 5. else 42.) / DEGREES, 9., 9., **CAR)
+  # openpilot asks for much less for a moment, its plan still has the turn a second from now
+  goes_on = drive(lambda t: sign * (60. if not 5. < t < 5.4 else 20.) / DEGREES, 9., 9., plan=lambda t, later: sign * 60. / DEGREES, **CAR)
+  assert all(mode(row[3]) for run in (eases, goes_on) for row in run)
+  # without a plan that says so it lets go
+  assert not all(mode(row[3]) for row in drive(lambda t: sign * (60. if not 5. < t < 5.4 else 20.) / DEGREES, 9., 9., plan=lambda *_: 0., **CAR))
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+def test_it_lets_go_earlier_when_the_plan_has_the_end_of_the_turn(sign):
+  asked = lambda t: sign * 80. / DEGREES * min(max(9. - t, 0.) / 4., 1.)  # noqa: E731
+  gone = [next(row[0] for row in drive(asked, 9., 9., plan=plan, **CAR) if mode(row[3]) == 0) for plan in (
+    lambda t, later: asked(t + later), lambda t, later: .7 * asked(t))]
+  assert gone[0] < gone[1] - .3 and gone[0] > 5.3
+
+
+def test_one_picture_of_the_plan_isnt_the_end_of_a_turn():
+  asked = lambda t: (80. if t < 5. else 52.) / DEGREES  # noqa: E731
+  assert all(mode(row[3]) for row in drive(asked, 9., 8., plan=lambda t, later: 0. if 5.5 < t < 5.6 else 60. / DEGREES, **CAR))
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+def test_past_where_the_wheel_stops_hardly_anything_more_is_asked_for(sign, monkeypatch):
+  def most():  # what its copies hold
+    copy = angle = top = 0.
+    for row in drive(sign * .05, 9., 10., **CAR):
+      copy, angle = min(max(row[1], copy - .00015), copy + .00015), min(max(row[4], angle - .005), angle + .005)
+      top = max(top, sign * (copy + .0475 * angle))
+    return top * DEGREES
+  assert 105. < most() < 112.
+  before_f22(monkeypatch)
+  assert most() > 125.
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("mph", (20.5, 25., 33.))
+def test_from_20_mph_it_is_never_let_go_of(mph, sign):
+  # the panda wants a curvature near the one the car has there; drive() fails on a refused message
+  asked = lambda t: sign * min(.02, town_limit(mph)) * min(max(4. - t, 0.), 1.)  # noqa: E731
+  assert all(mode(row[3]) for row in drive(asked, mph, 7., plan=its_plan(asked), **CAR))
+
+
+def test_without_a_plan_only_by_what_is_asked_for():
+  # his hand on the wheel for a moment: none is kept then, and that isn't one of a turn that ends
+  asked = lambda t: (60. if t < 5. else 42.) / DEGREES  # noqa: E731
+  run = drive(asked, 9., 8., hands=lambda t: 1.5 if 4.98 < t < 5.24 else 0., plan=lambda t, later: asked(t), **CAR)
+  assert all(mode(row[3]) for row in run)
+
+
+def test_a_moment_of_less_isnt_the_end_of_a_turn():
+  # 0.1 s of it, and his hand has the wheel further round than its copies hold: neither is a turn to let go of
+  assert all(mode(row[3]) for row in drive(lambda t: (60. if not 5. < t < 5.09 else 10.) / DEGREES, 9., 8., plan=lambda *_: 0., **CAR))
+  assert all(mode(row[3]) for row in drive(20. / DEGREES, 9., 4., plan=lambda *_: 0., driver=lambda t: 60. if 2. < t < 2.2 else None, **CAR))
+  # nor when the wheel isn't past what is asked for, whatever its copies should hold by now
+  slow = drive(lambda t: (60. if t < 3. else 30.) / DEGREES, 9., 5., plan=lambda *_: 0., rate=.3, **CAR)
+  assert all(mode(row[3]) for row in slow)
+
+
+def test_he_turns_it_back_himself_and_it_gives_way():
+  run = drive(lambda t: .02 if t < 5. else 0., 8., 7., plan=lambda *_: 0., hands=lambda t: -2. if t > 4.9 else 0., **CAR)
+  assert 2 <= sum(mode(row[3]) == 0 for row in run) <= 4 and all(row[1] <= 1e-9 for row in run if row[0] > 5.4)
 
 
 @pytest.mark.parametrize("mph", (45., 60.))

@@ -303,7 +303,7 @@ F18. The path angle sent quicker (Dec 30). F17 sent it at the 0.1 rad a second t
     wanted: the angle is always what the curvature's copy lacks at that moment. Simulated, 40 deg asked for, after 1 / 1.5 / 2 s: 16 / 29 / 35 instead
     of 10 / 20 / 30 on the lot's fit, the same as F17 if the table is right. More than that takes a larger angle than 0.25 rad beside the
     curvature, which BluePilot's newer panda safety allows and this one doesn't: on the first drive with F17 two street turns ran into that limit after
-    2.5 s (README section 8). No panda change. Tests: `test_ford_quick.py` (120). Not driven yet.
+    2.5 s (README section 8). No panda change. Tests: `test_ford_quick.py` (120). Driven with F19 - F21.
 F19. Twice the path angle in town (Dec 30; the owner's decision, told what it means if openpilot is wrong). On the first drive with F17 two street turns
     ran into the 0.25 rad the panda takes beside a curvature. `ford_starview_path_angle` (`opendbc/safety/modes/ford_starview.h`, one line in
     ford.h's 0x3D3 check): up to 0.5 rad, what BluePilot's newer panda check takes for this power steering, if no camera is heard (so no other
@@ -312,11 +312,11 @@ F19. Twice the path angle in town (Dec 30; the owner's decision, told what it me
     shown such an angle as 0.25 and decides the rest; everything else reaches it as it is. Random messages through the panda before and after
     (180000): with a camera, or up to 0.25 rad, not one decided differently. `TownSteering`: 0.5 up to 15 mph, 0.25 from 20. Simulated: 90 deg of wheel
     after 4 s instead of 7, 105 - 109 after 5 s of a tighter turn instead of 75, 127 at most; out of that it takes 1 - 1.5 s longer to be straight (4.5 s).
-    All panda images rebuilt. Tests: `test_ford_starview.py` (24 more), `test_ford_quick.py` (132). Not driven yet.
+    All panda images rebuilt. Tests: `test_ford_starview.py` (24 more), `test_ford_quick.py` (132). Driven Dec 31, no message refused.
 F20. The path angle at full strength up to 35 mph, gone by 45 (Dec 31; F17: 30 and 40, so half of it at 35). Simulated at 35 mph, the hardest turn asked
     for (3 m/s2, 36 deg of wheel) after 2 s: 32 - 34 deg instead of 23 - 25. F19's larger limit stays at 22 mph: from 30 on the hardest turn never needs
     more than 0.25 rad for long, so it would change nothing there (the same to the degree), and a wrong 0.5 rad would be a turn of 5.8 m/s2 and more.
-    No panda change. Tests: `test_ford_quick.py` (146). Not driven yet.
+    No panda change. Tests: `test_ford_quick.py` (146). Driven with F21.
 F21. Turns begun earlier, and no weak seconds after the driver's own turn (Dec 31, from the drive on F19: two street turns at 9 - 11 mph, openpilot asking for up
     to 144 and 206 deg of wheel, taken over after 6 s in one). (1) The model's plan had both turns 1.2 s before it asked for any of them (its action
     speaks for about half a second ahead). `TownSteering.ahead`: what the plan's curve (yaw rate / speed) grows by from 0.4 s to at most 1.2 s ahead is asked
@@ -327,4 +327,13 @@ F21. Turns begun earlier, and no weak seconds after the driver's own turn (Dec 3
     2 - 4 s (all four times), asked all along nearly all of it at once (35 times). Now it isn't asked for 0.1 s, which empties its copies, then for at most
     5 deg until he lets go; from 20 to 25 mph as F17, where the panda would refuse messages otherwise. Also seen: at 9 - 11 mph the wheel stops at ~85
     deg with both signals at their most, both ways, and goes to 131 only as the car nearly stops. F19's 127 deg is the table's sum, not what this car does
-    at that speed, so a street corner (200 deg and more) stays out of reach. No panda change. Tests: `test_ford_quick.py` (168). Not driven yet.
+    at that speed, so a street corner (200 deg and more) stays out of reach. No panda change. Tests: `test_ford_quick.py` (168). Driven Dec 31: too slow back out of turns (F22).
+    A lane change by itself (signal held, Automatic Lane Changes on, steering only) worked at 22 - 28 mph; `tools/ford_interceptor/lane.py` says why one doesn't start.
+F22. Out of a turn quicker (Dec 31, from 5 minutes on F21). The power steering's copies creep back at 22 deg of wheel a second and no faster (at 0.1 rad a second for
+    the path angle, as the table says), so the wheel came back ~2 s after openpilot asked for it; not asked to steer it comes back by itself, 80 deg a second from
+    80 deg. `TownSteering.lets_go`: once copies and wheel are 8 - 10 deg past what is asked for and that is under 0.6 of the turn (the plan not going on with it a second
+    from now), or under 0.75 with the plan at half of it by then, it isn't asked for 0.1 s, which empties both, then for what is wanted as always. Up to 20 mph only (the
+    panda, as F21). Replayed on the recordings (20 minutes hands off): more than 20 deg too far round 12 % of the time instead of 19; that turn done 1.3 s sooner; let go 62 times, 4 of them with openpilot
+    asking for clearly more again within 1.5 s. (2) From 7 mph on the wheel stops at 83 - 104 deg whatever its copies hold (five turns, the motor doing nothing; ~0.03 1/m, a circle
+    of 180 - 230 ft), and what they held past it had to creep back first: over 85 deg never more than 15 past the wheel is asked for. No panda change. Tests: `test_ford_quick.py`
+    (194). Not driven yet.
