@@ -679,7 +679,7 @@ lock-state or wiper frames stop getting through.
 - Size, Dec 24: ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
   300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112. Branch `ford-interceptor`: + 540 / + 1100
   since F5 (its 112 / 236); its `*can_ignition_only` images 72 - 84 more since F7.
-  F8 is in `panda_h7_can_ignition_only` alone (+ 600 bytes; every other image is the same as before but for the version and the signature).
+  F8 is in `panda_h7_can_ignition_only` alone (+ 600 bytes, F10 + 164 more; every other image is the same as before but for the version and the signature).
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.
 - The comma four uses `panda_h7.bin.signed`.
@@ -1938,14 +1938,32 @@ F8. The brakes hear a camera from the key on (Dec 30; owner: "The camera device 
     `starview/tests/test_ford_idle.py` (32, compiles the header with the panda faked). Whether 0x451 is needed was not tried
     apart. Next: the engine computer (7E0-03-04), then the first tests of gas and brake. First run on the car the same
     evening: the ABS's camera code U023A:87 "not failed this start", but the brakes still refused, with U0102:00 (transfer
-    case) failing and U0146:00 (gateway) earlier in that start - open - and "Unknown Vehicle Variant": F9.
+    case) failing and U0146:00 (gateway) earlier in that start, and "Unknown Vehicle Variant": F9. Confirmed on the car with F9 the
+    same evening: the brakes accept from 4.2 s after the key and stay with openpilot running, the car's cruise button works again,
+    the engine computer says "normal" in Park; U0102:00 is still there and doesn't matter to them.
 F9. Our panda is no camera (Dec 30; owner: "on the device I get unknown vehicle variant"). `starview_interceptor.detected` knows the
     Interceptor by hearing none of the camera's messages, but until openpilot takes over the relay is closed, the camera's
     side is one wire with the car's (his logs: ~1865 of the car's messages a second on it) and hears F8's 0x186 and
     0x187 - so the car became a plain Explorer, whose missing camera makes CAN invalid. Those two no longer count on the
     camera's side; its other four do, and all six on the car's bus, where our own are never heard. No panda change. Tests:
     `test_starview_interceptor.py` (12 more), `test_starview_interceptor_discovery.py` (the whole start with them there),
-    `test_ford_idle.py` (what the panda sends against what openpilot leaves out). Not yet run on the car.
+    `test_ford_idle.py` (what the panda sends against what openpilot leaves out). Confirmed on the car Dec 30.
+F10. The dashboard hears "adaptive" (Dec 30; owner, with the brakes accepting: "In the ipc the options are grayd out", and
+    openpilot still counted the cruise as regular, its gas and brake locked). The camera also remembers the driver's choice of
+    normal or adaptive cruise and says it to the dashboard 5 times a second (ACCDATA_3, 0x18A, `AccMemEnbl_B_RqDrv`; 1 on every
+    recorded Explorer). openpilot sends none in Park (Always On Lateral owns that message), and passes on the missing camera's
+    zero, "normal", when it does; the dashboard then denies adaptive cruise (0x430 bit 7), greys out its menu and falls back to
+    "normal" (`AccEnbl_B_RqDrv` 0), which upstream reads as `nonAdaptive`. Measured with `/data/forddrive/dash.py`, parked: 1 ->
+    adaptive within 0.2 s, 0 -> normal, with cruise on or off, and the denial gone while it comes. Now the panda sends it from the
+    key on (`ford_starview_idle.h`: only that bit, nothing else in it), giving way to openpilot's own and back 0.5 s after its
+    last, not while cruise is engaged with openpilot gone; and openpilot's own says adaptive when it has the gas and brake
+    (`starview_interceptor.dashboard`, one line in carstate.py after `acc_tja_status_stock_values`), with Alpha Longitudinal
+    off "normal" as before. 0x18A joins `PANDA_IDLE_ADDRS` (F9). So the dashboard's own Normal / Adaptive menu always goes back to
+    Adaptive. Panda images rebuilt (only `panda_h7_can_ignition_only` differs, + 164 bytes). Asked about the radar too: every message
+    a real Explorer has on the car's bus and this car lacks is the camera's or the gateway's, none a radar's (it talks to the
+    camera on a wire of its own), so there is nothing to send for it, and openpilot is never given made-up radar. Tests:
+    `test_ford_idle.py` (2 more), `test_starview_interceptor.py` (3 more), the discovery test. Not yet run on the car; then the first test of
+    gas and brake.
 
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,

@@ -27,8 +27,8 @@ def test_picked_by_hand_it_starts_without_the_obd_wires():
 
 
 def test_with_our_panda_speaking_for_the_camera():
-  # relay closed: the camera's side hears the car's bus and what the panda sends on it (patch F8); its own are echoes on 128
-  idle = [(address, bytes(8)) for address in (0x186, 0x187, 0x451)]
+  # relay closed: the camera's side hears the car's bus and what the panda sends on it (patches F8, F10); its own are echoes on 128
+  idle = [(address, bytes(8)) for address in (0x186, 0x187, 0x18A, 0x451)]
   bus = [*CAR_BUS, *(CanData(m.address, m.dat, 2) for m in CAR_BUS), *(CanData(a, d, src) for a, d in idle for src in (2, 128))]
   CP = discover(FordEcus(firmware=dict(FIRMWARE), vin=VIN, background=bus), CAR.FORD_EXPLORER_MK6).CP
   assert CP.carFingerprint == CAR.FORD_EXPLORER_MK6 and CP.radarUnavailable and CP.transmissionType == 'automatic'

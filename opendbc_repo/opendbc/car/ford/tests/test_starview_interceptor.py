@@ -1,6 +1,7 @@
 """The Police Interceptor Utility (no windshield camera, no radar) on the Explorer port: starview_interceptor.py."""
 import inspect
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -285,10 +286,10 @@ def test_other_fords_are_left_alone(monkeypatch):
 
 @pytest.mark.parametrize('alpha_long', (False, True))
 def test_our_pandas_own_messages_are_no_camera(alpha_long):
-  # the panda speaks for the camera from the key on (patch F8), and before the relay opens the camera's side hears it: the
+  # the panda speaks for the camera from the key on (patches F8, F10), and before the relay opens the camera's side hears it: the
   # owner's comma said "Unknown Vehicle Variant" on it (Dec 30)
   heard = finger(gear=False)
-  heard[2].update({0x186: 8, 0x187: 8, 0x451: 8})
+  heard[2].update({0x186: 8, 0x187: 8, 0x18A: 8, 0x451: 8})
   cp = params(fingerprint=heard, alpha_long=alpha_long)
   assert cp.radarUnavailable and cp.openpilotLongitudinalControl == alpha_long
   assert cp.to_dict() == params(fingerprint=finger(gear=False), alpha_long=alpha_long).to_dict()
@@ -296,10 +297,10 @@ def test_our_pandas_own_messages_are_no_camera(alpha_long):
   assert cs.canValid
 
 
-@pytest.mark.parametrize('bus, addr', [*((2, addr) for addr in (0x18A, 0x3CA, 0x3D3, 0x3D8)), *((0, addr) for addr in sorted(interceptor.CAMERA_ADDRS))])
+@pytest.mark.parametrize('bus, addr', [*((2, addr) for addr in (0x3CA, 0x3D3, 0x3D8)), *((0, addr) for addr in sorted(interceptor.CAMERA_ADDRS))])
 def test_any_of_a_cameras_own_is_one(bus, addr):
   heard = finger()
-  heard[2].update({0x186: 8, 0x187: 8, 0x451: 8})
+  heard[2].update({0x186: 8, 0x187: 8, 0x18A: 8, 0x451: 8})
   heard[bus][addr] = 8
   assert not params(fingerprint=heard).radarUnavailable
 
@@ -428,6 +429,26 @@ def test_the_cluster_is_told_nothing_is_wrong():
   assert not any(ipma[s] for s in ("LaDenyStats_B_Dsply", "CamraStats_D_Dsply", "DasWarn_D_Dsply", "AhbHiBeam_D_Rq"))
 
 
+@pytest.mark.parametrize('lat_active', (False, True))
+def test_the_dashboard_is_told_adaptive_with_openpilots_gas_and_brake(lat_active):
+  # it follows this at once (the owner's car, Dec 30), and on "normal" openpilot doesn't engage
+  sent, refused = drive(params(alpha_long=True), lat_active=lat_active, seconds=3.)
+  assert not refused
+  said = decode("ACCDATA_3", [f for f in sent if f[1] == ACCDATA_3])
+  assert len(said) >= 14 and all(v["AccMemEnbl_B_RqDrv"] == 1 for v in said)
+  alone = decode("ACCDATA_3", [f for f in drive(params(), lat_active=lat_active, seconds=3.)[0] if f[1] == ACCDATA_3])
+  rest = [{k: v for k, v in x[-1].items() if not k.startswith("Acc")} for x in (said, alone)]
+  assert rest[0] == rest[1], "nothing else in it is ours"
+
+
+def test_a_real_explorers_dashboard_message_is_its_cameras():
+  cp = params(fingerprint=finger(LMC), alpha_long=True)
+  state = SimpleNamespace(CP=cp, acc_tja_status_stock_values={"AccMemEnbl_B_RqDrv": 0})
+  before = state.acc_tja_status_stock_values
+  interceptor.dashboard(state)
+  assert not interceptor.selected(cp) and state.acc_tja_status_stock_values is before and before["AccMemEnbl_B_RqDrv"] == 0
+
+
 def test_the_hooks_are_in_place():
   # after a sync: upstream's lines as they are, ours back beside them
   source = inspect.getsource(interface.CarInterface._get_params).rstrip().splitlines()
@@ -437,6 +458,8 @@ def test_the_hooks_are_in_place():
   # after all of upstream's cruise state
   assert max(update.rindex(f"ret.{name} = ") for name in ("cruiseState.nonAdaptive", "cruiseState.enabled", "accFaulted", "vEgoRaw")) < \
     update.index("starview_interceptor.adaptive_cruise")
+  lines = [line.strip() for line in update.splitlines()]
+  assert lines[lines.index('self.acc_tja_status_stock_values = cp_cam.vl["ACCDATA_3"]') + 1] == "starview_interceptor.dashboard(self)  # fork"
   parsers = inspect.getsource(carstate.CarState.get_can_parsers)
   assert parsers.count("cam_messages += starview_interceptor.cam_messages(CP)  # fork") == 1
   assert parsers.index("starview_interceptor") < parsers.index("CANParser(dbc_name, cam_messages")

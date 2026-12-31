@@ -1,5 +1,5 @@
-"""The camera's idle messages the Interceptor's brakes want from the key on, sent by the panda itself (branch
-ford-interceptor, patch F8): panda/board/ford_starview_idle.h, compiled here with the panda around it faked."""
+"""The camera's idle messages the Interceptor's brakes and dashboard want from the key on, sent by the panda itself (branch
+ford-interceptor, patches F8, F10): panda/board/ford_starview_idle.h, compiled here with the panda around it faked."""
 import ctypes
 import shutil
 import subprocess
@@ -9,9 +9,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[5]
 BOARD = ROOT / "panda/board"
-KEY, CLOCK, ENGINE, ACC, CMBB, IMAGE = 0x3B3, 0x415, 0x165, 0x186, 0x187, 0x451
+KEY, CLOCK, ENGINE, ACC, CMBB, IMAGE, DASH = 0x3B3, 0x415, 0x165, 0x186, 0x187, 0x451, 0x18A
 SILENT, ELM327, FORD, NOOUTPUT = 0, 3, 6, 19
-IDLE = {ACC: "1408000000000000", IMAGE: "0024100000000000"}
+IDLE = {ACC: "1408000000000000", IMAGE: "0024100000000000", DASH: "0000000010000000"}
 
 WRAPPER = """
 #include <stdint.h>
@@ -84,6 +84,7 @@ class Car:
     self.t, self.key, self.cruise, self.abs = start, key, 0, True
     self.camera = None   # the bus a real camera is heard on
     self.host = False
+    self.host_dash = False
     self.joined = False  # relay closed and every side powered: bus 2 hears what we send on bus 0
     self.mode(mode)
 
@@ -118,6 +119,8 @@ class Car:
         self.rx(CMBB, bytes.fromhex("e314080000000100"), self.camera)
       if self.host and self.t % 4 == 2:
         self.lib.host(ACC, 0, 0)
+      if self.host_dash and self.t % 40 == 3:
+        self.lib.host(DASH, 0, 0)
       if self.abs and self.t % 4 == 0:
         self.rx(CLOCK)
       if self.t % 25 == 24:
@@ -149,6 +152,8 @@ def test_everything_the_brakes_want_from_the_key_on(lib):
   assert sent[0][0] - t0 < 0.03 and {a for _, a, _ in sent[:3]} == {ACC, CMBB, IMAGE}, "with the first message after the key"
   assert (len(of(sent, ACC)), len(of(sent, CMBB)), len(of(sent, IMAGE))) == (400, 400, 8)
   assert set(of(sent, ACC)) == {IDLE[ACC]} and set(of(sent, IMAGE)) == {IDLE[IMAGE]}
+  assert of(sent, DASH) == [IDLE[DASH]] * 40, "five times a second, like the camera's"
+  assert next(t for t, a, _ in sent if a == DASH) - t0 < 0.25
   while car.t % 100:  # to the car's next word on its key
     car.run(0.005)
   car.key = 1
@@ -165,7 +170,7 @@ def test_the_collision_message_counts_like_a_real_explorers(lib):
 def test_none_of_them_asks_for_anything(lib):
   """read with the car's own dictionary"""
   can = pytest.importorskip("opendbc.can")
-  names = {ACC: "ACCDATA", CMBB: "ACCDATA_2", IMAGE: "Image_Processing_Data"}
+  names = {ACC: "ACCDATA", CMBB: "ACCDATA_2", IMAGE: "Image_Processing_Data", DASH: "ACCDATA_3"}
   parser = can.CANParser("ford_lincoln_base_pt", [(name, 0) for name in names.values()], 0)
   for i, (_, addr, data) in enumerate(Car(lib, key=4).run(4)):
     parser.update([(i + 1, [(addr, bytes.fromhex(data), 0)])])
@@ -177,6 +182,10 @@ def test_none_of_them_asks_for_anything(lib):
     elif addr == CMBB:
       assert abs(v["CmbbBrkDecel_A_Rq"]) < 0.01
       asks = ["CmbbBrkPrchg_D_Rq", "CmbbBrkDecel_B_Rq", "CmbbBaSens_D_Rq", "HudBlk1_B_Rq", "HudBlk2_B_Rq", "HudBlk3_B_Rq"]
+    elif addr == DASH:
+      assert v["AccMemEnbl_B_RqDrv"] == 1, "adaptive"
+      asks = [x for x in v if x != "AccMemEnbl_B_RqDrv"]
+      assert len(asks) > 20, "and nothing else"
     else:
       asks = ["BrkDecel_B_RqRba", "BrkEnbl_B_RqRba", "RbaMsg_D_Rq", "RbaAlrt_D_Dsply"]
     assert [v[x] for x in asks] == [0] * len(asks), names[addr]
@@ -200,6 +209,34 @@ def test_openpilot_takes_over_and_leaves(lib):
   t0 = car.t / 200
   first = next(t for t, a, _ in car.run(1) if a == ACC)
   assert 0.07 < first - t0 <= 0.13, "back a tenth of a second later: the brakes allow more than half a second"
+
+
+def test_the_dashboard_hears_openpilot_when_it_speaks(lib):
+  car = Car(lib, key=4)
+  car.host = True  # in Park it sends the brakes' message only
+  assert len(of(car.run(4), DASH)) == 20
+  car.host_dash = True
+  car.run(0.25)
+  assert of(car.run(4), DASH) == []
+  car.host_dash = False
+  t0 = car.t / 200
+  first = next(t for t, a, _ in car.run(2) if a == DASH)
+  assert 0.3 < first - t0 <= 0.75, "back half a second after its last one"
+  car.host_dash = False
+  for _ in range(10):
+    car.lib.host(DASH, 0, 1)  # refused by the panda
+    car.lib.host(DASH, 2, 0)
+    assert len(of(car.run(0.2), DASH)) == 1
+
+
+def test_the_dashboard_while_cruise_is_engaged(lib):
+  car = Car(lib, key=4)
+  car.host, car.cruise = True, 5
+  car.run(1)
+  assert len(of(car.run(2), DASH)) == 10, "openpilot there, but saying nothing to it"
+  car.host = False
+  car.run(0.2)
+  assert of(car.run(2), DASH) == [], "openpilot gone: not covered up"
 
 
 def test_a_message_the_panda_refused_is_not_openpilot_sending(lib):
@@ -314,7 +351,8 @@ def test_the_timer_wraps(lib):
   car.run(1)
   car.host = False
   car.run(0.2)
-  assert len(of(car.run(5), ACC)) == 250
+  sent = car.run(5)
+  assert len(of(sent, ACC)) == 250 and len(of(sent, DASH)) == 25
 
 
 @pytest.mark.parametrize("flags", [
