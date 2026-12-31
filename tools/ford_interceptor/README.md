@@ -11,7 +11,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 
 | | |
 |---|---|
-| Steering | Works, no minimum speed. Weak under ~20 mph |
+| Steering | Works, no minimum speed. In town only with Ford Controller on **BluePilot Curvature** (section 8); slow under ~20 mph even so. No tight turns |
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
@@ -104,6 +104,7 @@ In Ford's factory files the PCM's 7E0-0N is called 7E0-16(N-1). The cruise line 
 | Always On Lateral | On |
 | Alpha Longitudinal | **On** |
 | Use CAN Ignition Only | **On**, then restart the comma (it picks the panda's image) |
+| Ford Controller (Galaxy, Steering & Torque) | **BluePilot Curvature**. StarPilot Controller, the Explorer's default, hardly steers in town (section 8) |
 | Use Pinion Yaw Sensor (Galaxy, BluePilot Controller Options) | On. The car's yaw sensor is off by -0.0205 rad/s all the time |
 | End to End | On in the first gas and brake test |
 
@@ -182,7 +183,25 @@ To look at next:
    ~20 times his brake. The events, and any fault, are in `report.txt` of `report.py`; not looked at yet.
 3. **The last 6 mph of a stop**, where the brakes bite harder than asked.
 
-## 8. CAN cheat sheet (HS-CAN2, the comma's bus 0)
+## 8. Steering: the two methods (Dec 30, afternoon, before the pinion setting)
+
+How much of the asked turn the car carried out, hands off the wheel, `steer_report.py` on two drives:
+
+| mph | StarPilot Controller (path angle) | BluePilot Curvature | Curvature, left / right |
+|---|---|---|---|
+| 3 - 8 | 11 % | 65 % | 50 / 80 % |
+| 8 - 12 | 19 % | 57 % | 57 / 60 % |
+| 12 - 17 | not driven | 78 % | 63 / 103 % |
+
+- comma's own Explorer with the same steering software, path angle: 34 % at 12 - 17 mph, 46 % at 17 - 25, 81 % at 25 - 35, all of it above.
+  Curvature on a Focus and an Escape of the same years: ~80 % at 20 - 25, 82 - 107 % at 25 - 30, all of it above. So curvature is
+  the stronger one at every speed below 35 mph and no weaker above.
+- With a command held still, path angle stays at 10 - 20 %. Curvature gets there, but takes ~2 s under 17 mph.
+- The yaw sensor's error isn't what slows or weakens the power steering itself: what the wheel does doesn't depend on it (fitted).
+- Ford's curvature message ends at 0.02 1/m, a circle of 164 ft radius. Tighter turns (corners at an intersection) are the driver's,
+  with either method. In town the model asked for more than that 15 - 40 % of the time under 17 mph.
+
+## 9. CAN cheat sheet (HS-CAN2, the comma's bus 0)
 
 | Message | From | What is used |
 |---|---|---|
@@ -200,7 +219,7 @@ To look at next:
 | 0x176 PowertrainData_10 | PCM | byte 3 low half, the gear: 0 is Park |
 | 0x083 Steering_Data | SCCM | cruise buttons. On / off is bit 38 |
 
-## 9. The scripts here
+## 10. The scripts here
 
 On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they save goes to `/data/forddrive/`.
 
@@ -212,13 +231,14 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `start.py` | A whole start with times | Reads codes only |
 | `steer_check.py` | Car picked, panda faults, power steering | No |
 | `report.py` | What gas and brake did in the last drive | No |
+| `steer_report.py` | What steering did in the last two drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
 | `read_can.py` | For a computer: reads those files | No |
 | `brakes.py`, `starts.py`, `dash.py` | The parked experiments of section 6. Done, kept for the record | **Yes, parked only** |
 
 "Panda disconnected" on the screen while one of them holds the car is normal. openpilot comes back by itself.
 
-## 10. Running the tests on a PC
+## 11. Running the tests on a PC
 
 `PYTHONPATH=<repo>:<repo>/opendbc_repo:<repo>/panda python3 -m pytest <test>` with capnp, zstandard and the raylib package
 installed. The repo's `openpilot/common/libparams_c.so` is the comma's (aarch64): build one for the PC in a **copy** of the repo, never

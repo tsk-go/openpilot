@@ -81,7 +81,9 @@ F1. The Police Interceptor Utility without a windshield camera and a radar (Dec 
     safety). Steering driven Dec 30 (Always On Lateral), once Lane Departure Warning and Lane Keep Assist were turned on
     in the PSCM too: until then its `LaActDeny` (0x3CC) stayed 1 (the "LatCtl... Unavailable" beside it is always 0 on
     these Fords, on comma's Explorer too). Weak in a parking lot, as on comma's Explorer with the same steering software
-    (it carries out ~5 % of the path angle at 3 - 8 mph, ~34 % at 12 - 17, ~81 % at 25 - 35, all of it from 35). Left
+    (it carries out ~5 % of the path angle at 3 - 8 mph, ~34 % at 12 - 17, ~81 % at 25 - 35, all of it from 35). That is
+    StarPilot Controller, the Explorer's default; "BluePilot Curvature" gets 57 - 78 % at the same speeds, slowly (~2 s):
+    Ford Controller belongs on it (README section 8, `steer_report.py`). Left
     corrections were held back above 20 mph: the yaw sensor reads -0.0205 rad/s all the time, and openpilot and the panda
     keep the command within 0.002 of what it says (asked left 89 times, 62 went out right or zero). Galaxy's "Use Pinion
     Yaw Sensor" (upstream's) takes the wheel angle instead: on since that day, better on the road. No blind spot sensors
@@ -233,4 +235,4 @@ F11. Everything of the project that isn't code (Dec 30): `tools/ford_interceptor
     the tests on a PC. The scripts are the ones run on the car, only laid out for reading (same program: compared by syntax
     tree), but for `report.py` (all events, and `report.txt`), `start.py` (runs the `check.py` beside it) and the folder they
     save in, made if missing. `read_can.py` is new: signals out of the packed logs. Nothing in openpilot starts any of
-    them. No VIN, logs or photos in the repo. Tests: `test_ford_tools.py` (16).
+    them. No VIN, logs or photos in the repo. Tests: `test_ford_tools.py` (17).
