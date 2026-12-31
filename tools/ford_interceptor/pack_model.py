@@ -35,6 +35,36 @@ F = "/data/forddrive/ford-steer.zip"
 Z = zipfile.ZipFile(F, "w", zipfile.ZIP_DEFLATED)
 
 
+PIECE = 4 << 20
+
+
+def events(path):
+  """The recording's messages, never more than a few MB of it unpacked."""
+  with open(path, "rb") as f:
+    source = z.ZstdDecompressor().stream_reader(f, read_across_frames=True) if path.endswith(".zst") else f
+    left = b""
+    while True:
+      new = source.read(PIECE)
+      left += new
+      at = 0
+      while at + 8 <= len(left):
+        n = int.from_bytes(left[at : at + 4], "little") + 1
+        head = (4 + 4 * n + 7) // 8 * 8
+        if n > 512:
+          raise ValueError("not a recording")
+        if at + head > len(left):
+          break
+        size = head + 8 * sum(int.from_bytes(left[at + 4 + 4 * i : at + 8 + 4 * i], "little") for i in range(n))
+        if at + size > len(left):
+          break
+        at += size
+      if at:
+        yield from log.Event.read_multiple_bytes(left[:at])
+      left = left[at:]
+      if not new:
+        return
+
+
 def rnd(q):
   return [round(x, 3) for x in q]
 
@@ -45,8 +75,7 @@ for p in S:
   J = []
   q = collections.Counter()
   try:
-    d = z.ZstdDecompressor().stream_reader(open(p, "rb"), read_across_frames=True).read()
-    for e in log.Event.read_multiple_bytes(d):
+    for e in events(p):
       try:
         w = e.which()
       except Exception:
