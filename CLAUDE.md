@@ -317,3 +317,14 @@ F20. The path angle at full strength up to 35 mph, gone by 45 (Dec 31; F17: 30 a
     for (3 m/s2, 36 deg of wheel) after 2 s: 32 - 34 deg instead of 23 - 25. F19's larger limit stays at 22 mph: from 30 on the hardest turn never needs
     more than 0.25 rad for long, so it would change nothing there (the same to the degree), and a wrong 0.5 rad would be a turn of 5.8 m/s2 and more.
     No panda change. Tests: `test_ford_quick.py` (146). Not driven yet.
+F21. Turns begun earlier, and no weak seconds after the driver's own turn (Dec 31, from the drive on F19: two street turns at 9 - 11 mph, openpilot asking for up
+    to 144 and 206 deg of wheel, taken over after 6 s in one). (1) The model's plan had both turns 1.2 s before it asked for any of them (its action
+    speaks for about half a second ahead). `TownSteering.ahead`: what the plan's curve (yaw rate / speed) grows by from 0.4 s to at most 1.2 s ahead is asked
+    for now, less what the wheel can still do until then (28 deg/s after 0.3 s); at most 0.03 1/m more, never more than the plan's own curve, the least
+    of the last 4 plans, not in a turn the other way, a lane change, with his hand on the wheel or while slowing down under 6 mph; up to 20 mph, gone by
+    30. Replayed on nine drives (22 minutes hands off): it asks for more than anything openpilot asks for in the next 2.5 s in 7 % of the time under 6 mph, 1.3 at
+    6 - 12, 0.5 at 12 - 20. (2) F17 stopped asking while the driver turns; after that the power steering did a third to two thirds of what it was sent for
+    2 - 4 s (all four times), asked all along nearly all of it at once (35 times). Now it isn't asked for 0.1 s, which empties its copies, then for at most
+    5 deg until he lets go; from 20 to 25 mph as F17, where the panda would refuse messages otherwise. Also seen: at 9 - 11 mph the wheel stops at ~85
+    deg with both signals at their most, both ways, and goes to 131 only as the car nearly stops. F19's 127 deg is the table's sum, not what this car does
+    at that speed, so a street corner (200 deg and more) stays out of reach. No panda change. Tests: `test_ford_quick.py` (168). Not driven yet.

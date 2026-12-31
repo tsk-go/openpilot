@@ -1,7 +1,8 @@
-"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14 and F17 - F19, starview_interceptor.TownSteering): the whole
+"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14 and F17 - F21, starview_interceptor.TownSteering): the whole
 chain, StarPilot's own BluePilot controller and the panda's Ford safety, around a power steering that does what the car's does."""
 import inspect
 import math
+from functools import partial
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from opendbc.car.ford.carstate import CarState
 from opendbc.car.ford.tests.test_bluepilot_lateral import STARTUP, StraightRoadInputs, settings
 from opendbc.car.ford.tests.test_starview_interceptor import EXPLORER_FW, params
 from opendbc.car.ford.values import DBC
+from opendbc.bluepilot_lateral.host_types import MODEL_T_IDXS
 from opendbc.bluepilot_lateral.hosts.starpilot.safety_param import init_ford_safety_param_starpilot
 from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.starpilot.car.ford.bluepilot import FordBluePilotController
@@ -31,13 +33,15 @@ class PowerSteering:
   """As BluePilot's table has it (starview_interceptor), and the wheel after it: 0.1 s dead and then 0.3 s, the owner's Dec 30 recording with
   the path angle in it (30 stretches hands off, 4 deg off on average, nothing fitted but these two)."""
 
-  def __init__(self, wheel=0., dead=.1, lag=.3, rate=1., k2=1., angle_rate=.1):
+  def __init__(self, wheel=0., dead=.1, lag=.3, rate=1., k2=1., angle_rate=.1, weak=0.):
     self.curvature, self.angle, self.time, self.wheel = wheel, 0., 5., wheel
     self.lag, self.rate, self.k2, self.angle_rate = lag, rate, k2, angle_rate
+    self.weak, self.since = weak, 1e3  # s: asked again after a pause it starts at a third of its strength, all of it after so long
     self.queue = [wheel] * round(dead / .05)
     self.target = wheel
 
   def message(self, steering, curvature, angle, speed):
+    self.since = self.since + .05 if steering else 0.
     if steering:
       step = .05 * self.rate
       self.curvature += min(max(curvature - self.curvature, -.003 * step), .003 * step)
@@ -47,7 +51,7 @@ class PowerSteering:
     self.time = min(self.time + .01, max(5. - 40. * abs(self.curvature), 3.))
     ahead = min(max(.28 * speed * 3.6 * self.time, 85.), 140.)
     self.target = self.curvature + self.k2 * float(np.interp(ahead, (80., 100., 150.), (.05, .04, .0266))) * self.angle
-    self.queue.append(self.target)
+    self.queue.append(self.target * (min(.33 + .67 * self.since / self.weak, 1.) if self.weak else 1.))
     self.wheel += (self.queue.pop(0) - self.wheel) * .05 / self.lag
 
 
@@ -57,19 +61,23 @@ class Road(StraightRoadInputs):
 
   def __init__(self, choice, pinion):
     super().__init__(settings(STARTUP["on+pinion" if pinion else "on"], choice != FordController.BLUEPILOT_CURVATURE))
-    self.controller_choice, self.rate = choice, 0.
+    self.controller_choice, self.speed, self.wheel, self.plan = choice, 1., 0., None
 
   def update(self):
-    frame = super().update()
-    frame.lateralInputs.pathYawRate = [self.rate] * 33
-    frame.lateralInputs.steerRatio = RATIO
+    frame, speed = super().update(), max(self.speed, .1)
+    li = frame.lateralInputs
+    # plan: the curve that many seconds from now; without one the car goes on turning as it does
+    li.pathYawRate = [(self.plan(t) if self.plan is not None else self.wheel) * speed for t in MODEL_T_IDXS]
+    li.pathX, li.pathY = [speed * t for t in MODEL_T_IDXS], [0.] * 33
+    li.steerRatio = RATIO
     return frame
 
 
 def drive(asked, mph, seconds=4., quick=True, hands=None, wheel=0., car_fw=None, choice=FordController.BLUEPILOT_CURVATURE, pinion=True,
-          driver=None, **steering):
+          driver=None, plan=None, braking=0., **steering):
   """20 Hz: (time, curvature sent, wheel's curvature, the message, path angle sent), openpilot's sign. asked, mph and hands (Nm) may be
-  functions of the time; steering: another power steering's. driver: where he has the wheel (deg) at a time, None while he doesn't."""
+  functions of the time; steering: another power steering's. driver: where he has the wheel (deg) at a time, None while he doesn't.
+  plan: the model's, the curve at a time and that long from then."""
   cp = params() if car_fw is None else params(car_fw=car_fw)
   init_ford_safety_param_starpilot(cp, STARTUP["on+pinion" if pinion else "on"])
   controller, inputs = CarController(DBC[cp.carFingerprint], cp), Road(choice, pinion)
@@ -105,14 +113,14 @@ def drive(asked, mph, seconds=4., quick=True, hands=None, wheel=0., car_fw=None,
       controller.bp.observe_can([(0, frames)])
       turned = driver(t) if driver is not None else None
       torque = hands(t) if hands is not None else 2. if turned is not None else 0.
-      cs = structs.CarState(vEgo=speed, vEgoRaw=speed, steeringAngleDeg=angle, yawRate=-wheel * speed, canValid=True, steeringTorque=torque,
+      cs = structs.CarState(vEgo=speed, vEgoRaw=speed, aEgo=-braking, steeringAngleDeg=angle, yawRate=-wheel * speed, canValid=True, steeringTorque=torque,
                             steeringPressed=abs(torque) > 1., gearShifter=structs.CarState.GearShifter.drive)
       cs.cruiseState.available = cs.cruiseState.enabled = True
       state.out = cs.as_reader()
       cc = structs.CarControl(enabled=True, latActive=True)
       want = asked(t) if callable(asked) else asked
       cc.actuators.curvature = want
-      inputs.rate = wheel * speed
+      inputs.speed, inputs.wheel, inputs.plan = speed, wheel, None if plan is None else partial(plan, t)
       for address, data, bus in controller.update(cc.as_reader(), state, (1_000_000 + frame * 10_000) * 1000)[1]:
         if address in (0x3CA, LMC):
           assert safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data)), (t, hex(address), data.hex())
@@ -268,28 +276,46 @@ def test_after_his_own_turn_it_goes_straight_on(held, before, mph, sign):
 
 
 @pytest.mark.parametrize("sign", (-1., 1.))
-@pytest.mark.parametrize("mph", (12., 23., 24.9))
-def test_while_he_turns_it_isnt_asked_to_steer(mph, sign):
-  run = drive(sign * .015, mph, 6., driver=lambda t: sign * min(20. + 60. * t, 200.))
-  # 0.3 s of holding it past 30 deg
-  assert mode(at(run, .2)[3]) == 1
-  assert all((mode(row[3]), row[1], row[4]) == (0, pytest.approx(0., abs=1e-9), 0.) for row in run if row[0] > .4)
-  # until he lets go, also on the way back to straight
-  run = drive(sign * .015, mph, 4., driver=lambda t: sign * (100. if t < 2. else 15.))
-  assert all(mode(row[3]) == 0 for row in run if row[0] > .4)
+@pytest.mark.parametrize("mph", (6., 12., 19.))
+def test_while_he_turns_it_is_emptied_and_then_asked_for_hardly_anything(mph, sign):
+  for turn in (lambda t: sign * min(20. + 60. * t, 200.), lambda t: sign * (100. if t < 2. else 15.)):  # and until he lets go, also nearly straight
+    run = drive(sign * .015, mph, 6., driver=turn)
+    # 0.3 s of holding it past 30 deg, two messages not asking, then asking all along
+    off = [i for i, row in enumerate(run) if mode(row[3]) == 0]
+    assert len(off) == 2 and off[1] == off[0] + 1 and .2 < run[off[0]][0] < .6
+    assert all(abs(row[1]) <= 5. / DEGREES + 2e-5 and row[4] * sign <= 0. for row in run[off[0]:])
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("mph", (20.5, 22., 24.9))
+def test_from_20_mph_it_isnt_asked_until_he_lets_go(mph, sign):
+  # drive() itself fails on a refused message: asked all along there are some as he lets go
+  run = drive(sign * .008, mph, 6., driver=lambda t: sign * min(20. + 20. * t, 45.) if t < 4. else None)
+  assert all((mode(row[3]) == 0) == (.75 < row[0] < 3.97) for row in run if not .4 < row[0] < .78)
+
+
+@pytest.mark.parametrize("mph", (6., 12., 18.))
+def test_it_is_strong_again_when_he_lets_go(mph, monkeypatch):
+  # a power steering that is weak for 4 s after it wasn't asked. He turns for 3 s and lets go, openpilot wants 30 deg from then on
+  def wheel():
+    run = drive(lambda t: .0103 if t > 3.5 else 0., mph, 6.5, weak=4., driver=lambda t: 90. if .3 <= t < 3.5 else None)
+    return at(run, 5.8)[2] * DEGREES
+  strong = wheel()
+  monkeypatch.setattr(interceptor, "DRIVER_TURN_ASKED", 0.)  # not asked until he lets go
+  assert strong > 27. and wheel() < 24.
 
 
 def test_a_nudge_isnt_a_turn():
   # hand on the wheel, not far round; far round, but only for a moment; and from 25 mph on never
   assert at(drive(.008, 12., 3., driver=lambda t: 23.), 2.8)[1] == pytest.approx(.008, abs=4e-5)
   assert at(drive(.012, 12., 3., driver=lambda t: 35. if t > 2.6 else None, wheel=.012), 2.8)[1] == pytest.approx(.012, abs=4e-5)
-  assert at(drive(.012, 25.1, 3., driver=lambda t: 35.), 2.8)[1] == pytest.approx(.012, abs=4e-5) != at(drive(.012, 24.9, 3., driver=lambda t: 35.), 2.8)[1]
+  assert {mode(row[3]) for row in drive(.01, 25.1, 2., driver=lambda t: 31., wheel=.0106)} == {1}
 
 
 @pytest.mark.parametrize("mph", (12., 24.))
 def test_it_is_back_as_soon_as_he_lets_go(mph):
   run = drive(.0137, mph, 7., driver=lambda t: 60. if t < 3. else None)
-  assert mode(at(run, 2.9)[3]) == 0 and mode(at(run, 3.1)[3]) == 1
+  assert abs(at(run, 2.9)[4]) <= .0305 and at(run, 3.5)[4] > .1 and mode(at(run, 3.1)[3]) == 1
   assert at(run, 5.5)[2] == pytest.approx(.0137, rel=.05)
 
 
@@ -310,11 +336,60 @@ def test_the_display_stays_openpilots_while_he_turns():
   interceptor.town_steering(bp, cp)
   bp.update(inputs.update(), 0)
   state = CarState(cp)
-  for calls in range(8):
+  for calls in range(10):
     state.out = structs.CarState(vEgo=5., vEgoRaw=5., steeringAngleDeg=90., steeringPressed=True, canValid=True).as_reader()
-    packets, applied = bp.step_lateral(structs.CarControl(enabled=True, latActive=True).as_reader(), state, structs.CarControl.Actuators(curvature=.01), 0.)
-    assert bp.lateral_active and mode(packets[0][1]) == (1 if calls < 5 else 0)
-  assert applied == 0.
+    packets, _ = bp.step_lateral(structs.CarControl(enabled=True, latActive=True).as_reader(), state, structs.CarControl.Actuators(curvature=.01), 0.)
+    assert bp.lateral_active and mode(packets[0][1]) == (0 if calls in (5, 6) else 1)
+
+
+def corner(at_s, curve, sign=1.):
+  """The model's plan of a turn that begins then, there within 0.5 s"""
+  return lambda now, ahead: sign * curve * min(max((now + ahead - at_s) / .5, 0.), 1.)
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("mph", (7., 12., 18.))
+def test_a_turn_is_asked_for_before_openpilot_does(mph, sign):
+  # as on the road: openpilot asks for it when it begins, the plan has had it for a while
+  plan = corner(3., .02, sign)
+  run, late = (drive(lambda t: plan(t, 0.), mph, 7., plan=p) for p in (plan, None))
+  begun, begun_late = (next(row[0] for row in r if abs(row[4]) > .02) for r in (run, late))
+  assert .6 < begun_late - begun < 1.2
+  # so the wheel is there earlier, and never past what the plan has
+  assert at(run, 4.)[2] * sign > at(late, 4.)[2] * sign + 15. / DEGREES
+  assert max(row[2] * sign for row in run) < .0204 and max(row[1] * sign for row in run) <= .02
+  assert abs(at(run, 1.8)[2]) < 1e-4
+
+
+def test_never_more_than_the_plans_own_curve():
+  # openpilot asks for more already than the plan has just now: what the plan grows by isn't put on top of that
+  run = drive(.018, 10., 7., plan=lambda now, ahead: .005 + .015 * min(ahead, 1.))
+  assert .0195 < max(row[2] for row in run) < .0204
+
+
+def test_a_small_bend_needs_no_head_start_worth_the_name():
+  plan = corner(3., .003)
+  run = drive(lambda t: plan(t, 0.), 15., 6., plan=plan)
+  assert all(abs(row[2]) < .0001 for row in run if row[0] < 2.3) and max(row[2] for row in run) < .0031
+
+
+@pytest.mark.parametrize("why, kwargs", [
+  ("faster", {"mph": 30.}), ("the driver holds the wheel", {"hands": lambda t: 2.}), ("stopping", {"mph": 5., "braking": .5}),
+  ("a turn the other way", {"asked": -.006})])
+def test_no_head_start(why, kwargs):
+  kwargs = {"asked": 0., "mph": 10.} | kwargs
+  plan = corner(1.5, .02)
+  run, without = drive(seconds=1.4, plan=plan, **kwargs), drive(seconds=1.4, **kwargs)
+  assert [row[3] for row in run] == [row[3] for row in without], why
+  if why == "stopping":
+    assert max(row[4] for row in drive(0., 5., 1.4, plan=plan)) > .1
+
+
+def test_a_plan_that_flickers_is_no_turn():
+  # there in every other plan only, and once for 0.15 s
+  for there in (lambda t: int(t * 20. + 1e-6) % 2, lambda t: .5 <= t < .64):
+    run = drive(0., 8., 2., plan=lambda now, ahead, there=there: .03 * bool(there(now)) * min(ahead, 1.))
+    assert all(row[4] == 0. and row[1] == pytest.approx(0., abs=1e-9) for row in run)
 
 
 @pytest.mark.parametrize("mph", (45., 60.))
@@ -363,7 +438,8 @@ def test_hook_in_place_and_put_in_once():
   interceptor.town_steering(bp, cp)
   assert bp.curv.update.__self__ is ours is bp.step_lateral.__self__ and isinstance(ours, interceptor.TownSteering)
   # what ours stands on in the library
-  assert ours.blends == (.40, .40) and bp.curv.reset_steering_last is False
+  assert ours.blends == (.40, .40) and bp.curv.reset_steering_last is False and bp.curv.lane_change is False
+  assert MODEL_T_IDXS[7] > interceptor.PLAN_FROM and MODEL_T_IDXS[11] < 1.2
   source = inspect.getsource(type(bp.curv).update)
   assert "self.pc_blend_ratio_v = [self.pc_blend_ratio_low_C, self.pc_blend_ratio_high_C]" in source
   assert "self.reset_steering_last = (reset_steering == 1)" in source
