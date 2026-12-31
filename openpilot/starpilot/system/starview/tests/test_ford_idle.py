@@ -1,5 +1,6 @@
 """The camera's idle messages the Interceptor's brakes and dashboard want from the key on, sent by the panda itself (branch
-ford-interceptor, patches F8, F10): panda/board/ford_starview_idle.h, compiled here with the panda around it faked."""
+ford-interceptor, patches F8, F10), and its car side started again when thrown off the bus (F16): panda/board/ford_starview_idle.h,
+compiled here with the panda around it faked."""
 import ctypes
 import shutil
 import subprocess
@@ -21,6 +22,10 @@ WRAPPER = """
 #define PERMANENT_FAULTS 0x100U
 #define CAN_NUM_FROM_BUS_NUM(n) ((n) + 4U)
 static uint32_t timer, faults, inits, last_init;
+#define FDCAN_CCCR_INIT 1U
+static struct { uint32_t CCCR; } side[8];  /* the CAN controllers */
+#define CANIF_FROM_CAN_NUM(n) (&side[n])
+static struct { uint32_t can_core_reset_cnt; } can_health[8];
 uint16_t current_safety_mode;
 static bool can_silent = true;
 static struct { uint32_t addr; uint8_t bus, len, checked, silent; uint8_t data[8]; } sent[512];
@@ -28,7 +33,7 @@ static uint32_t n;
 static uint32_t board_microsecond_timer_get(void) { return timer; }
 static uint32_t get_ts_elapsed(uint32_t ts, uint32_t ts_last) { return ts - ts_last; }
 static void can_set_checksum(CANPacket_t *m) { m->checksum = 0x5AU; }
-static bool can_init(uint8_t number) { inits++; last_init = number; return true; }
+static bool can_init(uint8_t number) { inits++; last_init = number; side[number].CCCR = 0U; return true; }
 static void board_can_send(CANPacket_t *m, uint8_t bus, bool skip) {
   if ((n < 512U) && (m->bus == bus) && (m->checksum == 0x5AU) && skip) {
     sent[n].addr = m->addr; sent[n].bus = bus; sent[n].len = dlc_to_len[m->data_len_code]; sent[n].silent = can_silent;
@@ -53,6 +58,9 @@ void tick(void) { ford_starview_idle_tick(); }
 void at(uint32_t us) { timer = us; }
 void mode(uint16_t m) { current_safety_mode = m; can_silent = m == SAFETY_SILENT; }  /* main.c's set_safety_mode */
 void fault(uint32_t f) { faults = f; }
+void off(uint8_t number) { side[number].CCCR |= FDCAN_CCCR_INIT; }
+bool is_off(uint8_t number) { return (side[number].CCCR & FDCAN_CCCR_INIT) != 0U; }
+uint32_t core_resets(uint8_t number) { return can_health[number].can_core_reset_cnt; }
 bool silent(void) { return can_silent; }
 uint32_t resets(void) { return inits; }
 uint32_t reset_number(void) { return last_init; }
@@ -343,6 +351,35 @@ def test_a_permanent_fault_keeps_the_panda_silent(lib):
   car.lib.fault(0x100)
   car.run(2)
   assert car.lib.silent() and car.lib.resets() == 0
+
+
+@pytest.mark.parametrize("mode", (NOOUTPUT, ELM327, FORD))
+def test_the_cars_side_thrown_off_the_bus_is_started_again(lib, mode):
+  car = Car(lib, key=4, mode=mode)
+  car.lib.is_off.restype = ctypes.c_bool
+  car.run(2)
+  assert car.lib.resets() == 0 and car.lib.core_resets(4) == 0
+  car.lib.off(4)
+  car.abs = False  # nothing is heard any more, so nothing else would start it
+  car.run(.13)
+  assert not car.lib.is_off(4) and car.lib.resets() == 1 and car.lib.reset_number() == 4 and car.lib.core_resets(4) == 1
+  car.run(5)
+  assert car.lib.resets() == 1
+  car.lib.off(6)  # the camera's side is upstream's
+  car.run(1)
+  assert car.lib.is_off(6) and car.lib.resets() == 1
+  car.lib.off(4)  # still, a long time after the last message
+  car.run(.13)
+  assert not car.lib.is_off(4)
+
+
+def test_another_car_is_left_to_upstream(lib):
+  car = Car(lib, key=4, mode=FORD)
+  car.lib.is_off.restype = ctypes.c_bool
+  car.abs = False
+  car.lib.off(4)
+  car.run(3)
+  assert car.lib.is_off(4) and car.lib.resets() == 0
 
 
 def test_the_timer_wraps(lib):

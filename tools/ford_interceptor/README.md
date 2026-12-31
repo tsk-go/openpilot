@@ -17,6 +17,9 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
 | Blind spot warning | Works since Dec 30, settings only (section 3). On the comma: both modules "on", a car seen on the left for 2 s and openpilot with it; none passed on the right yet |
 
+"CAN Bus Disconnected" for a few seconds as openpilot disengages, then a new drive (Dec 30, once in 13 minutes): not the wiring but two equal
+messages at once, F16. `errors.py` shows such things.
+
 Keep on, always: **Alpha Longitudinal** (off: the brakes refuse as soon as the cruise is set) and **Use CAN Ignition Only** (off: the brakes
 hear no camera at the start, refuse, and the cruise button is dead).
 

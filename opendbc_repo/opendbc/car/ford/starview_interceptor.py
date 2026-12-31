@@ -15,6 +15,7 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     queries stay on the car's bus: the all-brand scan switches the panda to the OBD wires, which aren't connected here,
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
   - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
+  - nothing is sent to the empty camera side, and openpilot's buttons keep clear of the car's (sends, patch F16)
   - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
@@ -51,6 +52,8 @@ DRIVER_TURN_ANGLE = 30.  # deg: the wheel this far round
 DRIVER_TURN_CALLS = 6  # 0.3 s at 20 Hz of him holding it
 DRIVER_TURN_CURVATURE = 5. / 2912.  # 1/m: no more than 5 deg of wheel is asked for (2912 deg per 1/m), so its target waits near straight
 
+STEERING_DATA = 0x83  # the steering wheel's buttons: the car's own, ten times a second, and openpilot's cancel and resume
+BUTTONS_AFTER = 30_000_000  # ns: ours only this long after the car's, which is next heard 90 - 110 ms after it
 EPAS_INFO = 0x82  # from the power steering: the car's bus is being heard
 POWERTRAIN_DATA_10 = 0x176  # the gear (TrnRng_D_Rq)
 CAMERA_ADDRS = frozenset({0x186, 0x187, 0x18A, 0x3CA, 0x3D3, 0x3D8})  # ACCDATA, _2, _3, Lane_Assist_Data1, LMC, IPMA_Data
@@ -166,6 +169,8 @@ class AdaptiveCruise:
 
 def adaptive_cruise(car_state, cp, ret) -> None:
   """In the Ford CarState, after its cruise state."""
+  # the parser knows this message only once upstream has read it, further down: 0 the first time
+  car_state.starview_buttons_at = cp.ts_nanos.get("Steering_Data_FD1", {}).get("CcAslButtnCnclPress", 0)
   if not (car_state.CP.openpilotLongitudinalControl and selected(car_state.CP)):
     return
   if not hasattr(car_state, "starview_adaptive"):
@@ -179,6 +184,17 @@ def dashboard(car_state) -> None:
   at once (patch F10). Adaptive with openpilot's gas and brake, as our panda says while openpilot sends nothing."""
   if selected(car_state.CP) and car_state.CP.openpilotLongitudinalControl:
     car_state.acc_tja_status_stock_values = {**car_state.acc_tja_status_stock_values, "AccMemEnbl_B_RqDrv": 1}
+
+
+def sends(CP, CAN, car_state, can_sends, now_nanos: int) -> list:
+  """What the Ford CarController sends, last (patch F16). Nothing to the camera's side: nobody is there to acknowledge it, so the
+  panda has to restart that CAN controller over and over. And our buttons never at the moment of the car's own: two messages with
+  the same address and other contents that start together destroy each other, again and again, until both senders are thrown off
+  the bus. Dec 30 the comma's own was, as openpilot disengaged, for 3.9 s."""
+  if not selected(CP):
+    return can_sends
+  since = now_nanos - getattr(car_state, "starview_buttons_at", 0)
+  return [msg for msg in can_sends if msg[2] != CAN.camera and (msg[0] != STEERING_DATA or 0 <= since <= BUTTONS_AFTER)]
 
 
 class TownSteering:

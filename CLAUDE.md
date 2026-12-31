@@ -58,7 +58,7 @@ git add -f board/obj/*.bin.signed board/obj/gitversion.h board/obj/version   # t
 ```
 During a merge take the bootstubs, body_h7 and libpanda.so from `testing` (`git checkout MERGE_HEAD -- ...`).
 Size against `testing`'s images: + 112 bytes (F4) / + 204 (H7 and paired) for F5, 80 more in the `*can_ignition_only` ones for F7,
-740 more in `panda_h7_can_ignition_only` alone for F8 and F10. Anything else means the source isn't what was built.
+808 more in `panda_h7_can_ignition_only` alone for F8, F10 and F16. Anything else means the source isn't what was built.
 
 # What this branch adds
 
@@ -279,3 +279,13 @@ F15. An empty lot test: does anything in Ford's steering message turn the wheel 
     offset go back at BluePilot's rates. Panda and its checks unchanged, every message goes through them in the tests; the curvature
     rate stays 0. The script puts "Pause steering below" to 0 for the test and back. Tests: `starview/tests/test_ford_lot.py` (111: the
     whole test on a simulated lot too). Not run on the car yet. Goes out again once it is answered.
+F16. The comma no longer thrown off the car's CAN as openpilot disengages (Dec 30; "CAN Bus Disconnected" for a few seconds, then a new
+    drive). Read from the recording: openpilot's cancel button and the car's own are the same message (0x083). Started at the same
+    instant they destroy each other, both senders try again together, and after 32 errors the comma's CAN controller on the car's side
+    was off the bus (bus-off, bit1Error, TEC 248). It has to be started again by hand; upstream's `can_clear_send` does so at that one
+    interrupt, but not more than ten times a second for all three sides together, and the empty camera side, which got the same button
+    and acknowledges nothing, had just used that up. So 3.9 s without the car, the key rule (F7) ended the drive, and only the next safety
+    mode brought it back. (1) `starview_interceptor.sends` (one line at the end of carcontroller.py's update): nothing to the camera's
+    side, and 0x083 only within 30 ms after the car's own, which comes every 100 ms. (2) `ford_starview_idle_tick`: a car side found
+    stopped (CCCR.INIT) is started again, 8 times a second, once this car has been heard. Only `panda_h7_can_ignition_only` differs (+ 68 bytes).
+    A real Explorer: unchanged. Tests: `test_starview_interceptor.py` (5 more), `test_ford_idle.py` (4 more). Not seen on the car yet.

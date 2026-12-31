@@ -487,4 +487,5 @@ class CarController(CarControllerBase):
     new_actuators.gas = self.gas
 
     self.frame += 1
+    can_sends = starview_interceptor.sends(self.CP, self.CAN, CS, can_sends, now_nanos)  # fork
     return new_actuators, can_sends

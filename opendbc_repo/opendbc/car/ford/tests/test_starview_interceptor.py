@@ -491,3 +491,54 @@ def test_upstreams_bus_0_path_asks_for_the_same_firmware_without_the_obd_wires()
   assert "normal_bus_only=True" in path and "get_vin(can_recv, can_send, (0,))" in path
   assert interceptor.normal_bus0(CAR.FORD_EXPLORER_MK6)
   assert not any(interceptor.normal_bus0(car) for car in [*CAR, None, ''] if car != CAR.FORD_EXPLORER_MK6)
+
+
+STEERING_DATA = 0x83
+
+
+def buttons(cp, seconds=3., car_every=10, **asked):
+  """The buttons openpilot sends while it asks for them all the time: [(10 ms frame, bus)], and when the car sent its own."""
+  car, sent, own = Car(cp), [], []
+  for i in range(int(seconds * 100)):
+    now, _ = car.tick()
+    own += [i] * sum(msg.address == STEERING_DATA for msg in car.msgs)
+    CC = CarControl()
+    for name, value in asked.items():
+      setattr(CC.cruiseControl, name, value)
+    # sent a little after what it answers to was heard
+    sent += [(i, bus) for addr, _, bus in car.CI.apply(CC.as_reader(), now + 4_000_000)[1] if addr == STEERING_DATA or bus != 0]
+  return sent, own
+
+
+@pytest.mark.parametrize("asked", ({"cancel": True}, {"resume": True}))
+def test_its_buttons_keep_clear_of_the_cars_and_of_the_empty_camera_side(asked):
+  sent, own = buttons(params(), **asked)
+  assert {bus for _, bus in sent} == {0}
+  after = [i - max(o for o in own if o <= i) for i, _ in sent]
+  assert own == list(range(0, 300, 10)) and max(after) <= 2
+  # and still with each of the car's
+  assert {i // 10 for i, _ in sent} == set(range(30))
+
+
+def test_without_the_cars_own_button_message_none():
+  car, now = Car(params(), drop=("Steering_Data_FD1",)), 0
+  CC = CarControl()
+  CC.cruiseControl.cancel = True
+  sent = []
+  for i in range(100):
+    now, _ = car.tick()
+    # from 0.1 s: the test's clock begins at 0, as a message never heard is said to be from
+    sent += [addr for addr, _, _ in car.CI.apply(CC.as_reader(), now)[1] if i > 10]
+  assert sent and STEERING_DATA not in sent
+
+
+def test_a_ford_with_a_camera_sends_its_buttons_as_upstream():
+  sent, _ = buttons(params(car_fw=EXPLORER_FW), cancel=True)
+  assert sent == [(i, bus) for i in range(300) for bus in (2, 0)]
+
+
+def test_hook_for_what_is_sent():
+  from opendbc.car.ford import carcontroller
+  lines = inspect.getsource(carcontroller.CarController.update).splitlines()
+  assert lines[-2] == "    can_sends = starview_interceptor.sends(self.CP, self.CAN, CS, can_sends, now_nanos)  # fork"
+  assert lines[-1] == "    return new_actuators, can_sends"

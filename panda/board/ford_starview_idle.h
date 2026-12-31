@@ -42,6 +42,7 @@ static bool ford_idle_host_dash = false;    // openpilot sends ACCDATA_3
 static uint32_t ford_idle_host_dash_ts = 0U;
 static uint32_t ford_idle_beat = 0U;
 static uint8_t ford_idle_quiet = FORD_IDLE_QUIET;  // ticks since the last beat
+static bool ford_idle_seen = false;         // it is this car: a beat since the panda started
 
 static void ford_idle_send(uint32_t addr, const uint8_t data[8]) {
   CANPacket_t msg = {0};
@@ -68,6 +69,7 @@ static void ford_starview_idle_rx(const CANPacket_t *msg) {
   const bool beat = msg_matches(msg, FORD_IDLE_CLOCK, 0U, 8U) && ignition_can && (ford_idle_camera < FORD_IDLE_CAMERA);
   if (beat) {
     ford_idle_quiet = 0U;
+    ford_idle_seen = true;
   }
   if (beat && !can_silent) {
     if (ford_idle_host && (get_ts_elapsed(board_microsecond_timer_get(), ford_idle_host_ts) > FORD_IDLE_HOST_US)) {
@@ -121,6 +123,15 @@ static void ford_starview_idle_tick(void) {
   if ((current_safety_mode == SAFETY_SILENT) && (can_silent != silent)) {
     can_silent = silent;
     (void)can_init(CAN_NUM_FROM_BUS_NUM(0U));
+  }
+
+  // Patch F16. The car's side thrown off the bus (bus-off): its CAN controller stops by itself and says so once. can_clear_send
+  // starts it again, but all three share its limit of ten a second, and the empty camera side can have used that up: it stayed off
+  // for 3.9 s, until the next safety mode (on the car, Dec 30). Here it is looked at 8 times a second and started again.
+  const uint8_t car_side = CAN_NUM_FROM_BUS_NUM(0U);
+  if (ford_idle_seen && ((CANIF_FROM_CAN_NUM(car_side)->CCCR & FDCAN_CCCR_INIT) != 0U)) {
+    can_health[car_side].can_core_reset_cnt += 1U;
+    (void)can_init(car_side);
   }
 }
 
