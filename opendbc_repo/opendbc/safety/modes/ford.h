@@ -351,6 +351,7 @@ static bool ford_tx_hook(const CANPacket_t *msg) {
     unsigned int raw_curvature_rate = ((msg->data[1] & 0x1FU) << 8) | msg->data[2];
     unsigned int raw_path_angle = (msg->data[3] << 3) | (msg->data[4] >> 5);
     unsigned int raw_path_offset = (msg->data[5] << 2) | (msg->data[6] >> 6);
+    raw_path_angle = ford_starview_path_angle(raw_curvature, raw_path_angle, steer_control_enabled && ford_bp_lateral && !ford_bp_angle_mode_engaged);  // fork
 
     bool violation = false;
     if (ford_bp_lateral) {  // BluePilot: 4-signal lateral

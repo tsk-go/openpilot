@@ -58,7 +58,7 @@ git add -f board/obj/*.bin.signed board/obj/gitversion.h board/obj/version   # t
 ```
 During a merge take the bootstubs, body_h7 and libpanda.so from `testing` (`git checkout MERGE_HEAD -- ...`).
 Size against `testing`'s images: + 112 bytes (F4) / + 204 (H7 and paired) for F5, 80 more in the `*can_ignition_only` ones for F7,
-808 more in `panda_h7_can_ignition_only` alone for F8, F10 and F16. Anything else means the source isn't what was built.
+808 more in `panda_h7_can_ignition_only` alone for F8, F10 and F16; and 360 (F4) / 744 (H7) / 784 (paired) more in all of them for F19. Anything else means the source isn't what was built.
 
 # What this branch adds
 
@@ -304,3 +304,12 @@ F18. The path angle sent quicker (Dec 30). F17 sent it at the 0.1 rad a second t
     of 10 / 20 / 30 on the lot's fit, the same as F17 if the table is right. More than that takes a larger angle than 0.25 rad beside the
     curvature, which BluePilot's newer panda safety allows and this one doesn't: on the first drive with F17 two street turns ran into that limit after
     2.5 s (README section 8). No panda change. Tests: `test_ford_quick.py` (120). Not driven yet.
+F19. Twice the path angle in town (Dec 30; the owner's decision, told what it means if openpilot is wrong). On the first drive with F17 two street turns
+    ran into the 0.25 rad the panda takes beside a curvature. `ford_starview_path_angle` (`opendbc/safety/modes/ford_starview.h`, one line in
+    ford.h's 0x3D3 check): up to 0.5 rad, what BluePilot's newer panda check takes for this power steering, if no camera is heard (so no other
+    Ford), at most 10 m/s in each of the last six speed samples, curvature + 0.05 * path angle a turn of at most 3.6 m/s2, at most 0.0565 rad from
+    message to message (a refused jump asked for again gets there no sooner), in BluePilot's curvature mode only. BluePilot's check, unedited, is
+    shown such an angle as 0.25 and decides the rest; everything else reaches it as it is. Random messages through the panda before and after
+    (180000): with a camera, or up to 0.25 rad, not one decided differently. `TownSteering`: 0.5 up to 15 mph, 0.25 from 20. Simulated: 90 deg of wheel
+    after 4 s instead of 7, 105 - 109 after 5 s of a tighter turn instead of 75, 127 at most; out of that it takes 1 - 1.5 s longer to be straight (4.5 s).
+    All panda images rebuilt. Tests: `test_ford_starview.py` (24 more), `test_ford_quick.py` (132). Not driven yet.

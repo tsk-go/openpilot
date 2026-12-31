@@ -16,7 +16,7 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
   - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
   - nothing is sent to the empty camera side, and openpilot's buttons keep clear of the car's (sends, patch F16)
-  - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14, F17, F18)
+  - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14, F17 - F19)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
@@ -52,7 +52,9 @@ MODULE_DISTANCES = (70., 80., 100., 150.)  # m
 MODULE_K2 = (.0571, .05, .04, .0266)  # 1/m per rad
 MODULE_LOOKS = (85., 140.)  # m: never nearer, never further
 MODULE_TIMES, MODULE_TIME_PER_CURVATURE, MODULE_TIME_STEP = (3., 5.), 40., .2 * CALL  # s ahead: shorter in a curve, back at 0.2 s a second
-ANGLE_MOST = .25  # rad: the panda's limit for it beside a curvature, 35 deg of wheel
+# rad: the panda's limits for it beside a curvature, 35 deg of wheel and in town 69 (safety/modes/ford_starview.h, patch F19: up to 22 mph)
+ANGLE_MOST, ANGLE_MOST_TOWN = .25, .5
+ANGLE_TOWN_SPEEDS = (15. * 0.44704, 20. * 0.44704)  # m/s
 # rad a call. The table has the copy of the path angle creep at 0.1 rad a second (another 13.8 deg of wheel); on the empty lot, where it was sent
 # at once, this car fits 0.16 - 0.2 better. So it is sent quicker than either and the power steering sets the pace: the angle is always
 # what the curvature's copy lacks at that moment, so arriving sooner can't take the wheel past what is wanted
@@ -213,11 +215,11 @@ def toward(value: float, target: float, step: float) -> float:
 
 
 class TownSteering:
-  """Around the BluePilot curvature strategy, for a power steering this slow (patches F12 - F14, F17, F18).
+  """Around the BluePilot curvature strategy, for a power steering this slow (patches F12 - F14, F17 - F19).
 
   - the curvature as before, and none of the model's "what the car does in 0.2 s" mixed into it up to 30 mph: it took every correction to 0.6
   - what the power steering's own copy of the curvature still lacks (or has too much) of what is wanted, as a path angle, in its own K2:
-    what BluePilot's firmware control does since v0.4 (core/carcontroller_ext.py _path), here inside the limits of the panda this library has
+    what BluePilot's firmware control does since v0.4 (core/carcontroller_ext.py _path), here with a panda that takes as much of it in town
   - while the driver turns the car himself it isn't asked to steer, so nothing old is left in it when he lets go
   Everything after it is BluePilot's own: 0.02 1/m, its rate limits, the band around the measured curvature from 20 mph, its own
   hand-back to a turning driver (1.5 s past 45 deg); and the panda's checks are what they were."""
@@ -256,13 +258,14 @@ class TownSteering:
       return result
     self.curvature = toward(self.curvature, result.apply_curvature, MODULE_CURVATURE_STEP)
     gain = self.gain(v_ego)
+    angle_most = float(np.interp(v_ego, ANGLE_TOWN_SPEEDS, (ANGLE_MOST_TOWN, ANGLE_MOST)))
     most = LATERAL_ACCEL / max(v_ego, 1.) ** 2
     wanted = 0. if self.curv.reset_steering_last else float(np.clip(actuators.curvature, -most, most))
     # two parts: what takes back what its copy of the curvature still has, and what adds to it. That one not while the driver holds the wheel:
     # it gives way to him then and would do it all when he lets go
-    back, adds = -self.curvature / gain, 0. if CS.out.steeringPressed else ANGLE_MOST
+    back, adds = -self.curvature / gain, 0. if CS.out.steeringPressed else angle_most
     angle = float(np.clip((wanted - self.curvature) / gain, min(back, 0.) - adds, max(back, 0.) + adds))
-    self.angle = toward(self.angle, town * float(np.clip(angle, -ANGLE_MOST, ANGLE_MOST)), ANGLE_STEP)
+    self.angle = toward(self.angle, town * float(np.clip(angle, -angle_most, angle_most)), ANGLE_STEP)
     return result._replace(path_angle=(1. - town) * result.path_angle + self.angle)
 
 

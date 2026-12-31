@@ -1,4 +1,4 @@
-"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14, F17 and F18, starview_interceptor.TownSteering): the whole
+"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14 and F17 - F19, starview_interceptor.TownSteering): the whole
 chain, StarPilot's own BluePilot controller and the panda's Ford safety, around a power steering that does what the car's does."""
 import inspect
 import math
@@ -100,6 +100,7 @@ def drive(asked, mph, seconds=4., quick=True, hands=None, wheel=0., car_fw=None,
         if frame % every == 0:
           address, data, bus = packer.make_can_msg(name, 0, values)
           assert safety.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, data))
+          safety.safety_fwd_hook(bus, address)  # so it knows after 50 ms that there is no camera
           frames.append((address, data, bus))
       controller.bp.observe_can([(0, frames)])
       turned = driver(t) if driver is not None else None
@@ -159,7 +160,8 @@ def test_the_power_steering_here_is_the_cars(curvature, angle, wheel, kind):
 def test_its_numbers_are_bluepilots():
   assert interceptor.MODULE_CURVATURE_STEP == pytest.approx(.003 / 20)
   assert [np.interp(d, interceptor.MODULE_DISTANCES, interceptor.MODULE_K2) for d in (80., 85., 100., 140.)] == pytest.approx([.05, .0475, .04, .02928])
-  assert interceptor.ANGLE_MOST <= .25  # the panda's, beside a curvature
+  # the panda's, beside a curvature: BluePilot's, and ours up to 10 m/s (safety/modes/ford_starview.h)
+  assert interceptor.ANGLE_MOST <= .25 and interceptor.ANGLE_MOST_TOWN <= .5 and interceptor.ANGLE_TOWN_SPEEDS[1] < 9.
 
 
 @pytest.mark.parametrize("sign", (-1., 1.))
@@ -180,11 +182,36 @@ def test_a_power_steering_that_takes_the_angle_quicker_gets_it_quicker(mph):
 
 
 @pytest.mark.parametrize("sign", (-1., 1.))
-def test_tighter_than_the_curvature_can_say(sign):
+@pytest.mark.parametrize("kind", ({}, LOT))
+def test_tighter_than_the_curvature_can_say(kind, sign):
   # 90 deg of wheel, a circle of 32 m; the curvature ends at 58
-  town, plain = drive(sign * .031, 10., 9.), drive(sign * .031, 10., 9., quick=False)
-  assert at(town, 8.)[2] * sign * DEGREES == pytest.approx(90., abs=2.) and at(plain, 8.)[2] * sign * DEGREES < 59.
-  assert max(abs(row[4]) for row in town) <= .25
+  town, plain = drive(sign * .031, 10., 7., **kind), drive(sign * .031, 10., 7., quick=False, **kind)
+  assert at(town, 4.5)[2] * sign * DEGREES > 86. and at(plain, 6.8)[2] * sign * DEGREES < 59.
+  assert max(row[2] * sign for row in town) * DEGREES < 91.
+  # and the most there is, 23 m
+  most = drive(sign * .06, 10., 8., **kind)
+  assert at(most, 4.)[2] * sign * DEGREES > 80. and at(most, 7.8)[2] * sign * DEGREES == pytest.approx(127., abs=4.)
+  assert max(abs(row[4]) for row in most) == pytest.approx(.5)
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+def test_from_20_mph_a_quarter_of_a_radian(sign):
+  assert max(abs(row[4]) for row in drive(sign * .02, 20.1, 4.)) == pytest.approx(.25, abs=.0011)
+  assert .3 < max(abs(row[4]) for row in drive(sign * .06, 17.5, 4.)) < .38
+
+
+@pytest.mark.parametrize("sign", (-1., 1.))
+@pytest.mark.parametrize("a_second", (3., 8., 11.))
+def test_speeding_up_out_of_a_turn_the_panda_takes_every_message(a_second, sign):
+  # drive() itself fails on a refused one. The car's best is some 10 mph a second
+  run = drive(sign * .06, lambda t: 10. + a_second * max(t - 3., 0.), 6.)
+  assert abs(at(run, 3.)[4]) > .45 and all(abs(row[4]) <= .2505 for row in run if 10. + a_second * (row[0] - 3.) > 22.)
+
+
+@pytest.mark.parametrize("kind", ({}, LOT))
+def test_out_of_the_tightest_turn_it_is_straight_again(kind):
+  run = drive(lambda t: .06 if t < 4. else 0., 10., 11., **kind)
+  assert at(run, 4.)[2] * DEGREES > 80. and at(run, 8.6)[2] * DEGREES < 10. and min(row[2] for row in run) * DEGREES > -3.
 
 
 @pytest.mark.parametrize("sign", (-1., 1.))
@@ -203,7 +230,7 @@ def test_the_power_steering_is_never_asked_for_more_than_a_turn_of_3_ms2_or_fast
   copy = 0.
   for before, row in zip(run, run[1:], strict=False):
     copy = min(max(row[1], copy - .00015), copy + .00015)
-    assert abs(row[4] - before[4]) <= .02 + 5e-4 + 1e-9 and abs(row[4]) <= .25
+    assert abs(row[4] - before[4]) <= .02 + 5e-4 + 1e-9 and abs(row[4]) <= (.5 if mph < 20. else .25)
     assert abs(row[4]) * .029 * np.sign(row[4]) * np.sign(copy) + abs(copy) <= max(town_limit(mph), abs(copy)) + 1e-4
 
 
