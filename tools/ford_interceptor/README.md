@@ -320,7 +320,7 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
-| `errors.py` | What went wrong in the last 20 minutes: alerts, CAN, panda, restarts | No |
+| `errors.py` | What went wrong in the last 20 minutes (`errors.py 60`: 60): alerts, CAN, panda, restarts | No |
 | `pack_model.py` | As `pack_steer.py`, with what the driving model saw, the calibration and the settings | No |
 | `read_can.py` | For a computer: reads those files | No |
 | `brakes.py`, `starts.py`, `dash.py` | The parked experiments of section 6. Done, kept for the record | **Yes, parked only** |

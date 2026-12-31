@@ -1,6 +1,7 @@
-"""What went wrong in the last 20 minutes, in the order it happened: the alerts, the car's CAN going quiet or invalid, the panda and
-its faults, openpilot going off and on again, its programs stopping, its error log. Listens to nothing, reads the recordings. Saves
-/data/forddrive/errors.txt. No VIN, no places.
+"""What went wrong in the last 20 minutes (or as many as given: errors.py 60), in the order it happened: the alerts, the car's CAN going
+quiet or invalid, the panda and its faults, openpilot going off and on again, its programs stopping, its error log; and at the end how
+often the car's CAN went quiet and openpilot disengaged. Listens to nothing, reads the recordings a piece at a time (a whole minute at
+once was too much for the comma while it drives). Saves /data/forddrive/errors.txt. No VIN, no places.
 """
 # ruff: noqa: UP031
 
@@ -18,8 +19,36 @@ import zstandard as z
 from openpilot.cereal import log
 
 os.nice(5)
-MIN = 20
+MIN = int(sys.argv[1]) if len(sys.argv) > 1 else 20
 O = []
+PIECE = 4 << 20
+
+
+def events(path):
+  """The recording's messages, never more than a few MB of it unpacked."""
+  with open(path, "rb") as f:
+    source = z.ZstdDecompressor().stream_reader(f, read_across_frames=True) if path.endswith(".zst") else f
+    left = b""
+    while True:
+      new = source.read(PIECE)
+      left += new
+      at = 0
+      while at + 8 <= len(left):
+        n = int.from_bytes(left[at : at + 4], "little") + 1
+        head = (4 + 4 * n + 7) // 8 * 8
+        if n > 512:
+          raise ValueError("not a recording")
+        if at + head > len(left):
+          break
+        size = head + 8 * sum(int.from_bytes(left[at + 4 + 4 * i : at + 8 + 4 * i], "little") for i in range(n))
+        if at + size > len(left):
+          break
+        at += size
+      if at:
+        yield from log.Event.read_multiple_bytes(left[:at])
+      left = left[at:]
+      if not new:
+        return
 
 
 def say(*a):
@@ -39,6 +68,7 @@ say("now", time.strftime("%H:%M:%S"), "|", len(S), "minutes of recording in the 
 W = None
 last = {}
 seen = collections.Counter()
+total = collections.Counter()
 
 
 def clock(t):
@@ -88,14 +118,7 @@ for p in S:
   bus = collections.Counter()
   tt = [0, 0]
   try:
-    r = open(p, "rb")
-    d = z.ZstdDecompressor().stream_reader(r, read_across_frames=True).read() if p.endswith(".zst") else r.read()
-    it = log.Event.read_multiple_bytes(d)
-    while True:
-      try:
-        e = next(it)
-      except StopIteration:
-        break
+    for e in events(p):
       try:
         w = e.which()
       except Exception:
@@ -120,6 +143,7 @@ for p in S:
         if c:
           if lc and t - lc > 1.2e8:
             say(" ", clock(lc), "CAR'S CAN QUIET for %.2f s" % ((t - lc) / 1e9))
+            total["quiet"] += 1
           lc = t
       elif w == "carState":
         m = e.carState
@@ -129,6 +153,7 @@ for p in S:
         m = e.selfdriveState
         a = (m.alertText1 + " / " + m.alertText2).replace("\n", " ").strip(" /")
         ch("SCREEN", a or "-", t, "SCREEN: " + (a or "-"))
+        total["disengaged"] += bool(last.get("engaged") and not m.enabled)
         ch("engaged", m.enabled, t)
       elif w == "onroadEvents":
         v = sorted({str(x.name) for x in e.onroadEvents} - BORE)
@@ -146,20 +171,26 @@ for p in S:
           ch("harness", str(m.harnessStatus), t)
           for k in ("nmiReset", "hardfaultReset"):
             ch(k, getattr(m, k), t)
-          c = m.canState0
-          ch("CAN0 bus off", (c.busOff, c.busOffCnt), t)
-          x = (c.totalErrorCnt, c.totalRxLostCnt, c.canCoreResetCnt, m.rxBufferOverflow, m.spiErrorCount, m.safetyRxInvalid)
-          q = last.get("cnt")
-          if q:
-            z1 = [b - a for a, b in zip(q, x)]
-            if z1[0] > 20 or any(z1[1:]):
-              say(
-                " ",
-                clock(t),
-                "CAN0 +%d errors, +%d lost, +%d core resets, +%d overflow, +%d spi errors, +%d bad messages | last error %s, rx/tx count %d/%d, %.1f V"
-                % (*z1, c.lastStoredError, c.receiveErrorCnt, c.transmitErrorCnt, m.voltage / 1000),
-              )
-          last["cnt"] = x
+          sides = (("the car's side", m.canState0), ("the empty camera side", m.canState2))
+          if str(m.harnessStatus) == "flipped":
+            sides = (("the car's side", m.canState2), ("the empty camera side", m.canState0))
+          for side, c in sides:
+            ch("CAN, " + side + ", thrown off", (c.busOff, c.busOffCnt), t)
+            x = (c.totalErrorCnt, c.totalRxLostCnt, c.canCoreResetCnt)
+            q, last["cnt " + side] = last.get("cnt " + side), x
+            if q and (x[0] - q[0] > 20 or x[1:] > q[1:]):
+              text = "CAN, %s: +%d errors, +%d lost, +%d restarts, last error %s, counts %d/%d" % (
+                (side, *(b - a for a, b in zip(q, x)), c.lastStoredError, c.receiveErrorCnt, c.transmitErrorCnt))
+              if side == "the car's side":
+                say(" ", clock(t), text)
+              elif t - last.get("camera errors", 0) > 2e9:
+                say(" ", clock(t), text, "(nothing is plugged in there, normal at a start)")
+              if side != "the car's side":
+                last["camera errors"] = t
+          x = (m.rxBufferOverflow, m.spiErrorCount, m.safetyRxInvalid)
+          q, last["cnt"] = last.get("cnt"), x
+          if q and any(b > a for a, b in zip(q, x)):
+            say(" ", clock(t), "PANDA: +%d overflow, +%d spi errors, +%d bad messages, %.1f V" % (*(b - a for a, b in zip(q, x)), m.voltage / 1000))
           v = round(m.voltage / 1000)
           if v < 11:
             ch("low voltage", v, t)
@@ -201,6 +232,7 @@ for p in S:
   if tt[0]:
     say("   from", clock(tt[0]), "to", clock(tt[1]), "| messages by bus:", {k: v for k, v in sorted(bus.items()) if k < 3 or k in (128, 192)})
 say("")
+say("IN ALL: the car's CAN quiet", total["quiet"], "times, openpilot disengaged", total["disengaged"], "times")
 if MS[1]:
   say("went missing:", dict(MS[1].most_common(20)))
 say("comma up since", time.strftime("%H:%M:%S", time.localtime(time.time() - float(open("/proc/uptime").read().split()[0]))))
