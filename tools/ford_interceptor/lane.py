@@ -1,6 +1,6 @@
-"""Why a lane change did or didn't start, each time the turn signal was on in the last 10 minutes (or as many as given: lane.py 20): the
-settings, the speed, how long the signal was on, the blind spot, how sure the driving model is of the two lines an automatic one needs
-(openpilot/starpilot/lateral/adjacent_lane_evidence.py) and how wide that lane is. Reads the recordings only. No VIN, no places.
+"""Why a lane change did or didn't start, each time the turn signal was on in the last 10 minutes (or as many as given: lane.py 20): what
+openpilot itself was waiting for and for how long, the steps with their times, and how far the car moved over once it had started. Reads
+the recordings only. No VIN, no places.
 """
 
 # ruff: noqa: UP031
@@ -13,6 +13,13 @@ import datetime
 import collections
 import zstandard as z
 from openpilot.cereal import log
+from statistics import median
+
+from openpilot.common.params import Params
+from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence, adjacent_lane_evidence
+from openpilot.starpilot.lateral.lane_change_preferences import effective, read_saved
+from openpilot.starpilot.lateral.lane_change_status_wire import decode
+from openpilot.starpilot.lateral.signal_turn import forecast_turn, slowing_signal
 
 os.nice(5)
 MIN = int(sys.argv[1]) if len(sys.argv) > 1 else 10
@@ -46,26 +53,19 @@ def events(path):
         return
 
 
-try:
-  from openpilot.common.params import Params
-  from openpilot.starpilot.lateral.lane_change_preferences import KEY, decode
+STEPS = {"laneChangeStarting": "STARTED", "laneChangeFinishing": "finishing", "off": "over", "preLaneChange": "ready"}
 
-  raw = Params().get(KEY)
-  raw = raw if isinstance(raw, (bytes, type(None))) else str(raw).encode()
-  p = decode(raw) if raw else None
-  if p is None:
-    print("settings: never changed (automatic lane changes OFF), or not readable")
-  else:
-    print("settings: lane changes %s | automatic %s | needs cruise %s | delay %.1f s | from %.0f mph | lane at least %.1f ft | one per signal %s" % (
-      "on" if p.enabled else "OFF", "ON" if p.auto_lane_change else "OFF", "YES" if p.auto_requires_cruise else "no", p.auto_delay_s,
-      max(p.minimum_speed_mps * 2.237, 20.0 if p.turn_signal_guidance else 5.0), p.minimum_lane_width_m / 0.3048, "yes" if p.one_per_signal else "no"))
-except Exception as x:
-  print("settings: not readable", repr(x)[:120])
+saved = read_saved(Params())
+P = effective(saved)
+LOW = max(P.minimum_speed_mps * 2.237, 20.0 if P.turn_signal_guidance else 5.0)
+print("settings now%s: lane changes %s | automatic %s | needs cruise %s | delay %.1f s | from %.0f mph | lane at least %.1f ft | one per signal %s" % (
+  "" if saved.valid else " (not readable, these are the standard ones)", "on" if P.enabled else "OFF", "ON" if P.auto_lane_change else "OFF",
+  "YES" if P.auto_requires_cruise else "no", P.auto_delay_s, LOW, P.minimum_lane_width_m / 0.3048, "yes" if P.one_per_signal else "no"))
 
 R = "/data/media/0/realdata/"
 S = sorted((os.path.getmtime(p), p) for p in glob.glob(R + "*--*/rlog.zst"))
 S = [p for t, p in S if t > S[-1][0] - 60 * MIN]
-W, cs, cc, now, state = 0, None, None, None, "off"
+W, cs, cc, say, now = 0, None, None, None, None
 
 
 def clock(t):
@@ -74,14 +74,52 @@ def clock(t):
 
 def done():
   """What there is to say about one signal"""
-  n = max(now["n"], 1)
-  side = "LEFT" if now["side"] < 0 else "RIGHT"
-  print("%s %s signal on for %.1f s, %.0f - %.0f mph, cruise %s" % (clock(now["t"]), side, (now["last"] - now["t"]) / 1e9, now["v"][0], now["v"][1],
-                                                                 "on" if now["cruise"] else "off"))
-  print("   steps:", " > ".join(now["steps"]) or "none", "| steering on %d %%" % (100 * now["lat"] / n), "| blind spot taken %d %%" % (100 * now["blind"] / n),
-        "| pushed the wheel that way:", "yes" if now["push"] else "no")
-  print("   line beside us: %d %% sure at best, line beyond: %d %% (both need 70) | lane there %.1f ft wide | both good enough %.1f s in a row" % (
-    100 * now["inner"], 100 * now["outer"], now["wide"], now["run"]))
+  print("%s %s signal on for %.1f s, %.0f - %.0f mph | automatic %s, cruise %s, steering on %d %%" % (
+    clock(now["t"]), "LEFT" if now["side"] < 0 else "RIGHT", (now["last"] - now["t"]) / 1e9, now["v"][0], now["v"][1],
+    {None: "?", True: "ON", False: "OFF"}[now["auto"]], "on" if now["cruise"] else "off", 100 * now["lat"] / max(now["n"], 1)))
+  print("   steps:", ", ".join(now["steps"]) or "none", "| pushed the wheel that way:", "yes" if now["push"] else "no")
+  print("   kept waiting by:", ", ".join("%s %.1f s" % (k, v * 0.05) for k, v in now["why"].most_common()) or "nothing",
+        "| all good at most %.1f s in a row" % (now["run"] * 0.05))
+  if now["wide"]:
+    print("   that lane: %.1f ft wide (%.1f - %.1f)" % (median(now["wide"]), min(now["wide"]), max(now["wide"])))
+  if now["began"]:
+    print("   after it started: moved over %.1f ft, the model took it %d %%" % (now["moved"] / 0.3048, 100 * now["took"]))
+
+
+def look(m, t, side):
+  """One picture of the driving model with the signal on"""
+  v = cs.vEgo * 2.237
+  now["last"], now["v"] = t, [min(v, now["v"][0]), max(v, now["v"][1])]
+  now["n"] += 1
+  now["lat"] += bool(cc is not None and cc.latActive)
+  now["cruise"] = now["cruise"] or bool(cs.cruiseState.enabled)
+  now["push"] = now["push"] or bool(cs.steeringPressed and cs.steeringTorque * side < 0)
+  if say is not None:
+    now["auto"] = say.auto_configured
+  state = str(m.meta.laneChangeState)
+  if state != now["state"]:
+    now["state"] = state
+    now["steps"].append("%s at %.1f s" % (STEPS.get(state, state), (t - now["t"]) / 1e9))
+  inner, outer = (1, 0) if side < 0 else (2, 3)
+  evidence = adjacent_lane_evidence(m, side, P.minimum_lane_width_m)
+  if evidence != LaneEvidence.UNAVAILABLE:
+    now["wide"].append(median(side * (b - a) for a, b in zip(m.laneLines[inner].y, m.laneLines[outer].y, strict=True)) / 0.3048)
+  if state == "laneChangeStarting":
+    now["began"] = True
+    now["took"] = max(now["took"], m.meta.desireState[3 if side < 0 else 4])
+  if now["began"]:
+    step = m.laneLines[inner].y[0] - now["line"]
+    now["moved"] -= side * step if abs(step) < 0.3 else 0.0   # more than that: another line is the nearest one now
+  else:
+    why = ("under %.0f mph" % LOW if v < LOW else "the blind spot" if (cs.leftBlindspot if side < 0 else cs.rightBlindspot) else
+           "a turn ahead" if forecast_turn(m, side) else "slowing down" if side < 0 and slowing_signal(cs) else
+           "a lane too narrow" if evidence == LaneEvidence.WIDTH_DIP else
+           "no clear lane there" if evidence == LaneEvidence.UNAVAILABLE else None)
+    now["good"] = 0 if why else now["good"] + 1
+    now["run"] = max(now["run"], now["good"])
+    if why:
+      now["why"][why] += 1
+  now["line"] = m.laneLines[inner].y[0]
 
 
 for p in S:
@@ -96,6 +134,8 @@ for p in S:
         cs = e.carState
       elif w == "carControl":
         cc = e.carControl
+      elif w == "laneChangeAssistWire":
+        say = decode(e.laneChangeAssistWire)
       elif w == "modelV2" and cs is not None:
         m, t = e.modelV2, e.logMonoTime
         side = int(cs.rightBlinker) - int(cs.leftBlinker)
@@ -103,25 +143,11 @@ for p in S:
           done()
           now = None
         if side:
-          v = cs.vEgo * 2.237
           if not now:
-            now = collections.defaultdict(float, t=t, side=side, v=[v, v], steps=[], good=0.0)
-          now["last"], now["v"] = t, [min(v, now["v"][0]), max(v, now["v"][1])]
-          now["n"] += 1
-          now["lat"] += bool(cc is not None and cc.latActive)
-          now["cruise"] = now["cruise"] or bool(cs.cruiseState.enabled)
-          now["blind"] += bool(cs.leftBlindspot if side < 0 else cs.rightBlindspot)
-          now["push"] = now["push"] or bool(cs.steeringPressed and cs.steeringTorque * side < 0)
-          step = str(m.meta.laneChangeState)
-          if step != "off" and (not now["steps"] or now["steps"][-1] != step):
-            now["steps"].append(step)
-          inner, outer = (1, 0) if side < 0 else (2, 3)
-          a, b = m.laneLineProbs[inner], m.laneLineProbs[outer]
-          now["inner"], now["outer"] = max(a, now["inner"]), max(b, now["outer"])
-          now["good"] = now["good"] + 0.05 if min(a, b) >= 0.7 else 0.0
-          now["run"] = max(now["run"], now["good"])
-          if min(a, b) >= 0.3:
-            now["wide"] = abs(m.laneLines[outer].y[0] - m.laneLines[inner].y[0]) / 0.3048
+            v = cs.vEgo * 2.237
+            now = {"t": t, "last": t, "side": side, "v": [v, v], "n": 0, "lat": 0, "cruise": False, "push": False, "auto": None, "state": "off",
+                   "steps": [], "why": collections.Counter(), "good": 0, "run": 0, "wide": [], "began": False, "took": 0.0, "moved": 0.0, "line": 0.0}
+          look(m, t, side)
   except Exception as x:
     print("   (file cut off: %s)" % repr(x)[:60])
 if now:
