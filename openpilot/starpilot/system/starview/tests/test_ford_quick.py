@@ -1,4 +1,4 @@
-"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14 and F17, starview_interceptor.TownSteering): the whole
+"""The Ford's steering in town (branch ford-interceptor, patches F12 - F14, F17 and F18, starview_interceptor.TownSteering): the whole
 chain, StarPilot's own BluePilot controller and the panda's Ford safety, around a power steering that does what the car's does."""
 import inspect
 import math
@@ -23,6 +23,7 @@ MPH = 0.44704
 LMC = 0x3D3
 RATIO, WHEELBASE = 16.8, 3.025
 DEGREES = 2912.  # of wheel per 1/m
+LOT = {"angle_rate": .18, "lag": .6}  # what the empty lot fits best: 7 deg off, the table's own 8 - 12
 QUICK = {"rate": 1.3, "lag": .15, "k2": 1.2}  # quicker and stronger than the car's: more than it was off by in any of the recordings
 
 
@@ -30,9 +31,9 @@ class PowerSteering:
   """As BluePilot's table has it (starview_interceptor), and the wheel after it: 0.1 s dead and then 0.3 s, the owner's Dec 30 recording with
   the path angle in it (30 stretches hands off, 4 deg off on average, nothing fitted but these two)."""
 
-  def __init__(self, wheel=0., dead=.1, lag=.3, rate=1., k2=1.):
+  def __init__(self, wheel=0., dead=.1, lag=.3, rate=1., k2=1., angle_rate=.1):
     self.curvature, self.angle, self.time, self.wheel = wheel, 0., 5., wheel
-    self.lag, self.rate, self.k2 = lag, rate, k2
+    self.lag, self.rate, self.k2, self.angle_rate = lag, rate, k2, angle_rate
     self.queue = [wheel] * round(dead / .05)
     self.target = wheel
 
@@ -40,7 +41,7 @@ class PowerSteering:
     if steering:
       step = .05 * self.rate
       self.curvature += min(max(curvature - self.curvature, -.003 * step), .003 * step)
-      self.angle += min(max(angle - self.angle, -.1 * step), .1 * step)
+      self.angle += min(max(angle - self.angle, -self.angle_rate * step), self.angle_rate * step)
     else:
       self.curvature = self.angle = 0.
     self.time = min(self.time + .01, max(5. - 40. * abs(self.curvature), 3.))
@@ -147,15 +148,16 @@ def town_limit(mph):
 
 # 2.5 s of each on the empty lot, both sides, hands off: how far the wheel got on average, deg
 @pytest.mark.parametrize("curvature, angle, wheel", [(.02, 0., 17.), (.02, .25, 40.), (0., .25, 28.)])
-def test_the_power_steering_here_is_the_cars(curvature, angle, wheel):
-  module = PowerSteering()
+@pytest.mark.parametrize("kind", ({}, LOT))
+def test_the_power_steering_here_is_the_cars(curvature, angle, wheel, kind):
+  module = PowerSteering(**kind)
   for _ in range(50):
     module.message(True, curvature, angle, 9. * MPH)
   assert module.wheel * DEGREES == pytest.approx(wheel, rel=.25)
 
 
 def test_its_numbers_are_bluepilots():
-  assert interceptor.MODULE_CURVATURE_STEP == pytest.approx(.003 / 20) and interceptor.MODULE_ANGLE_STEP == pytest.approx(.1 / 20)
+  assert interceptor.MODULE_CURVATURE_STEP == pytest.approx(.003 / 20)
   assert [np.interp(d, interceptor.MODULE_DISTANCES, interceptor.MODULE_K2) for d in (80., 85., 100., 140.)] == pytest.approx([.05, .0475, .04, .02928])
   assert interceptor.ANGLE_MOST <= .25  # the panda's, beside a curvature
 
@@ -167,6 +169,14 @@ def test_a_turn_is_there_in_2_seconds_instead_of_5(mph, sign):
   town, plain = drive(sign * asked, mph, 6.), drive(sign * asked, mph, 6., quick=False)
   assert at(town, 2.5)[2] / (sign * asked) > .95 and at(plain, 2.5)[2] / (sign * asked) < .6
   assert max(row[2] / (sign * asked) for row in town) < 1.02
+
+
+@pytest.mark.parametrize("mph", (6., 12., 24.))
+def test_a_power_steering_that_takes_the_angle_quicker_gets_it_quicker(mph):
+  # sent at the table's own 0.1 rad a second the first would be at 30 deg after 2 s, the other too
+  for kind, there in ((LOT, 34.), ({"angle_rate": .3, "lag": .6}, 36.)):
+    run = drive(.0137, mph, 6., **kind)
+    assert at(run, 2.)[2] * DEGREES > there and max(row[2] for row in run) * DEGREES < 40.5
 
 
 @pytest.mark.parametrize("sign", (-1., 1.))
@@ -186,14 +196,14 @@ def test_the_curvature_is_what_is_wanted_and_the_angle_goes_again(mph, asked, si
   assert {ramp_type(row[3]) for row in run} == {2} and {mode(row[3]) for row in run} == {1}
 
 
-@pytest.mark.parametrize("kind", ({}, QUICK, {"k2": .8}, {"dead": .3}))
+@pytest.mark.parametrize("kind", ({}, QUICK, LOT, {"k2": .8}, {"dead": .3}))
 @pytest.mark.parametrize("mph", (6., 15., 24., 28., 33.))
 def test_the_power_steering_is_never_asked_for_more_than_a_turn_of_3_ms2_or_faster_than_it_goes(mph, kind):
   run = drive(lambda t: .04 if t < 3 else -.04 if t < 7 else 0., mph, 10., **kind)
   copy = 0.
   for before, row in zip(run, run[1:], strict=False):
     copy = min(max(row[1], copy - .00015), copy + .00015)
-    assert abs(row[4] - before[4]) <= .005 + 1e-9 and abs(row[4]) <= .25
+    assert abs(row[4] - before[4]) <= .02 + 5e-4 + 1e-9 and abs(row[4]) <= .25
     assert abs(row[4]) * .029 * np.sign(row[4]) * np.sign(copy) + abs(copy) <= max(town_limit(mph), abs(copy)) + 1e-4
 
 
@@ -202,7 +212,7 @@ def test_straight_ahead_it_does_nothing(mph):
   assert all(row[1] == pytest.approx(0., abs=1e-9) and row[4] == 0. for row in drive(0., mph, 2.))
 
 
-@pytest.mark.parametrize("kind", ({}, QUICK, {"k2": .8}, {"dead": .3}))
+@pytest.mark.parametrize("kind", ({}, QUICK, LOT, {"k2": .8}, {"dead": .3}))
 @pytest.mark.parametrize("mph", (8., 15., 24., 28.))
 def test_it_comes_back_to_straight_without_swinging_through(mph, kind):
   run = drive(lambda t: .0137 if t < 3 else 0., mph, 9., **kind)

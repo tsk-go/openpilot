@@ -281,8 +281,8 @@ F16. The comma no longer thrown off the car's CAN as openpilot disengages (Dec 3
     mode brought it back. (1) `starview_interceptor.sends` (one line at the end of carcontroller.py's update): nothing to the camera's
     side, and 0x083 only within 30 ms after the car's own, which comes every 100 ms. (2) `ford_starview_idle_tick`: a car side found
     stopped (CCCR.INIT) is started again, 8 times a second, once this car has been heard. Only `panda_h7_can_ignition_only` differs (+ 68 bytes).
-    A real Explorer: unchanged. Tests: `test_starview_interceptor.py` (5 more), `test_ford_idle.py` (4 more). On the car the same evening: 18 minutes
-    without a gap, but only one disengagement in them.
+    A real Explorer: unchanged. Tests: `test_starview_interceptor.py` (5 more), `test_ford_idle.py` (4 more). On the car the same evening: 34 minutes
+    without a gap (longest pause 25 ms), but only one disengagement in them: steering by itself (Always On Lateral) sends no button.
 F17. Town steering by the power steering's own numbers (Dec 30; README section 8). BluePilot's library has them since v0.4: a table of Ford's
     steering modules read from their calibration, this car's program among them (`L1MC-14D003-AL`, "Explorer 2020-24"). Inside, the power
     steering keeps copies of the curvature and the path angle it is sent, which creep to new values at 0.003 1/m (8.7 deg of wheel) and 0.1
@@ -295,4 +295,12 @@ F17. Town steering by the power steering's own numbers (Dec 30; README section 8
     of 5 deg. Up to 30 mph, gone by 40, from there BluePilot's bytes. Simulated with those numbers: 40 deg of wheel after 2 s instead of 5 - 6,
     90 deg possible instead of 58, back to straight in 2.5 s; from 20 mph on the way back starts 0.5 s later (the panda's band around the
     measured curvature). The library itself stays at v0.2.1: taking the new one means its panda safety too, and its start bits don't fit
-    StarPilot's. No panda change. Tests: `test_ford_quick.py` (105, on a power steering with those numbers). Not driven yet.
+    StarPilot's. No panda change. Tests: `test_ford_quick.py` (105, on a power steering with those numbers). Driven the same evening: clearly
+    better, the driver would like it quicker still (F18).
+F18. The path angle sent quicker (Dec 30). F17 sent it at the 0.1 rad a second the table gives for the power steering's own copy, but the lot test,
+    where it was sent at once, fits 0.16 - 0.2 rad a second better (7 deg off instead of 8 - 12, with a wheel 0.6 s behind it), so F17 held it
+    back. Now at 0.4 (`ANGLE_STEP`, the panda takes 1.1 up to 22 mph), and the power steering sets the pace. It can't take the wheel past what is
+    wanted: the angle is always what the curvature's copy lacks at that moment. Simulated, 40 deg asked for, after 1 / 1.5 / 2 s: 16 / 29 / 35 instead
+    of 10 / 20 / 30 on the lot's fit, the same as F17 if the table is right. More than that takes a larger angle than 0.25 rad beside the
+    curvature, which BluePilot's newer panda safety allows and this one doesn't: on the first drive with F17 two street turns ran into that limit after
+    2.5 s (README section 8). No panda change. Tests: `test_ford_quick.py` (120). Not driven yet.

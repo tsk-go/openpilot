@@ -11,7 +11,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 
 | | |
 |---|---|
-| Steering | Works, no minimum speed. Good on open road from ~17 mph, with Ford Controller on **BluePilot Curvature**. In town it was weak: the power steering follows the curvature at 9 deg of wheel a second only. Since F17 the path angle does the rest (22 deg/s, up to ~90 deg of wheel), not driven yet (section 8). Corners at an intersection stay the driver's |
+| Steering | Works, no minimum speed. Good on open road from ~17 mph, with Ford Controller on **BluePilot Curvature**. In town it was weak: the power steering follows the curvature at 9 deg of wheel a second only. Since F17 the path angle does the rest (22 deg/s or more, up to ~90 deg of wheel): clearly better on its first drive (section 8). Corners at an intersection stay the driver's |
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
@@ -274,7 +274,8 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
 | 17 - 22 | 0.99 | 0.40 |
 | 22 - 28 | 1.11 | 1.08 |
 
-- Not explained: 0.5 rad alone on the lot turned the wheel twice as quickly as this says. F17 stays at 0.25, where it fits.
+- Not explained: 0.5 rad alone on the lot turned the wheel twice as quickly as this says. The lot's steps fit best with the path angle's copy at
+  0.16 - 0.2 rad a second and the wheel 0.6 s behind it: 7 deg off, the table's 0.1 8 - 12. So F18 sends it quicker than either.
 - It also explains the table at the top: path angle by itself (StarPilot Controller, BluePilot Angle) sends 1.3 * speed * curvature, which
   times 0.0475 is a third of the turn at 11 mph and all of it from 36.
 - F17 sends the curvature as before and the path angle for what its copy still lacks. Simulated, 40 deg of wheel asked for:
@@ -283,6 +284,17 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
 |---|---|---|---|---|---|
 | Before | 6 deg | 10 | 14 | 23 | 39 |
 | F17 | 15 | 26 | 37 | 41 | 41 |
+
+- **First drive on F17** (Dec 30, 7 minutes, 4 of them standing): hands off the wheel is 1 - 2 deg from what openpilot asks half the time. Two
+  turns into another street were left to it, both 5 - 14 mph, openpilot asking for up to 207 and 138 deg of wheel:
+
+| | 0.5 s | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 | 4 |
+|---|---|---|---|---|---|---|---|---|
+| The wheel in the second, deg | 10 | 23 | 35 | 47 | 55 | 61 | 67 | 70, then the driver took it |
+| The table's numbers say | 6 | 16 | 27 | 38 | 50 | 57 | 62 | 67 |
+
+  After 2.5 s the path angle was at its 0.25 rad and only the curvature's 9 deg/s was left. With 0.5 rad it would be 84 - 99 deg after 4 s: 1.2 - 1.4
+  times as far. The most this power steering can be asked for is 127 deg, a circle of 75 ft radius; a corner at an intersection takes 200 and more.
 
 - BluePilot's own version of this ("Database Tuning", on by default there) comes with its own panda safety. StarPilot has v0.2.1 without it.
   Once StarPilot takes a newer one, F17 can go.

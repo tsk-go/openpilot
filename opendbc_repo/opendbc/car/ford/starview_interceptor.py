@@ -16,7 +16,7 @@ cruise radar (CCM) openpilot's Explorer port reads. The comma is wired straight 
     and their noise latched the panda fault interruptRateCan2 that blocks engaging until the next start
   - the comma may be on steady power: with "Use CAN Ignition Only" on it goes by the car's own key status (patch F7)
   - nothing is sent to the empty camera side, and openpilot's buttons keep clear of the car's (sends, patch F16)
-  - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14, F17)
+  - in town its power steering turns the wheel slowly and by a target of its own (TownSteering, F12 - F14, F17, F18)
 Known by what is missing, never by a flag of ours in CarParams (Ford AOL refuses flags it doesn't know): the Explorer
 picked, its power steering heard on CAN, and neither a message nor a firmware answer from a camera or a radar.
 """
@@ -48,12 +48,15 @@ BRAKES_REFUSING_FRAMES = 25  # 0.25 s
 # the wheel did 0.85 - 1.1 of that in 28 minutes of the owner's drives, and 0.32 - 0.40 of the curvature sent by itself under 22 mph
 CALL = .05  # s
 MODULE_CURVATURE_STEP = .003 * CALL  # 1/m a call: 8.7 deg of wheel a second (2912 deg per 1/m)
-MODULE_ANGLE_STEP = .1 * CALL  # rad a call: another 13.8 deg a second at the K2 of town speeds
 MODULE_DISTANCES = (70., 80., 100., 150.)  # m
 MODULE_K2 = (.0571, .05, .04, .0266)  # 1/m per rad
 MODULE_LOOKS = (85., 140.)  # m: never nearer, never further
 MODULE_TIMES, MODULE_TIME_PER_CURVATURE, MODULE_TIME_STEP = (3., 5.), 40., .2 * CALL  # s ahead: shorter in a curve, back at 0.2 s a second
 ANGLE_MOST = .25  # rad: the panda's limit for it beside a curvature, 35 deg of wheel
+# rad a call. The table has the copy of the path angle creep at 0.1 rad a second (another 13.8 deg of wheel); on the empty lot, where it was sent
+# at once, this car fits 0.16 - 0.2 better. So it is sent quicker than either and the power steering sets the pace: the angle is always
+# what the curvature's copy lacks at that moment, so arriving sooner can't take the wheel past what is wanted
+ANGLE_STEP = .4 * CALL
 LATERAL_ACCEL = 3.  # m/s^2: no more of a turn than this is asked for (comma's own limit)
 TOWN_SPEEDS = (30. * 0.44704, 40. * 0.44704)  # m/s: ours up to 30 mph, from 40 on BluePilot's alone (and the model's part mixed in)
 DRIVER_TURN_SPEED = 25. * 0.44704  # m/s: under it, while the driver turns the car himself,
@@ -210,7 +213,7 @@ def toward(value: float, target: float, step: float) -> float:
 
 
 class TownSteering:
-  """Around the BluePilot curvature strategy, for a power steering this slow (patches F12 - F14, F17).
+  """Around the BluePilot curvature strategy, for a power steering this slow (patches F12 - F14, F17, F18).
 
   - the curvature as before, and none of the model's "what the car does in 0.2 s" mixed into it up to 30 mph: it took every correction to 0.6
   - what the power steering's own copy of the curvature still lacks (or has too much) of what is wanted, as a path angle, in its own K2:
@@ -259,7 +262,7 @@ class TownSteering:
     # it gives way to him then and would do it all when he lets go
     back, adds = -self.curvature / gain, 0. if CS.out.steeringPressed else ANGLE_MOST
     angle = float(np.clip((wanted - self.curvature) / gain, min(back, 0.) - adds, max(back, 0.) + adds))
-    self.angle = toward(self.angle, town * float(np.clip(angle, -ANGLE_MOST, ANGLE_MOST)), MODULE_ANGLE_STEP)
+    self.angle = toward(self.angle, town * float(np.clip(angle, -ANGLE_MOST, ANGLE_MOST)), ANGLE_STEP)
     return result._replace(path_angle=(1. - town) * result.path_angle + self.angle)
 
 
