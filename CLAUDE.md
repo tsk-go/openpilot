@@ -42,7 +42,7 @@ few plain technical words. No places, road names, addresses or people, and never
   panda rebuild: `opendbc/car/toyota/tests/test_starview_eps.py`, `test_starview_ramp.py`, `starview/tests/test_eps_limit.py`,
   `opendbc/safety/tests/test_toyota_starview.py`. And the Ford's: `opendbc/car/ford/tests/test_starview_interceptor.py`,
   `opendbc/safety/tests/test_ford_starview.py`, `test_ford_starview_key.py`, `starview/tests/test_ford_idle.py`,
-  `test_ford_key.py`, `test_ford_tools.py`, `test_ford_quick.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
+  `test_ford_key.py`, `test_ford_tools.py`, `test_ford_quick.py`, `test_ford_lot.py`, `test_comma_pair.py`, `selfdrive/car/tests/test_starview_interceptor_discovery.py`.
 - Dec 30: synced with `testing` `77e9b444d`. Its new driving helpers are the Sienna's only, so none acts in the Ford.
 
 # Panda images
@@ -269,3 +269,13 @@ F14. What F12 and F13 were after, without their lead and ramp (Dec 30, from the 
     later instead of 12 - 25 off; replayed on his drives steering the wrong way goes from 4 to 2 % of the time in town. It doesn't make
     the power steering quicker: curves in town stay weak. BluePilot's own release (1.5 s past 45 deg) stays. No panda change. Tests:
     `test_ford_quick.py` (55; with that creeping target).
+F15. An empty lot test: does anything in Ford's steering message turn the wheel faster than the curvature (Dec 30; under 17 mph that is
+    8 deg/s, F14)? `tools/ford_interceptor/steer_test.py` asks, `opendbc/car/ford/starview_steer_test.py` (`SteerTest`, around BluePilot's
+    `step_lateral` and `step_lka`, put in by `town_steering`: no new hook) does it: 2.5 s each, left and right, of the curvature
+    alone, with a path angle of 0.25 rad, with a path offset of 1 m, with both, the path angle alone (0.25; 0.5 as BluePilot's angle mode, with
+    its flag for the panda), "comfortable", and LatCtl_D_Rq 2 / 3. Then the quicker ones again. The order is a file in /dev/shm with
+    the time in it: older than 0.3 s it is none, so without the script running the bytes are the ones of F14. Only at 4.5 - 13.9 mph,
+    openpilot steering with BluePilot Curvature, hands off, wheel within 75 deg, 4 s at most; else that step is over and path angle and
+    offset go back at BluePilot's rates. Panda and its checks unchanged, every message goes through them in the tests; the curvature
+    rate stays 0. The script puts "Pause steering below" to 0 for the test and back. Tests: `starview/tests/test_ford_lot.py` (111: the
+    whole test on a simulated lot too). Not run on the car yet. Goes out again once it is answered.

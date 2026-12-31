@@ -15,7 +15,7 @@ The car's identity is left out on purpose (this repo is public): no VIN, no raw 
 | Gas and brake, stop and go | Works. First road test Dec 30, up to 28 mph |
 | Car's own cruise button | Works |
 | Comma goes on and off with the key | Works. Shutting itself off parked and waking with the key: not seen yet |
-| Blind spot warning | Works in the car since Dec 30, settings only (section 3). Not checked on the comma yet: `blindspot.py` |
+| Blind spot warning | Works since Dec 30, settings only (section 3). On the comma: both modules "on", a car seen on the left for 2 s and openpilot with it; none passed on the right yet |
 
 Keep on, always: **Alpha Longitudinal** (off: the brakes refuse as soon as the cruise is set) and **Use CAN Ignition Only** (off: the brakes
 hear no camera at the start, refuse, and the cruise button is dead).
@@ -241,8 +241,11 @@ How much of the asked turn the car carried out, hands off the wheel, `steer_repo
 - He took the wheel 22 times in 4.7 minutes: about a third his own turns, a quarter tighter than Ford's message can say, a third
   with the wheel behind what openpilot asked. No right lane line was seen in any of it: town streets with parked cars.
 - F14: no lead, BluePilot's own ramp again, and hardly anything asked while the driver turns.
-- Not tried: the message's other fields together with the curvature (curvature rate, path angle), on an empty lot; slowing down for
-  curves so that 8 deg/s is enough.
+- Being tried: the message's other fields, on an empty lot (F15, `steer_test.py`): path angle and path offset beside the curvature, the
+  path angle alone, "comfortable", a lane keeping push. The curvature rate isn't: the panda's safety only takes 0 there, as BluePilot
+  has it, and that isn't opened for a test. In the afternoon the path angle alone turned the wheel faster the larger it was: 0.2 - 0.35
+  rad half the time at 7 deg/s, 1 in 10 over 20, 28 at most. The curvature hardly ever passes 11.
+- Not tried: slowing down for curves so that 8 deg/s is enough.
 
 ## 9. CAN cheat sheet (HS-CAN2, the comma's bus 0)
 
@@ -273,10 +276,12 @@ On the comma: `python3 /data/openpilot/tools/ford_interceptor/<name>`. What they
 | `button.py` | The cruise button | No |
 | `start.py` | A whole start with times | Reads codes only |
 | `blindspot.py` | What the blind spot modules say, live | No |
+| `steer_test.py` | Empty lot: which part of Ford's steering message turns the wheel fastest (F15) | Through openpilot |
 | `steer_check.py` | Car picked, panda faults, power steering | No |
 | `report.py` | What gas and brake did in the last drive | No |
 | `steer_report.py` | What steering did in the last three drives | No |
 | `pack_drive.py`, `pack_steer.py` | The last drive as a file for a computer | No |
+| `errors.py` | What went wrong in the last 20 minutes: alerts, CAN, panda, restarts | No |
 | `pack_model.py` | As `pack_steer.py`, with what the driving model saw, the calibration and the settings | No |
 | `read_can.py` | For a computer: reads those files | No |
 | `brakes.py`, `starts.py`, `dash.py` | The parked experiments of section 6. Done, kept for the record | **Yes, parked only** |

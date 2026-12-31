@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from opendbc.car import structs
+from opendbc.car.ford import starview_steer_test
 from opendbc.car.ford.discovery import normal_bus0_queries
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.values import CAR, FordSafetyFlags
@@ -210,5 +211,7 @@ class TownSteering:
 
 def town_steering(bp, CP) -> None:
   """In the Ford CarController, every frame before the steering: StarPilot puts its own BluePilot object in after the start."""
-  if selected(CP) and not isinstance(getattr(bp.curv.update, "__self__", None), TownSteering):
-    bp.curv.update = TownSteering(bp.curv).update
+  if selected(CP):
+    if not isinstance(getattr(bp.curv.update, "__self__", None), TownSteering):
+      bp.curv.update = TownSteering(bp.curv).update
+    starview_steer_test.install(bp)
