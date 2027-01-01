@@ -35,6 +35,7 @@ class Van:
     self.nav = NS(version=VERSION, enabled=True, controlValid=True, status="guiding", sessionId="route", revision="one",
                   instruction=self.step_, nextManeuver=self.step_, startedMonoTime=int(50e9))
     self.lamp = True              # the relay box works the lamps
+    self.road = NS(navigationBranches=[])
 
   def look(self, **changes):
     for name, value in changes.items():
@@ -46,7 +47,7 @@ class Van:
     self.nav.frameMonoTime = self.nav.locationMonoTime = ns
     sm = rp.Newest()
     for name, message in {"carState": self.cs, "carControl": self.cc, "modelV2": self.model,
-                          "deviceState": NS(started=True, startedMonoTime=int(50e9)), "starpilotNavigation": NS(navigation=self.nav)}.items():
+                          "deviceState": NS(started=True, startedMonoTime=int(50e9)), "mapdOut": self.road, "starpilotNavigation": NS(navigation=self.nav)}.items():
       sm.put(name, NS(logMonoTime=ns, valid=True, **{name: message}), self.now)
     self.p.step(sm.look(self.now), self.now, **self.settings)
     if self.lamp:
@@ -174,14 +175,75 @@ def corner(van, side):
 
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("auto_drive", [True, False])
-def test_a_turn_signals_by_itself_about_100_feet_before(side, auto_drive):
-  van = Van(modifier=side, auto_drive=auto_drive)
-  while van.step_.distanceMeters > 33.:
+def test_a_turn_signals_by_itself_about_165_feet_before(side, auto_drive):
+  van = Van(modifier=side, auto_drive=auto_drive, v=5.)
+  while van.step_.distanceMeters > 51.:
     assert van.look() == ("", "")
-  assert van.go(.2) == ("turn", side) and van.step_.distanceMeters > 28. and van.p.view["st"] == "on"
-  van.go(2.)
-  assert corner(van, side) == ("turn", side) and (van.p.kind, van.p.side) == ("", "")
+  assert van.go(.4) == ("turn", side) and van.step_.distanceMeters > 47. and van.p.view["st"] == "on"
+  words = []
+  while van.step_.distanceMeters > 15.:                           # a signal only, until StarPilot turns there by itself
+    van.look()
+    if not words or words[-1][0] != van.p.word:
+      words.append((van.p.word, round(van.step_.distanceMeters)))
+  assert words[0][0] == "exit" and words[1] == ("turn", 35 if auto_drive else 32) and len(words) == 2
+  assert corner(van, side) == ("turn", side) and (van.p.kind, van.p.side, van.p.word) == ("", "", "")
   assert van.go(3.) == ("", "")
+
+
+def test_a_turn_ahead_signals_standing_too():
+  van = Van(distance=45., v=0.)
+  van.cs.standstill = True
+  assert van.go(.2) == ("turn", "left") and van.p.word == "exit"
+  assert van.go(30.) == ("turn", "left")
+  van = Van(distance=80., v=0.)
+  van.cs.standstill = True
+  assert van.go(5.) == ("", "")
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_turn_that_began_without_it_signals_at_once(side):
+  """The wheel already in, where turn_cue asks no more; also with a car in the blind spot: the van is turning."""
+  way = 1 if side == "left" else -1
+  van = Van(modifier=side, distance=70., v=6.)
+  blind = "leftBlindspot" if side == "left" else "rightBlindspot"
+  assert van.go(1., **{blind: True}) == ("", "")
+  assert van.go(.1, steeringAngleDeg=-60. * way) == ("", "")       # the other way: no turn of this route
+  assert van.go(.1, steeringAngleDeg=60. * way) == ("turn", side) and van.p.word == "turn"
+  van = Van(modifier=side, distance=120., v=6.)
+  assert van.go(1., steeringAngleDeg=60. * way) == ("", "")         # a bend in the road, far before the corner
+
+
+@pytest.mark.parametrize("street, waits", (((20., -90.), True), ((20., 90.), False), ((44., -90.), False), ((20., -10.), False), ((0., -90.), False)))
+def test_not_before_another_street_on_that_side(street, waits):
+  """Its blinker there would say we turn into that one: 32 m before ours then, as it was."""
+  def van(distance):
+    v = Van(distance=distance, v=0.)
+    v.road = NS(navigationBranches=[NS(distanceMeters=street[0], angleDegrees=street[1]), NS(distanceMeters=distance, angleDegrees=-90.)])
+    return v
+  assert (van(45.).go(.5) == ("", "")) is waits
+  assert van(31.).go(.5) == ("turn", "left")
+
+
+def test_no_turn_signal_where_starpilot_doesnt_turn():
+  for change in (dict(auto_drive=False, turn_initiation=False), dict(kind="end of road", auto_drive=False), dict(modifier="straight"), dict(v=15.)):
+    van = Van(**({"distance": 48., "v": 5.} | change))
+    assert van.go(.5) == ("", ""), change
+  van = Van(distance=48., v=5.)
+  van.cc.latActive = False
+  assert van.go(1.) == ("", "")
+  van = Van(distance=48., v=5.)
+  van.lamp, van.cs.leftBlinker = False, True                       # he signals himself
+  assert van.go(1.) == ("", "")
+
+
+def test_before_the_turn_it_is_a_signal_only():
+  """What "exit" means to modeld, and that it is what lanes.py knows: no automatic lane change, no early turn."""
+  from openpilot.starpilot.system.starview import blinker_signal, lanes
+  assert "exit" in lanes.NOT_A_TURN and "exit" in blinker_signal.WHYS and "turn" not in lanes.NOT_A_TURN
+  signal = lanes.LaneInputs()
+  signal.why = "exit"
+  helper = NS(pre_lane_change_timer=3.)
+  assert signal.pre_lane_change(helper, NS(steeringTorque=0.), False, False, True) == (False, False) and helper.pre_lane_change_timer == 0.
 
 
 def test_a_stop_in_the_middle_of_the_turn_keeps_it():
@@ -293,11 +355,12 @@ def test_the_relay_box_follows(owner):
   own, p, box = owner
   assert own.status() == {"on": False, "k": "", "s": "", "st": "", "m": 0} and not own.look(1.) and box.calls == []
   assert own.set(True) == {"ok": True, "on": True} and own.look(1.) and box.calls == []
-  p.kind, p.side = "turn", "left"
+  p.kind, p.side, p.word = "turn", "left", "exit"
   own.look(1.05)
+  p.word = "turn"
   own.look(1.1)
-  assert box.calls == [("left", "turn")] * 2
-  p.kind = p.side = ""
+  assert box.calls == [("left", "exit"), ("left", "turn")]
+  p.kind = p.side = p.word = ""
   own.look(1.15)
   own.look(1.2)
   assert box.calls[2:] == [("off", "")]                          # let go once, not again and again

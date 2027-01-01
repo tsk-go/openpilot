@@ -2098,6 +2098,14 @@ Paths are under `openpilot/` unless noted.
     1.5 instead of 1.8 m/s2. Tests: `test_turn_speed.test_while_upstream_drives_the_turn_it_only_holds_the_speed`, `test_nav_drive.py`.
     Not yet driven.
 
+93. The blinker for a route's turn sooner (patch 153, Jan 1; one turn was taken without it): 85 put it on 32 m before the corner and
+    only while upstream's turn_cue asked; the wheel went in at 35 m there (3 - 35 m in 37 logged turns) and from 30 degrees of wheel
+    on upstream asks no more. Now `route_prompts.py` reads the route's turn itself: 50 m before, also standing, and at once when the
+    wheel goes in toward that turn without it (then also with a car in the blind spot); 32 m as before when the comma's map has
+    another street to that side before the corner. Until upstream itself would turn there the
+    relay box is told "exit" (a signal only, 47): no lane change and no early turn from it. Tests: `test_route_prompts.py`. Not yet
+    driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

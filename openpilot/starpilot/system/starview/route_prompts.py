@@ -7,9 +7,15 @@ left on route - signal" (autoLeft / autoRight; with Automatic Turn Initiation al
   lane   the driver answers a prompt with a short nudge of the wheel to that side: the blinker goes on for "lane", the
          tablet's word for a lane change he confirmed (lanes.py: it stands in for the nudge once the lane is seen and the
          blind spot is clear), and off again when the change is over. No nudge: nothing happens.
-  turn   the blinker goes on by itself about 105 ft before the corner (START_M: the usual 100 ft law and a step) and off once
-         the van is around. StarPilot takes the turn, this only signals it.
-No blinker goes on toward a car in the blind spot, and no prompt is taken to the side where the traffic comes from unless
+  turn   the blinker goes on by itself about 165 ft before the corner (START_M) and off once the van is around. StarPilot
+         takes the turn, this only signals it.
+Patch 153 (Jan 1; a route turn taken with no blinker): it was 105 ft (32 m), and only while `turn_cue` asked for it. The wheel
+went in 35 m before the map's corner (3 - 35 m in 37 logged turns) and from 30 degrees of wheel on upstream asks no more.
+Now it starts at 50 m, also standing, and at once when the wheel goes in toward the route's turn without it. Before StarPilot
+With another street to that side before the corner (the comma's own map) it waits for the old 32 m, so nobody takes it for a turn
+into that one. Before StarPilot itself would turn there (`_word`) the relay box is told "exit", a signal only, as at an exit (lanes.py): at 50 m it must
+neither begin the turn early nor start a lane change.
+No blinker goes on toward a car in the blind spot (unless the van is turning already), and no prompt is taken to the side where the traffic comes from unless
 the map says the road is one-way (StarPilot's own condition for its lane changes). The driver's other blinker, steering
 away or braking a lane change off (StarPilot's own rule), or driving past the turn ends it for that turn.
 
@@ -25,13 +31,17 @@ import time
 from openpilot.starpilot.navigation import intent
 from openpilot.starpilot.navigation.lane_change import divided_road
 from openpilot.starpilot.system.starview.nudge import NudgeSetting
+from openpilot.starpilot.system.starview.street_turn import ANGLES as STREET_DEG
 
 ON_FILE = "/data/starview/route_prompts_on"
 SERVICES = ("carState", "carControl", "deviceState", "starpilotNavigation", "modelV2", "mapdOut", "driverMonitoringState")
 PERIOD_S = 0.05
 ALIVE_S = 3.0
 
-START_M = 32.0                  # ~105 ft before the corner
+START_M = 50.0                  # ~165 ft before the corner
+NEXT_STREET_M = 12.0            # a street this much nearer than the corner is another one
+TURN_M = 32.0                   # without Experimental Navigation the blinker itself asks for the turn: here, as before
+WHEEL_IN, WHEEL_IN_M = 25.0, 80.0   # degrees toward the turn, this near it: it has begun
 NUDGE_S = 0.12                  # the push held this long: three looks in a row
 LANE_START_S = 7.0              # StarPilot didn't start the change: let go
 LANE_MAX_S = 25.0
@@ -109,6 +119,7 @@ class Prompts:
     self._in = self._changing = False
     self._around = self._passed = None
     self._low = math.inf
+    self.word = ""                 # what the relay box is told: the kind, or "exit" = a signal only
 
   # --- small readings
 
@@ -119,6 +130,34 @@ class Prompts:
     torque = float(cs.steeringTorque) * (1 if side == "left" else -1)
     need = self.nudge.torque()
     return torque > 0 and (bool(cs.steeringPressed) if need is None else torque >= need)
+
+  def _route_turn(self, nav, cs, cc, auto_drive: bool, turn_initiation: bool) -> str:
+    """The side of the route's next turn if StarPilot takes it, else ""."""
+    if nav is None or not cc.latActive or not 0 <= cs.vEgo < 14:          # upstream's own limits (turn_cue)
+      return ""
+    kind = intent.kind_of(nav.instruction)
+    if not ((turn_initiation and kind == "turn") or (auto_drive and kind in intent.TURN_KINDS)):
+      return ""
+    return {-1: "left", 1: "right"}.get(intent.route_direction(nav.instruction), "")
+
+  @staticmethod
+  def _street_before(sm, side: str, distance: float) -> bool:
+    """Another street to that side before the corner, on the comma's map (mapd's junctions of the road ahead)."""
+    try:
+      if not sm.alive["mapdOut"]:
+        return False
+      way = -1 if side == "left" else 1
+      return any(0.0 < b.distanceMeters < distance - NEXT_STREET_M and STREET_DEG[0] <= b.angleDegrees * way <= STREET_DEG[1]
+                 for b in sm["mapdOut"].navigationBranches)
+    except (AttributeError, KeyError, TypeError, ValueError):
+      return False
+
+  def _word(self, cs, key, distance: float, auto_drive: bool) -> str:
+    """"turn" where StarPilot turns by itself, "exit" before that. Once "turn" it stays that."""
+    if self.kind != "turn" or self.word == "turn":
+      return self.kind
+    near = distance <= TURN_M or (auto_drive and intent.within_turn_window(cs.vEgo, distance))
+    return "turn" if near or key != self.key or self._toward(cs, self.side) >= WHEEL_IN else "exit"
 
   @staticmethod
   def _blind(cs, side: str) -> bool:
@@ -132,7 +171,7 @@ class Prompts:
         pass
 
   def _hold(self, kind: str, side: str, key, now: float):
-    self.kind, self.side, self.key, self._since = kind, side, key, now
+    self.kind, self.side, self.key, self._since, self.word = kind, side, key, now, ""
     self._in = self._changing = False
     self._around = self._passed = None
     self._low = math.inf
@@ -147,7 +186,7 @@ class Prompts:
         self.done = {self.key}
     if self.kind == "lane":
       self._after = now + AGAIN_S
-    self.kind = self.side = ""
+    self.kind = self.side = self.word = ""
     self.key = None
     self._ask = None
 
@@ -174,11 +213,15 @@ class Prompts:
       self._lane(cs, cc, model, now)
     elif self.kind == "turn":
       self._turn(cs, key, distance, now)
+    auto_drive = auto_drive and intent.route_capable(self.cp)
     if not self.kind:
-      self._look(cs, cue, key, distance, now, dt, divided, rhd)
+      turn = self._route_turn(nav, cs, cc, auto_drive, turn_initiation)
+      start = TURN_M if turn and self._street_before(sm, turn, distance) else START_M
+      self._look(cs, cue, key, distance, now, dt, divided, rhd, turn, start)
+    self.word = self._word(cs, key, distance, auto_drive)
     self._show(cue, distance)
 
-  def _look(self, cs, cue, key, distance, now, dt, divided, rhd):
+  def _look(self, cs, cue, key, distance, now, dt, divided, rhd, turn, start):
     side = "left" if cue.endswith("Left") else "right" if cue.endswith("Right") else ""
     if cue.startswith("lane") and (divided or (1 if side == "right" else -1) != intent.oncoming_side(rhd)):
       if self._ask != side:
@@ -190,8 +233,11 @@ class Prompts:
         self._hold("lane", side, key, now)
       return
     self._ask = None
-    if cue.startswith(("auto", "signal")) and side and key not in self.done and distance <= START_M and not self._blind(cs, side):
-      self._hold("turn", side, key, now)
+    if not turn or key in self.done or cs.leftBlinker or cs.rightBlinker:
+      return
+    turning = self._toward(cs, turn) >= WHEEL_IN and cs.vEgo > 0.5 and distance <= WHEEL_IN_M
+    if turning or (distance <= start and not self._blind(cs, turn)):
+      self._hold("turn", turn, key, now)
 
   def _lane(self, cs, cc, model, now):
     state = str(model.meta.laneChangeState) if model is not None else ""
@@ -326,10 +372,11 @@ class RoutePrompts:
   def _blink(self):
     """The relay box follows what the prompts hold; it wants to hear it again within 0.6 s."""
     p = self.prompts
-    want = f"{p.kind} {p.side}" if p is not None and p.kind else ""
+    word = (p.word or p.kind) if p is not None else ""
+    want = f"{word} {p.side}" if word else ""
     try:
       if want:
-        self.blinker.set(p.side, p.kind)
+        self.blinker.set(p.side, word)
       elif self._held:
         self.blinker.set("off")
       self.error = ""
