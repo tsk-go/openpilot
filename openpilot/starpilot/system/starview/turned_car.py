@@ -21,6 +21,7 @@ So radard remembers such a car on the ground (its place and speed, moved with th
 Never when the radar has the car itself (leadOne by radar at its place or nearer), nor when upstream's leadTwo asks for
 more. 4th-gen Sienna only. No switch; /data/starview/no_turned_car (read when radard starts) turns it off.
 Logs `starview.turned_car` start / end. Hook: two lines in selfdrive/controls/radard.py's main, and the import.
+A car that was standing there all along, with nobody turning ahead of us: standing_car.py (patch 151), asked from here.
 """
 import math
 import os
@@ -28,6 +29,7 @@ import os
 import numpy as np
 
 from openpilot.starpilot.system.starview import turn_curve
+from openpilot.starpilot.system.starview.standing_car import StandingCar
 
 OFF_FILE = "/data/starview/no_turned_car"
 
@@ -86,7 +88,9 @@ class TurnedCar:
     self._headings = []                         # (s, heading) of the last TURN_BACK_S
     self.now = 0.0
     self.acting = False
+    self._kind = ""
     self.lead = None                            # what went into leadTwo this frame
+    self.standing = StandingCar()
     self.forget()
 
   # --- the car on the ground
@@ -266,17 +270,37 @@ class TurnedCar:
       speed = max(speed, v - math.sqrt(2 * GUESS_BRAKE * max(distance - 4.0, 0.5)))
     if two.present and obstacle(two.dRel, two.vLead) <= obstacle(distance, speed):
       return None
+    return self._as_lead(distance, float(self.seen_from_van()[1]), speed, v)
+
+  @staticmethod
+  def _as_lead(distance: float, left: float, speed: float, v: float) -> dict:
     return {
-      "dRel": distance, "yRel": float(self.seen_from_van()[1]), "vRel": speed - v, "vLead": speed, "vLeadK": speed,
+      "dRel": distance, "yRel": left, "vRel": speed - v, "vLead": speed, "vLeadK": speed,
       "aLeadK": 0.0, "aLeadTau": 0.3, "present": True, "modelProb": 0.0, "radar": False, "radarTrackId": -1,
     }
 
-  def _say(self, lead, v: float):
+  def _standing(self, radard, model, path, blinker: bool, v: float, rate: float, dt: float) -> dict | None:
+    """A car that was standing there all along (standing_car.py)."""
+    camera, state = model.leadsV3[0], radard.radar_state
+    got = self.standing.update(self.now, dt, v, self._turning(model, v, rate), blinker, radard.tracks, camera, path)
+    if got is None:
+      return None
+    distance, speed = got
+    one, two = state.leadOne, state.leadTwo
+    if one.present and one.radar and one.dRel < distance + 2.0:
+      return None                               # the radar has it, or something nearer
+    if two.present and obstacle(two.dRel, two.vLead) <= obstacle(distance, speed):
+      return None
+    return self._as_lead(distance, -float(camera.y[0]), speed, v)
+
+  def _say(self, lead, v: float, kind: str = "turned"):
     if (lead is not None) != self.acting:
       self.acting = lead is not None
+      if self.acting:
+        self._kind = kind
       if self._log is not None:
         try:
-          self._log("starview.turned_car", what="start" if self.acting else "end", v=round(v, 2),
+          self._log("starview.turned_car", what="start" if self.acting else "end", v=round(v, 2), kind=self._kind,
                     unseen=round(self.now - self.seen, 2) if self.state is not None else None,
                     **({"d": round(lead["dRel"], 1), "lead_v": round(lead["vLead"], 1)} if lead else {}))
         except Exception:
@@ -294,6 +318,7 @@ class TurnedCar:
       self._last_ns = stamp
       if not 0 <= dt <= MAX_GAP_S or not math.isfinite(v) or not math.isfinite(rate) or not radard.radar_state_valid:
         self.forget()
+        self.standing.forget()
         self._headings = []
         dt = 0.0
         if not math.isfinite(v) or not math.isfinite(rate) or not radard.radar_state_valid:
@@ -314,10 +339,15 @@ class TurnedCar:
       path = self._path(model)
       if self.state is not None and path is not None:
         self._where(path, v, dt)
-      self.lead = self._lead(state, model, v, rate)
+      self.lead, kind = self._lead(state, model, v, rate), "turned"
+      cs = sm["carState"]
+      standing = self._standing(radard, model, path, cs.leftBlinker or cs.rightBlinker, v, rate, dt)
+      if self.lead is None:
+        self.lead, kind = standing, "standing"
       if self.lead is not None:
         state.leadTwo = self.lead
-      self._say(self.lead, v)
+      self._say(self.lead, v, kind)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, np.linalg.LinAlgError):
       self.forget()
+      self.standing.forget()
       self._say(None, 0.0)

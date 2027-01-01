@@ -40,6 +40,7 @@ class World:
     self.s, self.v, self.lead_s, self.lead_v, self.stops_at = start, v, start + gap, lead_v, stops_at
     self.side, self.road, self.camera = side, road, camera
     self.t = 0.0
+    self.blinker = ""
     self.events = []
     self.module = module or tc.TurnedCar(kw.pop("cp", _cp()), lambda name, **k: self.events.append((name, k)), off_path=kw.pop("off_path", "/nonexistent"))
     self.extra, self.two, self.radar_sees, self.rate_error, self.aside = [], None, None, 1.05, 0.0
@@ -79,7 +80,7 @@ class World:
     self.model = NS(position=NS(x=path[:, 0].tolist(), y=(-path[:, 1]).tolist()), orientationRate=NS(z=[-rate * self.rate_error] * 33),
                     leadsV3=[NS(prob=p, x=[ahead], y=[-left], v=[self.v], xStd=[2.0], yStd=[1.2])])
     self.radard = NS(v_ego=self.v, radar_state_valid=True, tracks=tracks, radar_state=NS(leadOne=one, leadTwo=self.two or absent))
-    self.sm = {"modelV2": self.model}
+    self.sm = {"modelV2": self.model, "carState": NS(leftBlinker=self.blinker == "left", rightBlinker=self.blinker == "right")}
     self.sm = type("SM", (dict,), {})(self.sm)
     self.sm.logMonoTime = {"modelV2": T0 + int(round(self.t * 1e9))}
     self.module.update(self.radard, self.sm)
