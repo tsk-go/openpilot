@@ -20,14 +20,20 @@ times a second, on the full road picture:
      PLACE_M driven counts too. Each line says which ("by").
   4. Every light confirmed that way: its colors with their times, and at the end the color as the van went past.
 
-It keeps itself under CPU_SHARE of one core by looking less often, runs behind everything else there and is the first to
+Patch 154 (Jan 1): on the comma a look cost 110 ms (10 on a PC), four fifths of it the network, so it got one look a second
+instead of five: too few for an orange light of 3 s. Now the network runs in a thread of its own (`Beside`), at its own
+share of a core and only for spots near our way, while the looks go on; and the spots are found in half the time.
+
+It keeps itself under CPU_SHARE of one core (the network NET_SHARE more) by looking less often, runs behind everything else there and is the first to
 go when memory runs out. Everything goes to /data/starview/lights/YYYY-MM-DD.jsonl, with small cut-outs of the lights
 beside it to check the reading by eye; the changes also go to the drive's own log (`starview.light`).
 Off: /data/starview/no_light_watch."""
 import json
 import math
 import os
+import queue
 import sys
+import threading
 import time
 
 import numpy as np
@@ -40,6 +46,7 @@ NET_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "assets", "
 LOOK_S = 0.2               # a look at the road this often
 STANDING_LOOK_S = 0.5      # ... while the van stands
 CPU_SHARE = 0.12           # of one core; more -> fewer looks
+NET_SHARE = 0.08           # ... and the network's own
 NICE = 15                  # behind the sign reader and the wipers' watcher
 ROOM_MB = 600              # free memory it wants to start with
 FOCAL = {1344: 1141.5, 1928: 2648.0}   # the road camera's focal length by picture width (common/transformations/camera.py)
@@ -65,6 +72,7 @@ FLASHES = 3
 LOST_LOOKS = 4             # a track not seen this many looks in a row is over
 SURE = 0.35                # the network's score that makes a spot a light
 NET_TRIES = 10
+NET_FAR_M = 120.0          # not asked about spots farther than this, or farther to the side than SIDE_M
 SIDE_M = 14.0              # lights farther to the side aren't ours
 PASS_M = 4.0
 
@@ -84,16 +92,19 @@ def blobs(uv: np.ndarray, bottom: int, top: int = 4) -> list:
     mask = cv2.inRange(part, low, high)
     if not mask.any():
       continue
-    n, _, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    for i in range(1, n):
-      x, y, w, h, area = (int(v) for v in stats[i])
-      if max(w, h) > MAX_LAMP or max(w, h) > 2.6 * min(w, h) + 1 or area < 0.4 * w * h:
+    for outline in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
+      x, y, w, h = cv2.boundingRect(outline)
+      if max(w, h) > MAX_LAMP or max(w, h) > 2.6 * min(w, h) + 1:
+        continue
+      rows, cols = np.nonzero(mask[y:y + h, x:x + w])
+      area = len(rows)
+      if area < 0.4 * w * h:
         continue
       peak = part[y:y + h, x:x + w].reshape(-1, 2).astype(np.int16) - 128
       strength = int(np.abs(peak).sum(1).max())
       if area == 1 and strength < 60:
         continue
-      out.append((name, 2 * float(centers[i][0]) + 0.5, 2 * (float(centers[i][1]) + top) + 0.5, area, strength))
+      out.append((name, 2 * (x + float(cols.mean())) + 0.5, 2 * (y + float(rows.mean()) + top) + 0.5, area, strength))
   out.sort(key=lambda b: -b[4])
   return out[:MAX_BLOBS]
 
@@ -280,6 +291,47 @@ class Net:
     return float((r[over, 4] * r[over, self.LIGHT]).max()) if over.any() else 0.0
 
 
+class Beside:
+  """The network in a thread of its own, one picture at a time: the looks don't wait for it. cv2 lets go of Python's lock
+  while it works. It rests after each picture so that it stays under NET_SHARE of a core."""
+
+  def __init__(self, net, share: float = NET_SHARE, cpu=time.thread_time, rest=time.sleep):
+    self.net, self.share, self._cpu, self._rest = net, share, cpu, rest
+    self.asked = 0
+    self.cost = 0.0            # s of a core for one picture
+    self._todo, self._done = queue.Queue(1), queue.Queue()
+    self.busy = False
+    threading.Thread(target=self._run, name="light-net", daemon=True).start()
+
+  def ask(self, who: int, bgr: np.ndarray, col: float, row: float) -> None:
+    self.busy = True
+    self.asked += 1
+    self._todo.put((who, bgr, col, row))
+
+  def answers(self) -> list:
+    """[(who, score, picture)] since the last call."""
+    out = []
+    while True:
+      try:
+        out.append(self._done.get_nowait())
+      except queue.Empty:
+        return out
+
+  def _run(self) -> None:
+    while True:
+      who, bgr, col, row = self._todo.get()
+      start = self._cpu()
+      try:
+        score = self.net.score(bgr, col, row)
+      except Exception:        # an odd picture: no answer is a "no"
+        score = 0.0
+      used = max(self._cpu() - start, 0.0)
+      self.cost = used if not self.cost else self.cost + 0.2 * (used - self.cost)
+      self._done.put((who, score, bgr))
+      self._rest(used / self.share - used)
+      self.busy = False
+
+
 class Frame:
   """One NV12 picture of the road camera; only the parts that are looked at are read."""
 
@@ -398,18 +450,36 @@ class Watcher:
     return {"way": round(self.tracks.s, 1), **({"flash": 1} if tr.flashing else {})}
 
   def _confirm(self, frame: Frame, wall: float, t: float, v: float, car: dict | None) -> None:
-    """By its place, or by one look through the network at most: the spot that waits longest for it."""
+    """By its place, or by the network: one spot at a time, the one that waits longest for it."""
     for tr in self.tracks.tracks:
       if not tr.sure and tr.driven >= PLACE_M and tr.looks >= PLACE_LOOKS and tr.off <= PLACE_OFF_PX and tr.possible():
         tr.sure = "place"
     if self.net is None:
       return
-    due = [tr for tr in self.tracks.tracks if tr.sure != "net" and not tr.missed and tr.tries < NET_TRIES and tr.looks >= tr.next_try and tr.possible()]
+    beside = isinstance(self.net, Beside)
+    if beside:
+      for who, score, bgr in self.net.answers():
+        tr = next((tr for tr in self.tracks.tracks if tr.id == who), None)
+        if tr is not None:       # still there
+          self._answer(tr, score, bgr, wall, v)
+      if self.net.busy:
+        return
+    due = [tr for tr in self.tracks.tracks if tr.sure != "net" and not tr.missed and tr.tries < NET_TRIES and tr.looks >= tr.next_try and
+           tr.possible() and self._near(tr)]
     if not due:
       return
     tr = min(due, key=lambda x: (x.tries, -x.strength))
     bgr, col, row = frame.cut(tr.col, tr.row, Net.CUT)
-    score = self.net.score(bgr, col, row)
+    if beside:
+      self.net.ask(tr.id, bgr, col, row)
+    else:
+      self._answer(tr, self.net.score(bgr, col, row), bgr, wall, v)
+
+  def _near(self, tr: Track) -> bool:
+    ahead, side = self.tracks.where(tr)
+    return ahead <= NET_FAR_M and abs(side) <= SIDE_M
+
+  def _answer(self, tr: Track, score: float, bgr: np.ndarray, wall: float, v: float) -> None:
     tr.tries += 1
     tr.next_try = tr.looks + 1 + tr.tries
     tr.score = max(tr.score, score)
@@ -446,7 +516,7 @@ class Watcher:
 class Pace:
   """How long to wait after a look so that all of it stays under CPU_SHARE of a core."""
 
-  def __init__(self, cpu=time.process_time):
+  def __init__(self, cpu=time.thread_time):
     self.cpu = cpu
     self.last = cpu()
     self.cost = 0.0
@@ -510,7 +580,7 @@ def run() -> None:
   try:
     if (free := free_mb()) < ROOM_MB:
       raise MemoryError(f"{free:.0f} MB free")
-    net = Net()
+    net = Beside(Net())
   except Exception as e:      # no room, no picture library, or it can't read the network: say so once, do nothing
     store.line({"e": "cannot", "why": f"{type(e).__name__}: {e}"[:300]}, time.time(), log=True)  # noqa: TID251  log time is wall clock
     parent = os.getppid()
@@ -564,7 +634,8 @@ def _run(messaging, VisionIpcClient, VisionStreamType, store: Store, net) -> Non
         return
     if watcher is not None and now - told > 60:      # how it keeps up on this comma
       told = now
-      store.line({"e": "alive", "looks": watcher.looks, "ms": round(pace.cost * 1000, 1), "cpu": round(time.process_time(), 1)}, time.time())  # noqa: TID251
+      store.line({"e": "alive", "looks": watcher.looks, "ms": round(pace.cost * 1000, 1), "cpu": round(time.process_time(), 1),
+                  "nets": getattr(net, "asked", 0), "net_ms": round(getattr(net, "cost", 0.0) * 1000, 1)}, time.time())  # noqa: TID251
     if client is None or not client.is_connected():
       if VisionStreamType.VISION_STREAM_NARROW_ROAD not in VisionIpcClient.available_streams("camerad", block=False):
         wait = 1.0

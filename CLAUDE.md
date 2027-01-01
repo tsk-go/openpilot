@@ -2106,6 +2106,12 @@ Paths are under `openpilot/` unless noted.
     relay box is told "exit" (a signal only, 47): no lane change and no early turn from it. Tests: `test_route_prompts.py`. Not yet
     driven.
 
+94. The light reader keeps up (patch 154, Jan 1): on the comma a look (89) cost 110 ms, four fifths of it the network, so it looked once
+    a second instead of five times. The network runs in a thread of its own now (`Beside`, at most 8 % of a core, one spot at a time,
+    none farther than 120 m or 14 m to the side), the spots are found in half the time; the looks should cost about 15 ms. Replayed
+    with a network as slow as the comma's: the orange light of 89 with the same times, the night's real lights still there. "alive"
+    lines also say `nets` and `net_ms`. Still watching only.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

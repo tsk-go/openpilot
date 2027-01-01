@@ -1,6 +1,8 @@
 """Traffic lights, watching only (light_watch.py, patch 149): a made-up street in the camera's own picture format."""
 import json
 import math
+import threading
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -179,6 +181,65 @@ def test_the_network_reads_the_shipped_file():
   assert net.score(light, 48, 48) > lw.SURE
 
 
+class Later(Eye):
+  """The network as the comma has it: the test says when it is done."""
+  def __init__(self, score=0.7):
+    super().__init__(score)
+    self.go = threading.Event()
+
+  def score(self, bgr, col, row):
+    assert self.go.wait(10)
+    return super().score(bgr, col, row)
+
+
+def wait_for(what):
+  for _ in range(1000):
+    if what():
+      return True
+    time.sleep(0.005)
+  return False
+
+
+def test_the_looks_dont_wait_for_the_network(tmp_path):
+  """A light turning orange while the network is still at its first picture: the color's own time is kept."""
+  eye, rests = Later(), []
+  net = lw.Beside(eye, cpu=iter([0.0, 0.15] * 99).__next__, rest=rests.append)
+  w = lw.Watcher(lw.Store(str(tmp_path)), net, F, W, H)
+  for i in range(30):
+    t = i * 0.2
+    if i == 20:
+      assert net.asked == 1 and net.busy and [tr.sure for tr in w.tracks.tracks] == ["place"]      # 4 s of looks without it
+      eye.go.set()
+      assert wait_for(lambda: not net.busy)
+    w.tracks.aim(0.0, 0.0, 0.0)
+    w.look(picture([("green" if t < 3 else "orange", 90 - 2.2 * i, -2.0, 3.27 if t < 3 else 3.6, 0.3)]), 100 + t, 1_790_000_000 + t, 11.0, 0.3)
+  track, = w.tracks.tracks
+  assert track.sure == "net" and [c for c, _ in track.colors] == ["green", "orange"] and track.colors[1][1] == pytest.approx(103.0, abs=0.01)
+  assert rests[0] == pytest.approx(0.15 / lw.NET_SHARE - 0.15) and net.cost == pytest.approx(0.15)
+
+
+def test_an_answer_for_a_spot_that_is_gone_and_a_broken_network(tmp_path):
+  class Broken(Eye):
+    def score(self, bgr, col, row):
+      raise ValueError("odd picture")
+  net = lw.Beside(Broken(), rest=lambda s: None)
+  w = lw.Watcher(lw.Store(str(tmp_path)), net, F, W, H)
+  for i in range(4):
+    w.look(picture([("red", 60 - 2.2 * i, 1.0, 3.9, 0.3)]), 100 + i * 0.2, 1.79e9 + i, 11.0, 0.3)
+    assert wait_for(lambda: not net.busy)
+  assert net.asked >= 1
+  w.tracks.tracks.clear()
+  w.look(picture([]), 101.0, 1.79e9 + 5, 11.0, 0.3)
+  assert not w.tracks.tracks and not w.lights()
+
+
+def test_the_network_is_asked_only_near_our_way(tmp_path):
+  for side, asked in ((3.0, True), (-20.0, False)):
+    eye = Eye()
+    drive(tmp_path / str(side), lambda t, way, side=side: [("red", 60 - way, side, 3.9, 0.3)], seconds=2.0, eye=eye)
+    assert bool(eye.asked) is asked
+
+
 def test_it_paces_itself():
   clock = {"cpu": 0.0}
   pace = lw.Pace(cpu=lambda: clock["cpu"])
@@ -282,7 +343,7 @@ def test_the_loop_on_a_made_up_camera(tmp_path, monkeypatch):
   clock = {"t": 50.0}
   monkeypatch.setattr(lw, "time", SimpleNamespace(sleep=lambda s: clock.update(t=clock["t"] + s), monotonic=lambda: clock["t"],
                                                   time=lambda: 1.79e9 + clock["t"],
-                                                  process_time=lambda: 0.0, strftime=lw.time.strftime, localtime=lw.time.localtime))
+                                                  process_time=lambda: 0.0, thread_time=lambda: 0.0, strftime=lw.time.strftime, localtime=lw.time.localtime))
   monkeypatch.setattr(lw, "off", lambda: clock["t"] > 60)
   messages = {"carState": SimpleNamespace(vEgo=11.0, brakePressed=True, gasPressed=False, leftBlinker=True, rightBlinker=False),
               "carControl": SimpleNamespace(longActive=True),
