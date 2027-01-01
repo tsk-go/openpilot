@@ -2069,6 +2069,12 @@ Paths are under `openpilot/` unless noted.
     step, only once a few days of this show how often it is wrong. Tests: `starview/tests/test_light_watch.py`. Not yet run on the
     comma.
 
+90. The next lane has to be there again (patch 150, Dec 31): a lane change confirmed on the tablet or by a nudge at a prompt (2, 85)
+    starts only once the camera has seen the lane beside the van for half a second. Since the Dec 19 sync that was always "yes":
+    upstream's `auto_evidence` answers with a name (`LaneEvidence`) instead of yes / no, and every name counts as true in Python, also
+    UNAVAILABLE. `lanes.py` now asks for AVAILABLE. The blind spot check, the nudge and upstream's own lane changes were not affected.
+    Test: `test_lanes.test_only_a_lane_that_is_there_counts` (every answer upstream can give).
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.

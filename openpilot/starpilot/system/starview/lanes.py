@@ -143,10 +143,11 @@ class StarViewLanes(LaneInputs):
   def before_lane_change(self, sm, model_msg, direction, policy, clock_guard, vehicle_capable,
                          mono_now_ns, boot_now_ns, clock_skew_ns):
     """Right before DesireHelper.update: the adjacent lane for the tablet's "lane", and the nudge strength."""
-    from openpilot.starpilot.lateral.auto_lane_change import auto_evidence   # modeld has it loaded already
+    from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence     # modeld has both loaded already
+    from openpilot.starpilot.lateral.auto_lane_change import auto_evidence
     self.evidence = bool(self.lane and direction != 0 and
                          clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns) and
                          auto_evidence(sm, model_msg.modelV2, direction, policy.minimum_lane_width_m,
                                        now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
-                                       model_valid=bool(model_msg.valid), vehicle_capable=vehicle_capable))
+                                       model_valid=bool(model_msg.valid), vehicle_capable=vehicle_capable) == LaneEvidence.AVAILABLE)
     self.nudge_torque = self.nudge.torque()

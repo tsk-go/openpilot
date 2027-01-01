@@ -360,3 +360,16 @@ def test_desire_helper_calls_the_hooks():
   assert calls[0] == "self.starview.begin(self, carstate, lateral_active, engaged, navigation_turn, route_turn)"
   assert any(call.startswith("self.starview.pre_lane_change(self, carstate, blindspot_detected, torque_applied, auto_ready")
              for call in calls)
+
+
+def test_only_a_lane_that_is_there_counts(monkeypatch):
+  """Upstream's answer about the next lane is a name, not yes / no: every one of them but AVAILABLE is a no."""
+  from openpilot.starpilot.lateral import auto_lane_change
+  from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence
+  lanes = StarViewLanes("toyota", NS())
+  lanes.why = "lane"
+  policy, guard, message = NS(minimum_lane_width_m=3.0), NS(ready=lambda *args: True), NS(modelV2=NS(), valid=True)
+  for answer in LaneEvidence:
+    monkeypatch.setattr(auto_lane_change, "auto_evidence", lambda *args, _answer=answer, **kw: _answer)
+    lanes.before_lane_change(NS(), message, 1, policy, guard, True, NOW, NOW, 0)
+    assert lanes.evidence is (answer == LaneEvidence.AVAILABLE), answer
