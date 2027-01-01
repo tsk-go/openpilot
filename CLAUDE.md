@@ -699,6 +699,11 @@ Galaxy parity: rows gained `confirmOn` (a switch that asks before it goes on: ql
 (starview-data `galaxy-dec30`), and `tuningReview` (the FLM page only, which StarView doesn't draw). Upstream's new
 `test_route_lane_change_styles.py` runs modeld's lane change block by itself and needs our `starview` name faked there.
 
+Jan 1: synced `testing-nav` up to upstream `testing` `29613f0408` (3 commits, Dec 31 - Jan 1). No conflicts, no panda / safety /
+Toyota change, so our images stand. Brings ZeroG road cards that can be moved in Onroad Layouts, the blind spot chime only from
+12 mph up (it was from standstill, with a switch of its own to mute it there: that row is gone) and a demo module taken out of
+Browse. Galaxy parity: setting-groups.js lost that row, StarView too (starview-data `galaxy-dec30`). No fork fix is fixed upstream.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already

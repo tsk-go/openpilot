@@ -57,7 +57,7 @@ PRESENTATION_SHA256 = "72f91593d4d72b7e9616ebd89c36ccd880bfb3c03d43bd62396d983f5
 # (GalaxyCards.kt CARDS / CHILDREN / BRIEF): when this file changes, copy them again.
 SETTING_GROUPS = GALAXY / "web" / "js" / "setting-groups.js"
 # Dec 29 sync: "Auto Resume for stopsigns" in the Stopping card, nested under Enhanced Stops (starview-data route-prompts).
-SETTING_GROUPS_SHA256 = "bc78d6042aed51b013c4c104f05912594fa0302477777d8cb370f36c7cf79372"
+SETTING_GROUPS_SHA256 = "9e4b03d7fb12bd1d09eedf67520847a6e60f02f61249a3632e452b7d8bcb5aab"
 # rows Galaxy starts folded, which StarView folds the same way (GalaxyCards.foldHeadings, 2.99.0): the StarPort
 # experimental-fix headings
 FOLDED_ROW_FILES = {"galaxy/device_settings.py"}
