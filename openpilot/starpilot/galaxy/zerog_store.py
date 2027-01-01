@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import stat
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from openpilot.starpilot.galaxy import zerog_trust as trust
 
@@ -22,23 +22,22 @@ def download():
   return resource(URL, MAX_SIZE)
 
 
-def resource(url, limit):
-  from openpilot.starpilot.software.zerog_policy import Connection, CONNECTION
+def resource(url, limit, *, timeout=6):
+  from openpilot.starpilot.galaxy import zerog as zg
+  from openpilot.starpilot.software.zerog_policy import Connection
   connection = Connection()
-  if not connection.allowed():
-    raise ValueError(CONNECTION)
-  with urlopen(url, timeout=6) as response:
+  zg.download_step(connection)
+  with urlopen(Request(url, headers={"User-Agent": "StarPilot-ZeroG/1"}), timeout=timeout) as response:
     if not response.geturl().startswith("https://"):
       raise ValueError("Insecure catalog redirect")
     data = bytearray()
-    while connection.allowed():
-      chunk = response.read(min(65536, limit + 1 - len(data)))
+    while True:
+      chunk = zg.download_step(connection, response, min(65536, limit + 1 - len(data)))
       if not chunk:
         return bytes(data)
       data.extend(chunk)
       if len(data) > limit:
         raise ValueError("Catalog too large")
-    raise ValueError(CONNECTION)
 
 
 def verify(raw):
@@ -73,7 +72,9 @@ def parse_source(row):
   host, project, branch = zg.source_ref(row["host"], row["project"] + "@" + row["branch"])
   zg.require(branch and re.fullmatch(zg.REV, row["commit"]))
   source = {"host": host, "project": project, "branch": branch, "commit": row["commit"], "id": trust.key(host, project, branch)}
-  source = zg.parse_catalog(source, row["index"])
+  if type(row.get("issuesEnabled")) is bool:
+    source["issuesEnabled"] = row["issuesEnabled"]
+  source = zg.parse_catalog(source, trust.starter_index(source, row["index"]))
   for pkg in source["packages"]:
     images = row["pictures"].get(pkg["id"], [])
     zg.require(type(images) is list and len(images) == len(pkg["pictures"]))
@@ -112,5 +113,7 @@ def refresh(root: Path, revision, allowed):
     zg.save(root / CACHE, raw, allowed)
     zg.sync_dir(root)
     return (*catalog, raw)
+  except zg.DownloadBlocked:
+    raise
   except (ImportError, HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
     raise zg.Invalid("Couldn’t update the ZeroG catalog. Showing saved packages.") from None

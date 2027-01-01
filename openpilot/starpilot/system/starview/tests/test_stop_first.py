@@ -162,4 +162,4 @@ def test_the_hooks_are_in_place():
   intent = (OPENPILOT / "starpilot/navigation/intent.py").read_text()
   assert "from openpilot.starpilot.system.starview import stop_first  # fork" in intent
   assert "    return self.stop_hold or not plan_valid\n" in intent
-  assert "      if self.signal_stop_hold or stop_ahead or cs.standstill or" in intent
+  assert "      if self.signal_stop_hold or cs.standstill or" in intent

@@ -62,10 +62,15 @@ class CarState(CarStateBase):
     self.angle_offset = FirstOrderFilter(None, 60.0, DT_CTRL, initialized=False)
     self.dashboard_limit = LimitTracker()
 
-    # Match Panda: the Corolla composite still requires both PCM and interceptor gas checks.
     self.independent_pedal_driver_input = CP.carFingerprint in (CAR.TOYOTA_RAV4, CAR.TOYOTA_AVALON) and pedal.supports_standstill_resume(CP)
+    self.corolla_pedal_echo = (CP.carFingerprint == CAR.TOYOTA_COROLLA and pedal.supports_standstill_resume(CP) and
+                               CP.safetyConfigs[0].safetyParam == 0xB558)
+    self.pedal_sample_ns = 0
+    self.last_pedal_command_ns = 0
     self.pedal_ready = False
     self.lkas_button = 0
+    self.lkas_toggle: int | None = None
+    self.lkas_toggle_seen = False
     self.distance_button = 0
 
     self.pcm_follow_distance = 0
@@ -277,8 +282,18 @@ class CarState(CarStateBase):
       prev_lkas_button = self.lkas_button
       self.lkas_button = cp_cam.vl["LKAS_HUD"]["LDA_ON_MESSAGE"]
 
-      # Cycles between 1 and 2 when pressing the button, then rests back at 0 after ~3s
-      if self.lkas_button != 0 and self.lkas_button != prev_lkas_button:
+      # The camera flips this bit once per press and holds it, even across drives (seen on a 2023 RAV4 Hybrid)
+      toggled = False
+      if self.CP.flags & ToyotaFlags.TSS2 and cp_cam.ts_nanos["LKAS_HUD"]["SET_ME_X02"] > 0:
+        toggle = int(cp_cam.vl["LKAS_HUD"]["SET_ME_X02"]) & 0x10
+        toggled = self.lkas_toggle is not None and toggle != self.lkas_toggle
+        self.lkas_toggle = toggle
+        self.lkas_toggle_seen |= toggled
+
+      # Fallback until the bit has flipped: this message cycles between 1 and 2 when pressing the button, then rests
+      # back at 0 after ~3s. The camera skips it while LDA is unavailable, and on some other presses.
+      lda_message = self.lkas_button != 0 and self.lkas_button != prev_lkas_button
+      if toggled or (lda_message and not self.lkas_toggle_seen):
         buttonEvents.extend(create_button_events(1, 0, {1: ButtonType.lkas}) +
                             create_button_events(0, 1, {1: ButtonType.lkas}))
 
@@ -360,7 +375,9 @@ class CarState(CarStateBase):
       self.pedal_ready = bool(cp_pedal.pedal_valid and stamp > 0 and 0 <= cp_pedal._last_update_nanos - stamp <= 200_000_000)
       pedal_gas = (cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS'] + cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS2']) / 2 > 805
       # On these profiles the PCM gas bit includes throttle requested by the interceptor.
-      if not composite_pedal or (self.independent_pedal_driver_input and self.pedal_ready):
+      self.pedal_sample_ns = cp_pedal._last_update_nanos
+      recent_command = self.last_pedal_command_ns > 0 and 0 <= self.pedal_sample_ns - self.last_pedal_command_ns <= 100_000_000
+      if not composite_pedal or (self.pedal_ready and (self.independent_pedal_driver_input or (self.corolla_pedal_echo and recent_command))):
         ret.gasPressed = pedal_gas
       else:
         ret.gasPressed |= pedal_gas

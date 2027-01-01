@@ -11,6 +11,26 @@ function page() {
   return vm
 }
 
+test("Module support uses the source host and repo, never an author-supplied URL", () => {
+  const vm = page()
+  const source = vm.state.sources[0]
+  const pkg = { source: source.id, id: "demo", author: "unknown", url: "https://invalid/" }
+  assert.equal(vm.projectLink(pkg), "https://github.com/owner/ZeroG")
+  assert.equal(vm.issueTracker(pkg), "")
+  source.issuesEnabled = true
+  assert.equal(vm.issueTracker(pkg), "https://github.com/owner/ZeroG/issues")
+  Object.assign(source, { host: "gitlab", project: "group/team/modules" })
+  assert.equal(vm.issueTracker(pkg), "https://gitlab.com/group/team/modules/-/issues")
+  pkg.issues = true
+  source.issuesEnabled = false
+  assert.equal(vm.issueTracker(pkg), "")
+  delete source.issuesEnabled
+  assert.equal(vm.issueTracker(pkg), "https://gitlab.com/group/team/modules/-/issues")
+  source.host = "local"
+  assert.equal(vm.issueTracker(pkg), "")
+  assert.equal(vm.issueTracker({source: "retired"}), "")
+})
+
 test("Confirm adds the exact repository and branch shown during review", async () => {
   const vm = page()
   const source = { host: "github", project: "owner/custom-repo", branch: "release/one", commit: "a".repeat(40) }
@@ -82,6 +102,17 @@ test("A slow reply cannot strand an update check or trigger more requests", asyn
   assert.match(vm.error, /reload/i)
 })
 
+test("A Prime download limit stops the batch and preserves the warning", async t => {
+  const vm = page()
+  const error = "ZeroG reached today’s 8 MiB Prime download limit."
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error, code: "zerog_network" }, { status: 409 }))
+  await vm.run("refreshAll")
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(vm.error, error)
+  assert.equal(vm.state.revision, "1")
+  assert.equal(vm.busy, "")
+})
+
 test("A source error preserves the last revision and does not hide later updates", async t => {
   const vm = page()
   vm.state.sources.push({ id: "two", host: "gitlab", project: "other/ZeroG", branch: "main", packages: [] })
@@ -112,6 +143,103 @@ test("Repeated package names stay distinct, searchable and in natural order", ()
   assert.deepEqual(vm.rows.map(p => vm.key(p)), ["one/tile-ten"])
   vm.search = "gitlab.com/other/ZeroG@beta"
   assert.deepEqual(vm.rows.map(p => vm.key(p)), ["two/tile"])
+})
+
+test("Browse defaults to unique devices, with weekly growth and natural name sorting", () => {
+  const vm = page()
+  const pkg = { author: "Author", vehicles: [], kind: "Theme", categories: ["Themes"] }
+  vm.state.sources[0].packages = [
+    { ...pkg, id: "b", name: "Tile 10", activeDevices: 12, weeklyChange: -1 },
+    { ...pkg, id: "a", name: "Tile 2", activeDevices: 12, weeklyChange: 3 },
+    { ...pkg, id: "d", name: "Zoom", activeDevices: 5, weeklyChange: 4 },
+    { ...pkg, id: "c", name: "New" },
+  ]
+  const ids = () => vm.rows.map(p => p.id).join("")
+  assert.equal(ids(), "abdc")
+  assert.equal(vm.usageLabel(vm.rows[0]), "12 devices · 30 days")
+  vm.order = "trending"
+  assert.equal(ids(), "dacb")
+  assert.equal(vm.usageLabel(vm.rows[0]), "+4 devices vs last week")
+  assert.equal(vm.usageLabel(vm.rows[3]), "-1 device vs last week")
+  assert.equal(vm.usageLabel({ weeklyChange: 0 }), "No change vs last week")
+  vm.search = "tile"
+  assert.equal(ids(), "ab")
+  vm.search = ""
+  vm.order = "name"
+  assert.equal(ids(), "cabd")
+  vm.state.installed = vm.packages
+  vm.order = "popular"
+  vm.tab = "Installed"
+  assert.equal(ids(), "cabd")
+  vm.tab = "Updates"
+  vm.state.installed = vm.packages.map(p => ({ ...p, version: "older" }))
+  assert.equal(ids(), "cabd")
+})
+
+test("Category counts follow the visible catalog, without duplicating packages or hiding an empty selection", () => {
+  const vm = page()
+  const base = { author: "Author", vehicles: [], kind: "Port", name: "Panel", categories: ["Widgets", "Vehicle Specific"] }
+  vm.state.sources[0].packages = [
+    { ...base, id: "a" }, { ...base, id: "b", name: "Map", categories: ["Widgets"] },
+    { ...base, id: "c", categories: ["Navigation"], channel: "beta" },
+  ]
+  vm.state.sources.push({ id: "two", packages: [{ ...base, id: "a", kind: "Theme", categories: ["Themes"] }] })
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Navigation", 1], ["Themes", 1], ["Vehicle Specific", 1]])
+  assert.equal(vm.rows.length, 4)
+  vm.limit = 96
+  vm.chooseCategory("Vehicle Specific")
+  assert.equal(vm.limit, vm.pageSize)
+  assert.deepEqual(vm.rows.map(p => vm.key(p)), ["one/a"])
+  vm.search = "map"
+  assert.deepEqual(vm.categories, [["Widgets", 1], ["Vehicle Specific", 0]])
+  assert.equal(vm.rows.length, 0)
+  vm.chooseCategory("")
+  assert.equal(vm.rows.length, 1)
+  vm.search = "vehicle specific"
+  assert.equal(vm.rows.length, 1)
+  vm.search = ""
+  vm.sourceFilter = "one"
+  assert.deepEqual(vm.categories, [["Widgets", 2], ["Navigation", 1], ["Vehicle Specific", 1]])
+  vm.filter = "Theme"
+  assert.equal(vm.rows.length, 0)
+  vm.chooseCategory("Widgets")
+  vm.open("Installed")
+  assert.equal(vm.category, "")
+  vm.open("Browse")
+  assert.equal(vm.rows.length, 4)
+})
+
+test("Browse shows every channel and a branch choice stays within the same repo and package", () => {
+  const vm = page()
+  const main = vm.state.sources[0]
+  const item = { id: "tile", name: "Tile", version: "1.0.0", vehicles: [], changes: [], url: "https://example.com/main" }
+  const next = { ...item, version: "1.1.0", channel: "beta", url: "https://example.com/next" }
+  main.packages = [item]
+  vm.state.sources.push(
+    { ...main, id: "two", branch: "testing", packages: [next, { ...next, id: "other" }] },
+    { ...main, id: "three", host: "gitlab" },
+    { ...main, id: "four", project: "other/ZeroG" },
+  )
+  vm.state.installed = [{ ...item, source: "one" }, { ...item, source: "two", enabled: true }]
+  assert.equal(vm.rows.length, 5)
+  assert.deepEqual(vm.updates.map(p => vm.key(p)), ["two/tile"])
+  vm.sourceFilter = "one"
+  vm.selected = "one/tile"
+  assert.deepEqual(vm.branches.map(p => p.source), ["one", "two"])
+  vm.shareLink = item.url
+  vm.$nextTick = () => {}
+  vm.details(vm.branches[1])
+  assert.equal(vm.shareLink, "")
+  assert.equal(vm.current.version, next.version)
+  vm.pending = vm.proposal("install", vm.current)
+  assert.equal(vm.pending.args.source, "two")
+  assert.equal(vm.pending.access.branch, "testing")
+  vm.pending.trusted = true
+  assert.equal(vm.approved, false)
+  vm.pending.risk = true
+  assert.equal(vm.approved, true)
+  assert.ok(vm.review(next.url + "#zerog=testing"))
+  assert.equal(vm.selected, "two/tile")
 })
 
 const style = { setProperty(key, value) { this[key] = value }, removeProperty(key) { delete this[key] } }
@@ -154,6 +282,23 @@ test("Last radar report belongs to the running version only", () => {
   assert.equal(vm.radarReport, null)
   vm.selected = null
   assert.equal(vm.radarReport, null)
+})
+
+test("An extension without the Experimental badge still needs code and risk approval", () => {
+  const vm = page()
+  const pkg = { id: "panel", source: "one", manifest: "1".repeat(64), changes: [], experimental: false, port: { extension: {} } }
+  vm.pending = vm.proposal("install", pkg)
+  assert.equal(vm.pending.warning, "Runs code on your device.")
+  vm.pending.trusted = vm.pending.approved = true
+  assert.equal(vm.approved, false)
+  vm.pending.risk = true
+  assert.equal(vm.approved, true)
+  const args = vm.approvalFor(vm.pending)
+  assert.equal(args.risk, true)
+  assert.equal(args.extension, pkg.manifest)
+  assert.equal(args.experimental, undefined)
+  assert.equal(vm.releaseWarning({ ...pkg, experimental: true }), "Experimental.")
+  assert.equal(vm.releaseWarning({ kind: "Theme", experimental: false }), "")
 })
 
 test("One review binds all owners and extra approvals to the exact plan", async () => {

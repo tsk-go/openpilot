@@ -202,8 +202,9 @@ def test_the_confirmed_setup_is_kept(files):
   assert starview_eps.limit(cp) == 2250 and starview_eps.steer_max(cp) == 1.5, PROTECTED
   # the panda: 2250 for SecOC Toyotas with EPS factor 73, upstream's torque limits beside it
   safety = TOYOTA.parents[1] / "safety/modes"
-  assert ("#define TOYOTA_STARVIEW_MAX_TORQUE(stock) ((toyota_secoc && (toyota_dbc_eps_torque_factor == 73)) ? 2250 : " +
-          "(stock))") in (safety / "toyota_starview.h").read_text(), PROTECTED
+  # (Dec 31 sync: upstream's safety state moved into a struct, safety_setup; the names only, agreed with the owner)
+  assert ("#define TOYOTA_STARVIEW_MAX_TORQUE(stock) ((safety_setup.toyota_secoc && " +
+          "(safety_setup.toyota_dbc_eps_torque_factor == 73)) ? 2250 : (stock))") in (safety / "toyota_starview.h").read_text(), PROTECTED
   toyota_h = (safety / "toyota.h").read_text()
   limits = toyota_h[toyota_h.index("TOYOTA_TORQUE_STEERING_LIMITS = {"):]
   limits = limits[:limits.index("};")]
@@ -214,7 +215,7 @@ def test_the_confirmed_setup_is_kept(files):
                ".type = TorqueMotorLimited,"):
     assert line in limits, (line, PROTECTED)
   header = (safety / "toyota_starview.h").read_text()
-  for line in ("#define TOYOTA_STARVIEW_SLOW() \\\n  (toyota_secoc && (toyota_dbc_eps_torque_factor == 73) && " +
+  for line in ("#define TOYOTA_STARVIEW_SLOW() \\\n  (safety_setup.toyota_secoc && (safety_setup.toyota_dbc_eps_torque_factor == 73) && " +
                "(vehicle_speed.max <= (int)(12.5 * VEHICLE_SPEED_FACTOR)))\n",
                "#define TOYOTA_STARVIEW_RATE_UP(stock) (TOYOTA_STARVIEW_SLOW() ? 25 : (stock))\n",
                "#define TOYOTA_STARVIEW_RT_DELTA(stock) (TOYOTA_STARVIEW_SLOW() ? 750 : (stock))\n"):

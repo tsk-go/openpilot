@@ -12,6 +12,7 @@ import openpilot.cereal.messaging as messaging
 
 from openpilot.cereal import log
 from opendbc.car.structs import car
+from opendbc.car.volkswagen.long_aol import mqb_long_owns_cruise
 from opendbc.car.volvo.values import CAR as VOLVO_CAR, volvo_c1_stock_acc_owns_cruise
 from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
 from opendbc.car.hyundai.non_scc_aol import early_kona_ev_label_profile
@@ -534,10 +535,35 @@ class SelfdriveD:
         (CS.regenBraking and (not previous.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
 
+  def _mqb_cruise_matches_command(self, CS):
+    from openpilot.selfdrive.car.startup_panda import panda_identity_current
+    sm = self.sm
+    cc = sm['carControl']
+    if (not self.enabled or not self.active or cc.cruiseControl.cancel or not mqb_long_owns_cruise(self.CP, CS, cc) or
+        not self.conditional_car_state_valid or not sm.all_checks(['carControl', 'pandaStates'])):
+      return False
+
+    now = time.monotonic_ns()
+    if (not 0 < self.aol_car_state_log_ns <= now <= self.aol_car_state_log_ns + INTENT_MAX_AGE_NS or
+        not 0 < sm.logMonoTime['carControl'] <= now <= sm.logMonoTime['carControl'] + INTENT_MAX_AGE_NS or
+        not panda_identity_current(self)):
+      return False
+    pandas = sm['pandaStates']
+    if not pandas[-1].controlsAllowed or any(ps.faults or ps.safetyRxChecksInvalid or ps.heartbeatLost for ps in pandas):
+      return False
+    if not self.CP.alternativeExperience:
+      return True
+    axes = self.aol_axis_decision
+    if not (self.aol_replay and axes.native_acknowledged and axes.desired_longitudinal and axes.longitudinal_active):
+      return False
+    native = current_native(sm, self.CP, now_ns=now, axis_session_id=self.aol_session_id)
+    return bool(native is not None and native.requestedLongitudinal and native.longitudinalAllowed)
+
   def _update_cruise_mismatch_event(self, CS):
     # Check for mismatch between openpilot and car's PCM
     cruise_mismatch = (CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise) and
                        not getattr(self, 'kona_factory_pedal_override', False) and
+                       not (self.CP.brand == 'volkswagen' and self._mqb_cruise_matches_command(CS)) and
                        not volvo_c1_stock_acc_owns_cruise(self.CP.carFingerprint, self.CP.pcmCruise, self.enabled))
     self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
     if self.cruise_mismatch_counter > int(6. / DT_CTRL):
@@ -2065,8 +2091,20 @@ class SelfdriveD:
     non_scc_already_off = bool(user_disable and fresh_successor and decision.desired_lateral and
       not decision.desired_longitudinal and not decision.longitudinal_active and intent.allowedLatch and intent.lateralArmed and
       not intent.pauseLateral and self.factory_non_scc_cruise_already_off(CS, proof))
+    palisade_brake = False
+    if (fresh_successor and user_disable and self.CP.carFingerprint == 'HYUNDAI_PALISADE_2023' and
+        proof[6] and not proof[7] and decision.desired_lateral and not decision.desired_longitudinal and
+        intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral and CS.brakePressed and
+        now_ns - proof[2] <= SAFETY_MAX_AGE_NS and not getattr(self, 'car_state_queue_invalid', False)):
+      from opendbc.car.hyundai.blended_stock_aol import qualified_alpha
+      palisade_brake = (qualified_alpha(self.CP, marked_only=True) and self.CP.safetyConfigs[0].safetyParam == 0x2014 and
+        all(valid and sample.canValid and not sample.canTimeout and not sample.steerFaultTemporary and
+            not sample.steerFaultPermanent and not sample.steeringDisengage and not sample.accFaulted and
+            not sample.buttonEvents and sample.gearShifter == car.CarState.GearShifter.drive and
+            sample.cruiseState.available and not sample.cruiseState.enabled
+            for sample, valid in ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ()))))
     held_brake, held_gas = self.held_axis_override_wait(CS, proof, now_ns,
-      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off),
+      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off or palisade_brake),
       fresh_mqb_brake=fresh_mqb_brake)
     if non_scc_already_off:
       user_disable = any(event.userDisable and event.name != EventName.pcmDisable and
@@ -2093,6 +2131,10 @@ class SelfdriveD:
           (not decision.longitudinal_active or native.requestedLongitudinal and native.longitudinalAllowed) and
           (not self.events.contains(ET.SOFT_DISABLE) or
            fresh_ordinary_lag_continuation(self, CS, intent, native, now_ns))):
+        if palisade_brake and held_brake and now_ns - int(self.sm.logMonoTime['carControl']) > INTENT_MAX_AGE_NS:
+          # Keep intent only until controls publishes a fresh sample after the gap.
+          self.aol_axis_decision = AxisDecision(desired_lateral=True, native_acknowledged=True)
+          return True
         # The old lease still expires at consumers. A newly validated source
         # supplies its own permission without restoring a disengaged state.
         return False

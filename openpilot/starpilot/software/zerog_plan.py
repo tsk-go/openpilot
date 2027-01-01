@@ -5,12 +5,49 @@ import re
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
 REQUIREMENT = rf"(?:{VERSION}|[\^~][0-9]+\.[0-9]+\.[0-9]+)"
-FORMAT = 14
+FORMAT = 17
+CATEGORIES = ("Themes", "Sounds", "Widgets", "Vehicle Specific", "Driving", "Models", "Navigation", "Hardware",
+              "Connectivity", "Utilities", "System", "Developer Tools")
+DRIVE_EVENTS = ("aol_engage", "aol_disengage", "longitudinal_engage", "longitudinal_disengage",
+                "lead_departure", "green_light", "stop_confirmed", "slc_confirmed", "slc_confirmation_requested",
+                "slc_detected", "lead_acquired", "lead_lost")
 REF = r"(github|gitlab)[.]com/([A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*){1,5})@([A-Za-z0-9_][A-Za-z0-9_./-]*)#([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 
 
 def spec(item):
   return item.get("port", {}).get("extension", {})
+
+
+def categories(item):
+  """Infer labels for older listings and installs without changing the package or its permissions."""
+  if item.get("categories"):
+    return item["categories"]
+  kind, port, ext = item["kind"], item.get("port", {}), spec(item)
+  labels = []
+  bindings = {name.partition(".")[0] for name in ext.get("bindings", {})}
+  if item.get("vehicles") or kind == "Vehicle" or port.get("platforms") or (kind == "Port" and not port):
+    labels.append("Vehicle Specific")
+  if kind in ("Theme", "Bundle") or ext.get("style"):
+    labels.append("Themes")
+  if kind in ("Sound", "Bundle") or ext.get("sounds") or "audio" in bindings:
+    labels.append("Sounds")
+  if kind == "Models" or ext.get("models") or "model" in bindings:
+    labels.append("Models")
+  if port.get("radar"):
+    labels.append("Hardware")
+  if bindings & {"longitudinal", "lateral", "planner"} or "navigation.speed" in ext.get("bindings", {}):
+    labels.append("Driving")
+  if bindings & {"navigation", "starport"}:
+    labels.append("Navigation")
+  if ext.get("views") or bindings & {"home", "road"}:
+    labels.append("Widgets")
+  if "network" in ext.get("access", ()):
+    labels.append("Connectivity")
+  if ext.get("exports") or kind == "Source":
+    labels.append("Developer Tools")
+  if port.get("system"):
+    labels.append("System")
+  return labels[:3] or ["Utilities"]
 
 
 def dependency(ref):
@@ -32,6 +69,14 @@ def matches(version, requirement):
   # A caret keeps the first nonzero component fixed. Tilde allows patch updates.
   keep = 2 if requirement.startswith("~") else next((i + 1 for i, v in enumerate(minimum) if v), 3)
   return current >= minimum and current[:keep] == minimum[:keep]
+
+
+def drive_events(item):
+  return set(DRIVE_EVENTS).intersection(spec(item).get("service", {}).get("events", ()))
+
+
+def shortcuts(item):
+  return spec(item).get("service", {}).get("shortcuts", {})
 
 
 def workers(item):

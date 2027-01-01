@@ -34,10 +34,12 @@ ROW_JS = GALAXY / "web" / "js" / "galaxy-setting-row.js"
 # mirrored in GalaxyMirror.kt (visible / hubRows / modeBar), starview-data galaxy-nov29 - and "id" (the row's key,
 # which StarView doesn't need)
 MIRRORED_SCALES = {"lane-strength", "selected-profile"}
-ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collapsed", "confirm", "coordinate",
+# Dec 31 sync: confirmOn (a switch that asks before it goes on; GalaxyMirror.asksFirst, starview-data galaxy-dec30) and
+# tuningReview (the FLM page's "Steering setup changed", which StarView doesn't draw)
+ROW_FIELDS = {"acceptedFindingValue", "action", "available", "choices", "collapsed", "confirm", "confirmOn", "coordinate",
               "coordinateLocked", "defaultValue", "displayScale", "heading", "id", "label", "learnedValue",
               "learningEligible", "level", "links", "maximum", "minimum", "page", "previewSound", "reason", "repairValue",
-              "resetAvailable", "status", "step", "unit", "url", "value"}
+              "resetAvailable", "status", "step", "tuningReview", "unit", "url", "value"}
 # Dec 17 sync: Alpha Longitudinal's description keeps its paragraph breaks (`gx-row__desc--paragraphs`, white-space
 # pre-line). StarView already shows every description's line breaks as they are (a plain TextView), so no app change.
 # Dec 19 sync: upstream f438c3441 ("Unify Galaxy styles and shared components") gives the compact rows' "What this

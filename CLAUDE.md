@@ -676,6 +676,29 @@ big one still runs on the older runtime. No fork fix is fixed upstream (updated.
 uploader.py, controlsd.py untouched). Galaxy parity: setting-groups.js gained the recap's row (starview-data branch
 `galaxy-dec30`). The x86 params library rebuilt for `JetlinkFetch`.
 
+Dec 31: synced `testing-nav` up to upstream `testing` `9627c21a64` (123 commits, Dec 30 - 31). Five source conflicts, both sides
+kept: desire_helper.py - upstream's `uncrossed_frame` and new `update` arguments, our `starview.begin` first in it;
+longitudinal_planner.py - our `Advice.mpc_follow` line, then upstream's `mpc_follow` / `lead_brake_scales` (the Volt's lead gap);
+modeld.py - upstream's `following_route` (route turns only), our `before_lane_change` after it; enhanced_stop_runtime.py - upstream's
+`previous = self.plan`, our two lines after it, still right before `policy.step`; intent.py - our signal lines, then upstream's check
+without `stop_ahead`, which it now weighs later (a slow rolling corner may go on past it). Upstream moved the panda's safety state into
+structs (`safety.` and `safety_setup.`, two separate copies in the paired images), so our lines had to follow or nothing builds: the
+three conditions in `toyota_starview.h` read `safety_setup.toyota_secoc` / `safety_setup.toyota_dbc_eps_torque_factor`, two lines of
+`toyota.h` `safety.relay_malfunction`. Names only - 2250, 25 / 750, 15 / 450, the 25 down and the 350 allowance are the same - and the
+guard test expects the new names, agreed with the owner that day (Toyota AOL's own file got the same renaming and nothing else). Panda
+images rebuilt from the merged source (upstream's source built here gives its committed images; ours are it + 424 bytes (F4) / + 904
+(H7 and paired)); upstream dropped `gitversion.h`, the version is a build define now. The protected set passes.
+Brings ZeroG modules with "driving" access without Konik (`cd9f449b0e`; only ones that change the output limits still need it), every
+ZeroG package and its branches in Browse, categories, kept private settings, shortcuts of modules on wheel buttons and in Quick Select;
+lane changes: the nudge style always waits for the nudge, they work near a route's exit, the countdown goes on through short gaps in a
+lane line, a second try by nudge when the first stayed in the lane; Turn Assist taking confirmed rolling turns; turns signalled without
+a route recognised sooner on widening approaches; fewer GPS resets; the LKAS button read from a bit the camera flips on every press
+(TSS2 and SecOC Toyotas); qlogs uploaded while driving; rednose on nanobind; the Haval H6 GT. No fork fix is fixed upstream (updated.py,
+power_monitoring.py, hardwared.py, paramsd.py, card.py's record and the big model's load untouched; the uploader's change is StarPort's).
+Galaxy parity: rows gained `confirmOn` (a switch that asks before it goes on: qlog uploads while StarPort shows), mirrored in StarView
+(starview-data `galaxy-dec30`), and `tuningReview` (the FLM page only, which StarView doesn't draw). Upstream's new
+`test_route_lane_change_styles.py` runs modeld's lane change block by itself and needs our `starview` name faked there.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
@@ -688,7 +711,7 @@ This fork ships its own panda firmware: its Toyota safety lets through the 4th-g
 frames (fork history 29), StarLock's lock-state reads (fork history 33) and one wipe of the front / rear wipers, moving or
 not (fork history 57), the read of the wiper stalk's position (fork history 73), and allows a steering command up to
 2250, building 25 a frame at or under 28 mph,
-on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55, 71). The app images in `panda/board/obj/*.bin.signed` (and `gitversion.h`, `version`) are built
+on SecOC Toyotas with EPS factor 73 for the flashed Sienna EPS (fork history 55, 71). The app images in `panda/board/obj/*.bin.signed` (and `version`) are built
 from this repo's own source, not taken from upstream. The comma flashes whatever is in that folder at boot, so a sync
 that lands upstream's images there silently removes the door lock, StarLock's lock state and the wipers (they must
 survive every panda update): our frames live
@@ -705,8 +728,8 @@ lock-state or wiper frames stop getting through.
   git ls-files board/obj | grep bootstub | xargs git checkout -- board/obj/body_h7.bin.signed tests/libpanda/libpanda.so   # bootstubs stay
   ```
   (a plain `bootstub.*` also names untracked files the build leaves there, and git then restores nothing.)
-  Then commit `panda/board/obj/*.bin.signed`, `gitversion.h`, `version`. Don't change the bootstubs.
-  Add exactly those (`git add -f panda/board/obj/*.bin.signed panda/board/obj/gitversion.h panda/board/obj/version`),
+  Then commit `panda/board/obj/*.bin.signed` and `version`. Don't change the bootstubs (take upstream's, and its `body_h7.bin.signed`).
+  Add exactly those (`git add -f panda/board/obj/*.bin.signed panda/board/obj/version`),
   never the folder: the folder is ignored, and `git add -f panda/board/obj/` also tracks every .elf / .o / main.bin
   the build leaves there (Dec 15, 17 and 20 it did: 99 files, ~69 MB, untracked again Dec 20). Our tracked files in
   panda/board/obj must be upstream's (`comm -3` of `git ls-files` and upstream's `ls-tree` prints nothing).
@@ -718,7 +741,7 @@ lock-state or wiper frames stop getting through.
   `TOYOTA_STARVIEW_MAX_TORQUE(1500)` / `TOYOTA_STARVIEW_RATE_UP(15)` / `TOYOTA_STARVIEW_RT_DELTA(450)` as `.max_torque` /
   `.max_rate_up` / `.max_rt_delta` of `TOYOTA_TORQUE_STEERING_LIMITS` in `toyota_tx_hook`, and that
   `pytest opendbc/safety/tests/test_toyota_starview.py` (from `opendbc_repo`) passes.
-- Size, Dec 24 (Dec 30: + 424 / + 896): ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
+- Size, Dec 24 (Dec 31: + 424 / + 904): ours are upstream's images + 428 bytes (F4) / + 864 (H7 and paired; the safety is in them twice): the
   300 / 612 of before, the low-speed ramp's 72 / 140 and the wiper stalk's 56 / 112.
 - The build is reproducible: rebuilding unchanged source gives the committed image except the version string and the
   signature. A diff bigger than that means the source isn't what was built.

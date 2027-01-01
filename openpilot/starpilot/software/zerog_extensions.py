@@ -2,9 +2,10 @@
 import hashlib
 import json
 import re
+import stat
 from pathlib import Path
 
-from openpilot.starpilot.software.zerog_plan import REF as REF, dependency as dependency, spec as spec
+from openpilot.starpilot.software.zerog_plan import DRIVE_EVENTS as DRIVE_EVENTS, REF as REF, dependency as dependency, spec as spec
 
 API = 1
 DIRECTORY = ".zerog-extensions"
@@ -46,11 +47,21 @@ STREAMS = {
   "power": ("deviceState", ("started", "freeSpacePercent", "memoryUsagePercent")),
   "controls": ("selfdriveState", ("enabled", "active")),
 }
-EVENTS = ("startup", "tick", "engage", "disengage", "onroad", "offroad", "action", "can", "message", *STREAMS)
+AUDIO_EVENTS = ("engage", "disengage", "onroad", "offroad", "action", *DRIVE_EVENTS)
+EVENTS = ("startup", "tick", *AUDIO_EVENTS, "can", "message", "shortcut", *STREAMS)
 SURFACES = ("home", "road", "galaxy", "galaxy.home", "galaxy.navigation", "galaxy.models", "galaxy.system", "galaxy.starport")
 ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation",
           "sensors", "actions", "display", "models", "can", "messages", "head_pose")
 ROOT_KEYS = {"version", "access", "views", "service", "workers", "bindings", "imports", "exports", "models", "sounds", "style", "aliases"}
+
+
+def driving_binding(target):
+  """Permission disclosure for the resolved target, independent of the upload provider."""
+  return BINDINGS.get(target, target).startswith((
+    "opendbc.car.", "openpilot.selfdrive.car.", "openpilot.selfdrive.controls.", "openpilot.selfdrive.modeld.",
+    "openpilot.starpilot.car.", "openpilot.starpilot.navigation.", "openpilot.starpilot.aol.", "openpilot.starpilot.flm.",
+    "openpilot.starpilot.lateral.", "openpilot.starpilot.longitudinal.", "openpilot.starpilot.curve_speed.",
+  ))
 
 
 def require(ok, why):
@@ -62,10 +73,30 @@ def enabled(component, values):
   return "when" not in component or values.get(component["when"]) is True
 
 
-def secret_file(root, item, key):
-  # A changed module needs fresh credentials even if its public ID is unchanged.
-  scope = json.dumps([item["source"], item["id"], item["manifest"], key]).encode()
-  return root / "private" / hashlib.sha256(scope).hexdigest()
+def secret_file(root, item, key, *, legacy=False):
+  scope = [item["source"], item["id"]]
+  if legacy:
+    scope.append(item["manifest"])
+  return root / "private" / hashlib.sha256(json.dumps([*scope, key]).encode()).hexdigest()
+
+
+def secret_files(root, item):
+  """Map each declared private setting to its stable and legacy paths, in lookup order."""
+  return {r["id"]: (secret_file(root, item, r["id"]), secret_file(root, item, r["id"], legacy=True))
+          for r in item.get("settings", []) if r["type"] == "secret"}
+
+
+def saved_secret(paths):
+  # Services can start before Galaxy has migrated the currently installed manifest.
+  if paths[0].parent.is_symlink():
+    return None
+  for path in paths:
+    try:
+      info = path.lstat()
+    except FileNotFoundError:
+      continue
+    return path if stat.S_ISREG(info.st_mode) and info.st_size <= 4096 else None
+  return None
 
 
 def location(manifest):
@@ -110,13 +141,21 @@ def validate(item, files):
     needed.add("storage")
   service = ext.get("service")
   if service is not None:
-    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe"}
+    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe", "shortcuts"}
             and "extension/service.py" in files,
             "Supply extension/service.py and a service event list")
     events = service.get("events")
     records(events, len(EVENTS), NAME, "Declare service.events")
     require(events and set(events) <= set(EVENTS) and service.get("mode", "always") in ("always", "parked", "driving"), "Unknown event or mode")
     require("when" not in service or service["when"] in toggles, "The service switch must be a declared toggle")
+    if "shortcuts" in service or "shortcut" in events:
+      shortcuts = service.get("shortcuts")
+      require("shortcut" in events and service.get("mode") != "parked" and type(shortcuts) is dict and 1 <= len(shortcuts) <= 8,
+              "Declare 1 to 8 shortcuts and subscribe to shortcut in a driving or always service")
+      require(all(re.fullmatch(NAME, key) and isinstance(label, str) and label.isprintable() and
+                  label == label.strip() and 0 < len(label) <= 32 for key, label in shortcuts.items())
+              and len(set(shortcuts.values())) == len(shortcuts), "Use unique shortcut IDs and short labels")
+      needed.add("actions")
     filters = service.get("can", [])
     require(type(filters) is list and len(filters) <= 16 and bool(filters) == ("can" in events), "List the CAN bus and ID for each subscription")
     seen = set()
@@ -142,7 +181,7 @@ def validate(item, files):
         needed.add("models")
       elif event in ("sensors", "rotation"):
         needed.add("sensors")
-      elif event in ("vehicle", "controls", "engage", "disengage", "radar"):
+      elif event in ("vehicle", "controls", "engage", "disengage", "radar") or event in DRIVE_EVENTS:
         needed.add("vehicle")
       elif event == "action":
         needed.add("actions")
@@ -193,7 +232,7 @@ def validate(item, files):
       for path in [BINDINGS.get(key, key), *paths]:
         zerog_hooks.validate({"hooks": 2, "platforms": [], "dashcam": False, "firmware": {}, "targets": {path: handler}},
                              ["hooks.py"], item.get("settings", []))
-        if not path.startswith(("openpilot.starpilot.ui.", "openpilot.selfdrive.ui.", "openpilot.starpilot.system.starport.")):
+        if driving_binding(path):
           needed.add("driving")
   exports = ext.get("exports", [])
   records(exports, 32, KEY, "Invalid library exports")
@@ -217,7 +256,7 @@ def validate(item, files):
     starboard.validate(ext["style"])
     needed.add("display")
   sounds = ext.get("sounds", {})
-  require(type(sounds) is dict and sounds.keys() <= {"engage", "disengage", "onroad", "offroad", "action"}, "Invalid audio event")
+  require(type(sounds) is dict and sounds.keys() <= set(AUDIO_EVENTS), "Invalid audio event")
   for event, name in sounds.items():
     require(service and event in service["events"] and name in files and name.endswith(".wav"), "Missing audio file or event")
     needed.add("audio")

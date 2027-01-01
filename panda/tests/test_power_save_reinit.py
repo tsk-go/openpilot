@@ -57,6 +57,18 @@ static void process_can(uint8_t number) {
   if ((number == camera) && irq[camera] && !transceivers[camera]) bad_process++;
 }
 '''
+        source += power[power.index('#ifdef PANDA_HKG_REMOTE_START'):power.index('void enable_can_transceivers')]
+        if driver == 'fdcan' and not hkg:
+          comms = (ROOT / 'panda/board/main_comms.h').read_text()
+          main = (ROOT / 'panda/board/main.c').read_text()
+          modes = (ROOT / 'opendbc_repo/opendbc/safety/declarations.h').read_text()
+          source += ''.join(line for line in modes.splitlines(keepends=True) if line.startswith('#define SAFETY_'))
+          source += function(main, 'bool is_car_safety_mode(uint16_t mode)') + '\n'
+          source += 'static struct { uint16_t current_safety_mode; } safety;\n'
+          source += 'void set_driving(bool active) { safety.current_safety_mode = active ? SAFETY_HYUNDAI : SAFETY_SILENT; }\n'
+          source += '#define STM32H7\n#define HW_TYPE_CUATRO 10U\nvoid set_power_save_state(bool enable);\n'
+          source += 'void configure(unsigned hw_type, unsigned mask) { struct { unsigned param1, param2; } p = {1, mask}, *req = &p; switch (0xe7) {'
+          source += comms[comms.index('case 0xe7:'):comms.index('case 0xe8:')] + '} }\n'
         source += function(power, 'void enable_can_transceivers(bool enabled)') + '\n'
         source += function(power, 'void set_power_save_state(bool enable)') + '\n' + init
         source += r'''
@@ -126,6 +138,38 @@ unsigned recovery_count(unsigned controller) { return can_health[controller].can
     for index in range(4):
       self.assertEqual(lib.transceiver_enabled(index), not saving or index == main or hkg and index == hkg_transceiver)
     self.assertEqual(lib.saving(), saving)
+
+  def test_car_mode_rejects_power_save(self):
+    lib = self.libs['fdcan', False]
+    lib.reset(False, False)
+    try:
+      lib.set_driving(True)
+      lib.configure(10, 0)
+      self.check_state(lib, False, False, False)
+    finally:
+      lib.set_driving(False)
+    lib.configure(10, 0)
+    self.check_state(lib, False, True, False)
+
+  def test_raven_standby_after_parking_and_reconnect(self):
+    lib = self.libs['fdcan', False]
+    for flipped in (False, True):
+      lib.reset(flipped, True)
+      self.check_state(lib, flipped, True, False)
+      try:
+        for hw, mask, listen in ((10, 1, True), (10, 0, False), (7, 1, False), (9, 1, False), (10, 2, False)):
+          lib.configure(hw, mask)
+          self.check_state(lib, flipped, True, listen)
+          for controller in range(3):
+            lib.reinit(controller)
+            self.check_state(lib, flipped, True, listen)
+          lib.recovery(1, 200_001)
+          self.check_state(lib, flipped, True, listen)
+          lib.save(False)
+          self.check_state(lib, flipped, False, listen)
+          lib.save(True)
+      finally:
+        lib.configure(10, 0)
 
   def test_single_and_all_controller_reinit_preserve_power_save(self):
     for (driver, hkg), lib in self.libs.items():

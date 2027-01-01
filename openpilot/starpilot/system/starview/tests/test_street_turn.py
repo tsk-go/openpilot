@@ -314,4 +314,4 @@ def test_the_hook_is_in_place():
   hook = "      if (street := street_turn.desire(self, sm, stop_ahead)) is not None:  # fork: ... or has one (patch 148)\n        return street\n"
   assert text.count(hook) == 1
   assert text.index("turn_pullaway.after_signal_latch(self") < text.index("'starview_no_turn', False)") < text.index(hook) < \
-    text.index("      if self.signal_stop_hold or stop_ahead or cs.standstill or") < text.index("self.signal_model.current(sm, now_ns)")
+    text.index("      if self.signal_stop_hold or cs.standstill or") < text.index("self.signal_model.current(sm, now_ns)")

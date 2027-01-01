@@ -72,9 +72,10 @@ class HyundaiECUStartup:
 
   def _disable(self, can_recv, can_send, *, bus, addr, com_cont_req):
     self.disable_response = None
+    self.disable_nrc = None
     self.conditions_rejected = False
-    # The parked selective handoff has a 50 ms source budget, including the session exchange.
-    hybrid = self.cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and com_cont_req == b'\x28\x01\xf1'
+    # The parked handoff has a 50 ms source budget, including the session exchange.
+    hybrid = self.cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and (com_cont_req == b'\x28\x01\xf1' or getattr(self, 'full_mute', False))
     bounded = hybrid or (self.cp.carFingerprint == CAR.KIA_SORENTO_2024 and com_cont_req == b'\x28\x01\xf1')
     started = time.monotonic() if bounded else 0.0
     for _ in range(1 if bounded else 10):
@@ -110,6 +111,7 @@ class HyundaiECUStartup:
             self.disable_response = 'positive_communication_control'
           elif len(payload) == 3 and payload[:2] == b"\x7f\x28":
             self.disable_response = 'negative_communication_control'
+            self.disable_nrc = payload[2]
             self.conditions_rejected = replies == {(addr, None): b'\x7f\x28\x22'}
             return False
           else:

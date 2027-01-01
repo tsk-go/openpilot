@@ -29,6 +29,23 @@ def package(item, files):
   return dict(zg.package(SOURCE, item), source="test", enabled=True, assets={}, slot=SLOT)
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_extension_label_is_independent_of_approval(flag):
+  item = module(["python"], service={"events": ["tick"]})
+  item["experimental"] = flag
+  pkg = package(item, {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  assert pkg["experimental"] is flag
+  approval = {"port": pkg["manifest"], "extension": pkg["manifest"]}
+  with pytest.raises(zg.Invalid, match="experimental|startup risk"):
+    zg.confirm_release(approval, pkg, True)
+  approval["experimental" if flag else "risk"] = True
+  zg.confirm_release(approval, pkg, True)
+  with pytest.raises(zg.Invalid, match="direct local"):
+    zg.confirm_release(approval, pkg, False)
+  with pytest.raises(zg.Invalid, match="authorize this extension"):
+    zg.confirm_release(dict(approval, extension="0" * 64), pkg, True)
+
+
 def service():
   item = module(["display", "python", "actions"], service={"events": ["tick", "action"], "period": 5, "mode": "parked"},
                 views=[{"id": "view", "title": "View", "surface": "galaxy", "key": "count", "action": "reset"}])
@@ -430,6 +447,80 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   assert not zg.native.provider_ready(item)
 
 
+@pytest.mark.parametrize("target", ["schedule_teardown", "handle_get_stream@async"])
+@pytest.mark.parametrize("access", [["python"], ["python", "driving"]])
+def test_live_view_binding_does_not_require_konik(target, access):
+  files = {"extension/hooks.py": b"def hold(next_call, settings, *args, **kwargs): pass"}
+  item = module(access, bindings={"openpilot.system.webrtc.webrtcd:" + target: "hold"})
+  pkg = package(item, files)
+  assert not zg.policy.required(pkg)
+  assert zg.native.provider_ready(pkg)
+  assert "requiredProvider" not in zg.listing(dict(SOURCE, id="test", packages=[pkg]), {}, [])["packages"][0]
+
+
+@pytest.mark.parametrize("target", ["navigation.turn", "model.inference", "planner.longitudinal"])
+def test_driving_permission_does_not_select_a_provider(target):
+  files = {"extension/hooks.py": b"def apply(next_call, settings, *args, **kwargs): pass"}
+  with pytest.raises(zg.Invalid, match="Declare access to driving"):
+    package(module(["python"], bindings={target: "apply"}), files)
+  pkg = package(module(["python", "driving"], bindings={target: "apply"}), files)
+  assert not zg.policy.required(pkg)
+  assert zg.policy.required(dict(pkg, requiredProvider="konik")) == "konik"
+
+
+@pytest.mark.parametrize("cached", ["matching", "explicit", "newer", "different-source", "missing"])
+def test_old_provider_warning_needs_exact_catalog_evidence(tmp_path, cached):
+  files = {"extension/hooks.py": b"def apply(next_call, settings, *args, **kwargs): pass"}
+  item = module(["python", "driving"], bindings={"navigation.speed": "apply"})
+  if cached == "explicit":
+    item["requiredProvider"] = "konik"
+  pkg = package(item, files)
+  catalog = dict(SOURCE, id="other" if cached == "different-source" else pkg["source"], packages=[pkg])
+  if cached == "newer":
+    catalog["packages"] = [dict(pkg, manifest="f" * 64)]
+  raw = zg.encode(catalog)
+  key = zg.digest(raw)
+  if cached != "missing":
+    (tmp_path / (key + ".json")).write_bytes(raw)
+  old = dict(pkg, requiredProvider="konik", changes=[*pkg["changes"], zg.PROVIDER_NOTICE])
+  state = {"sources": [key], "installed": [old], "native": {"good": dict(old, changes=old["changes"].copy())}}
+  assert zg.refresh_installed_providers(tmp_path, state) == (cached == "matching")
+  assert not zg.refresh_installed_providers(tmp_path, state)
+  for saved in (old, state["native"]["good"]):
+    assert saved["manifest"] == pkg["manifest"]
+    assert bool(zg.policy.required(saved)) == (cached != "matching")
+    assert (zg.PROVIDER_NOTICE in saved["changes"]) == (cached != "matching")
+
+
+def test_limit_changes_are_distinct_from_vehicle_metadata():
+  path = "opendbc_repo/opendbc/car/body/values.py"
+  base = b"class Params:\n  STEER_MAX = 100\n  BOSCH_ACCEL_MIN = -2\n  LABEL = 'a'\n"
+  assert not zg.policy.changes_limits(path, base, base.replace(b"'a'", b"'b'"))
+  assert not zg.policy.changes_limits(path, base, base.replace(b"100", b"100  # comment"))
+  assert zg.policy.changes_limits(path, base, base.replace(b"100", b"110"))
+  assert zg.policy.changes_limits(path, base, base.replace(b"-2", b"-3"))
+  assert zg.policy.changes_limits(path, base, b"")
+  assert zg.policy.changes_limits(path, None, b"self.STEER_DELTA_UP: int = 2")
+  assert zg.policy.changes_limits(path, None, b"ACCEL_MIN, ACCEL_MAX = -1, 1")
+  assert zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return (-1, 2)")
+
+
+def test_output_checks_cover_hooks_aliases_and_system_files():
+  for target in ("lateral.controller", "longitudinal.controller", "opendbc.car.lateral:apply_driver_steer_torque_limits",
+                 "opendbc.car.interfaces:CarInterface.get_pid_accel_limits"):
+    path = ext.BINDINGS.get(target, target)
+    assert zg.policy.isolated(module(["python", "driving"], bindings={target: "apply"}))
+    assert zg.policy.isolated(module(["python", "driving"], bindings={"road.render": "apply"}, aliases={"road.render": [path]}))
+    assert zg.policy.isolated({"port": {"targets": {path: "apply"}}})
+  item = {"port": {"platforms": ["TEST"], "dashcam": False}}
+  for path in ("opendbc_repo/opendbc/car/body/carstate.py", "openpilot/selfdrive/modeld/modeld.py",
+               "openpilot/starpilot/navigation/intent.py", "openpilot/selfdrive/controls/lib/longitudinal_planner.py"):
+    assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
+  for path in ("opendbc_repo/opendbc/car/body/carcontroller.py", "opendbc_repo/opendbc/safety/modes/body.h",
+               "openpilot/starpilot/car/ford/steering_limits.py", "openpilot/selfdrive/controls/lib/longcontrol.py"):
+    assert zg.policy.isolated(dict(item, files=[{"path": path}]))
+
+
 def test_offline_and_metered_service(tmp_path, monkeypatch):
   from openpilot.starpilot.software import zerog_policy as policy
   assert policy.unmetered(Obj(networkType="ethernet", networkMetered=False))
@@ -452,18 +543,144 @@ def test_offline_and_metered_service(tmp_path, monkeypatch):
   assert services.read(worker.path.with_suffix(".status"))["status"] == "Waiting"
 
 
+@pytest.mark.parametrize("kind", ["wifi", "ethernet", "cell2G", "cell3G", "cell4G", "cell5G", "none", "unknown"])
+@pytest.mark.parametrize("metered", [False, True])
+def test_package_download_networks(kind, metered, monkeypatch):
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy import companion
+  from openpilot.starpilot.software import zerog_policy as policy
+
+  sim = Mock(return_value={"sim_id": "personal"})
+  phone = Mock(return_value=False)
+  monkeypatch.setattr(HARDWARE, "get_sim_info", sim)
+  monkeypatch.setattr(companion, "phone_uplink_active", phone)
+  device = Obj(networkType=kind, networkMetered=metered)
+  online = kind not in ("none", "unknown")
+  assert policy.network_status(device) == (online, False)
+  sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+  assert policy.network_status(device) == (online, kind.startswith("cell"))
+  phone.return_value = True
+  assert policy.network_status(device) == (online, False)
+  if not kind.startswith("cell"):
+    sim.assert_not_called()
+  assert policy.unmetered(device) == (kind in ("wifi", "ethernet") and not metered)
+
+
+def test_prime_downloads_share_a_separate_daily_limit(tmp_path, monkeypatch):
+  from io import BytesIO
+  from openpilot.starpilot.software import zerog_meter as meter
+  monkeypatch.setattr(zg, "ROOT", tmp_path)
+  monkeypatch.setattr(meter, "DAILY_DOWNLOAD_BYTES", meter.BLOCK)
+  connection = Obj(allowed=Mock(return_value=True), prime=True)
+  zg.download_step(connection)
+  response = BytesIO(b"x" * meter.BLOCK)
+  assert len(zg.download_step(connection, response, meter.BLOCK)) == meter.BLOCK - 4096
+  with pytest.raises(zg.DownloadBlocked, match="Prime"):
+    zg.download_step(connection, response, meter.BLOCK)
+  assert response.tell() == meter.BLOCK - 4096
+  zg.download_budget.cache_clear()
+  with pytest.raises(zg.DownloadBlocked, match="Prime"):
+    zg.download_step(connection)
+  assert meter.Budget(tmp_path, services.write).reserve(1) == 1
+  connection.prime = False
+  assert len(zg.download_step(connection, response, meter.BLOCK)) == 4096
+  connection.prime = True
+  with pytest.raises(zg.DownloadBlocked, match="Prime"):
+    zg.download_step(connection)
+  tomorrow = meter.time.gmtime(meter.time.time() + 86400)
+  monkeypatch.setattr(meter.time, "gmtime", lambda: tomorrow)
+  zg.download_step(connection)
+
+
 def test_connection_rechecked_during_download(monkeypatch):
   client = Mock()
   monkeypatch.setattr(zg, "build_opener", client)
-  conn = Obj(allowed=Mock(side_effect=[False, True, True, False]))
+  conn = Obj(allowed=Mock(side_effect=[False, True, True, False]), prime=False)
   client.return_value.open.return_value.__enter__ = Mock(return_value=Obj(read=lambda _: b"partial"))
   client.return_value.open.return_value.__exit__ = Mock(return_value=False)
-  with pytest.raises(zg.Invalid, match="unmetered"):
+  with pytest.raises(zg.DownloadBlocked, match="your comma"):
     zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
   client.assert_not_called()
-  with pytest.raises(zg.Invalid, match="unmetered"):
+  with pytest.raises(zg.DownloadBlocked, match="your comma"):
     zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
   client.assert_called_once()
+
+
+def shortcut_module():
+  return module(["python", "actions"], service={"events": ["shortcut"], "shortcuts": {"ping": "Ping"}})
+
+
+def test_shortcuts_require_driving_opt_in():
+  files = {"extension/service.py": b"def handle(event, data, ctx): pass"}
+  item = shortcut_module()
+  package(item, files)
+  assert zg.parse_group(SOURCE, {"format": 17, "modules": [item]})
+  with pytest.raises(zg.Invalid, match="format 17"):
+    zg.parse_group(SOURCE, {"format": 16, "modules": [item]})
+  for config in ({"mode": "parked"}, {"events": ["action"]}, {"shortcuts": {}}, {"shortcuts": {"bad key": "Go"}},
+                 {"shortcuts": {"a": "Go", "b": "Go"}}, {"shortcuts": {"a": " "}}, {"shortcuts": {"a": "x" * 33}}):
+    item = shortcut_module()
+    ext.spec(item)["service"].update(config)
+    with pytest.raises(zg.Invalid):
+      package(item, files)
+  item = shortcut_module()
+  ext.spec(item)["access"].remove("actions")
+  with pytest.raises(zg.Invalid, match="actions"):
+    package(item, files)
+
+
+def test_shortcut_delivery_and_recovery(tmp_path, monkeypatch):
+  import select
+  from openpilot.starpilot.favorites.zerog_shortcuts import shortcuts
+  code = b'def handle(event, data, ctx): return {"event": event, "name": data["id"]}'
+  item = package(shortcut_module(), {"extension/service.py": code})
+  item["consent"] = item["manifest"]
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(panels, "ROOT", tmp_path)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  state = {"installed": [item], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}
+  (tmp_path / "state.json").write_text(json.dumps(state))
+  directory = ext.folder(tmp_path, item)
+  directory.mkdir(parents=True)
+  (directory / "service.py").write_bytes(code)
+  worker = services.Service(item, tmp_path, tmp_path)
+  clock = services.time.monotonic
+  try:
+    worker.send({}, True, clock(), drive_id=100)
+    key, = shortcuts()
+    assert not shortcuts(100, lambda: False)[key].invoke()
+    assert not shortcuts(99, lambda: True)[key].available
+    action = shortcuts(100, lambda: True)[key]
+    assert action.invoke() and not action.invoke()
+    worker.send({}, True, clock(), drive_id=100)
+    assert select.select([worker.link], [], [], services.TIMEOUT)[0]
+    worker.collect(clock())
+    assert services.read(worker.path) == {"event": "shortcut", "name": "ping"}
+    request_safe_mode(tmp_path)
+    assert not shortcuts(100, lambda: True)
+  finally:
+    worker.stop()
+
+
+def test_shortcut_rejects_parked_stale_busy_and_other_drives(tmp_path):
+  pkg = package(shortcut_module(), {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  worker = services.Service(pkg, tmp_path, tmp_path)
+  worker.child, worker.link = Mock(), Mock()
+  request = worker.path.with_suffix(".shortcut")
+  for driving, drive, command, stamp in [(False, 1, "ping", 10), (None, 1, "ping", 10), (True, 2, "ping", 10),
+                                          (True, 1, "reset", 10), (True, 1, "ping", 9), (True, 1, "ping", 11)]:
+    services.write(request, services.encode({"id": command, "drive": drive, "time": stamp}))
+    worker.send({}, driving, 10, drive_id=1)
+    assert not request.exists() and not worker.pending
+  worker.deadline = 11
+  services.write(request, services.encode({"id": "ping", "drive": 1, "time": 10}))
+  worker.send({}, True, 10, drive_id=1)
+  worker.deadline = 0
+  worker.send({}, True, 11, drive_id=1)
+  worker.link.send.assert_not_called()
+  assert not request.exists()
+  assert not worker.path.with_suffix(".request").exists()
 
 
 def test_stale_commands_do_not_survive_transitions(tmp_path):
@@ -653,8 +870,14 @@ def test_service_action_skips_catalog_response(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("kind, metered", [("wifi", True), ("ethernet", False), ("cell4G", False), ("cell5G", True), ("unknown", False)])
-def test_service_access_is_independent_of_bulk_downloads(kind, metered):
+def test_service_access_is_independent_of_bulk_downloads(kind, metered, monkeypatch):
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy import companion
   from openpilot.starpilot.software import zerog_policy as policy
+  sim = Mock(return_value={"sim_id": "personal"})
+  monkeypatch.setattr(HARDWARE, "get_sim_info", sim)
+  monkeypatch.setattr(companion, "phone_uplink_active", lambda: False)
   class Messages(dict):
     updated = valid = alive = {"deviceState": True}
     logMonoTime = {"deviceState": 1_000_000_000}
@@ -662,7 +885,10 @@ def test_service_access_is_independent_of_bulk_downloads(kind, metered):
   events = services.Events({"power"})
   events.sample(Messages(deviceState=device), 1.1)
   assert events.online == (kind != "unknown")
-  assert events.metered == (kind in ("cell4G", "cell5G", "wifi"))
+  assert not events.metered
+  sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+  events.sample(Messages(deviceState=device), 1.2)
+  assert events.metered == kind.startswith("cell")
   assert policy.unmetered(device) == (kind == "ethernet")
   events.sample(Messages(deviceState=device), 4.1)
   assert not events.online and not events.metered
@@ -684,13 +910,25 @@ def test_service_budget_is_shared_and_resets_daily(tmp_path, monkeypatch):
   assert first.reserve(1) == 1
 
 
-def test_metered_worker_posts_and_recovers_on_wifi(tmp_path):
+def test_network_service_switches_between_prime_and_personal_data(tmp_path, monkeypatch):
   from http.server import BaseHTTPRequestHandler, HTTPServer
   from threading import Thread
   import time
+  from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
+  from openpilot.common.hardware import HARDWARE
+  from openpilot.starpilot.galaxy import companion
   from openpilot.starpilot.software import zerog_meter as meter
 
   calls = []
+  sim = Mock(return_value={"sim_id": WEBBING_ICCID_PREFIX + "123"})
+  monkeypatch.setattr(HARDWARE, "get_sim_info", sim)
+  monkeypatch.setattr(companion, "phone_uplink_active", lambda: False)
+  events = services.Events({"power"})
+
+  class Messages(dict):
+    updated = valid = alive = {"deviceState": True}
+    logMonoTime = {"deviceState": 1_000_000_000}
+
   class Webhook(BaseHTTPRequestHandler):
     def do_POST(self):
       calls.append(self.rfile.read(int(self.headers["Content-Length"])))
@@ -706,10 +944,11 @@ def test_metered_worker_posts_and_recovers_on_wifi(tmp_path):
   code = f"""
 from urllib.request import urlopen
 def handle(event, data, ctx):
-  with urlopen("http://127.0.0.1:{server.server_port}/", data=b"hello", timeout=1) as response:
+  payload = b"hello" if event == "tick" else (b"d" if data["started"] else b"p") * (1024 * 1024 + 1)
+  with urlopen("http://127.0.0.1:{server.server_port}/", data=payload, timeout=1) as response:
     return {{"code":response.status}}
 """.encode()
-  item = package(module(["python", "network"], service={"events": ["tick"], "period": 1}), {"extension/service.py": code})
+  item = package(module(["python", "network"], service={"events": ["tick", "power"], "period": 1}), {"extension/service.py": code})
   item["consent"] = item["manifest"]
   directory = ext.folder(tmp_path, item)
   directory.mkdir(parents=True)
@@ -717,28 +956,39 @@ def handle(event, data, ctx):
   (tmp_path / "state.json").write_text(json.dumps({"installed": [item], "sources": [], "active": {}}))
   worker = services.Service(item, tmp_path, tmp_path)
 
-  def tick(metered):
-    worker.next_tick = 0.
-    worker.send({}, False, time.monotonic(), online=True, metered=metered)
+  def send(kind, *, driving=None):
+    device = Obj(started=bool(driving), networkType=kind, networkMetered=True, freeSpacePercent=80, memoryUsagePercent=20)
+    changes = events.sample(Messages(deviceState=device), 1.1)
+    worker.next_tick = 0. if driving is None else math.inf
+    worker.send(changes if driving is not None else {}, events.driving, time.monotonic(), online=events.online, metered=events.metered)
     while worker.deadline:
       worker.collect(time.monotonic())
       time.sleep(.005)
     assert not worker.failed
 
   try:
-    tick(True)
+    send("cell4G")
     assert services.read(worker.path) == {"code": 204}
     assert calls == [b"hello"]
     worker.stop()
     meter.Budget(tmp_path, services.write).path.write_text(json.dumps({
       "day": time.strftime("%Y-%m-%d", time.gmtime()), "used": meter.DAILY_BYTES}))
-    tick(True)
+    send("cell4G")
     assert worker.metrics["dataLimited"] and calls == [b"hello"]
-    tick(False)
+    send("wifi")
     assert calls == [b"hello", b"hello"]
     assert not worker.metrics["dataLimited"]
-    tick(True)
+    send("cell4G")
     assert worker.metrics["dataLimited"] and len(calls) == 2
+
+    sim.return_value = {"sim_id": "personal"}
+    send("cell4G", driving=False)
+    send("cell4G", driving=True)
+    assert calls[2:] == [b"p" * (meter.DAILY_BYTES + 1), b"d" * (meter.DAILY_BYTES + 1)]
+    assert not worker.metrics["dataLimited"]
+    sim.return_value = {"sim_id": WEBBING_ICCID_PREFIX + "123"}
+    send("cell4G", driving=True)
+    assert worker.metrics["dataLimited"] and len(calls) == 4
   finally:
     worker.stop()
     server.shutdown()

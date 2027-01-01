@@ -72,7 +72,12 @@ def navigation_idle(sm, now_ns: int) -> bool:
     nav = navigation_state(sm[SERVICE])
     stamp = sm.logMonoTime[SERVICE]
     return (sm.valid[SERVICE] and sm.alive[SERVICE] and nav is not None and
-            nav.status in ('noDestination', 'disabled') and not nav.controlValid and
+            not nav.controlValid and (nav.status in ('noDestination', 'disabled') or
+              (nav.status == 'waitingForLocation' and nav.enabled and nav.source == 'savedPreview' and
+               nav.sessionId and nav.revision and not nav.locationMonoTime and not nav.observationMonoTime and
+               not nav.instruction.maneuverType and not nav.instruction.maneuverModifier and
+               not sm['carState'].steeringPressed and not sm['carState'].steeringDisengage and
+               abs(sm['carState'].steeringAngleDeg) < ARM_ANGLE_DEG)) and
             0 < sm['deviceState'].startedMonoTime == nav.startedMonoTime <= nav.frameMonoTime <= stamp <= now_ns <= nav.frameMonoTime + MAX_AGE_NS)
   except (KeyError, AttributeError, TypeError):
     return False
@@ -408,8 +413,8 @@ def turn_cue(sm, CP, now_ns: int, *, turn_initiation: bool = True, auto_drive: b
   return ''
 
 
-def opposing_steer(cs, direction: int, turn: bool) -> bool:
-  return bool(cs.steeringPressed and not (turn and cs.steeringTorque * -direction > 0))
+def opposing_steer(cs, direction: int) -> bool:
+  return bool(cs.steeringPressed and not cs.steeringTorque * -direction > 0)
 
 
 def instant_override(cs, direction: int, turn: bool) -> bool:
@@ -433,7 +438,7 @@ class RouteOverride:
     if key != self.key:
       self.key, self.neutral_since, self.steer_since, self.armed, self.cancelled = key, None, None, False, False
     instant = instant_override(cs, direction, turn)
-    steering = opposing_steer(cs, direction, turn)
+    steering = opposing_steer(cs, direction)
     if not self.armed:
       if instant or cs.steeringPressed or not abs(cs.steeringAngleDeg) < ARM_ANGLE_DEG:
         self.neutral_since = None
@@ -579,7 +584,7 @@ class TurnIntent:
       return current_desire
     if turn and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance):
       self.route_desire = log.Desire.turnLeft if direction < 0 else log.Desire.turnRight
-    elif not turn and 0 < distance <= KEEP_DISTANCE_M:
+    elif not turn and 0 < distance <= KEEP_DISTANCE_M and not (cs.rightBlinker if direction < 0 else cs.leftBlinker):
       self.route_desire = log.Desire.keepLeft if direction < 0 else log.Desire.keepRight
     return self.route_desire
 
@@ -642,18 +647,28 @@ class TurnIntent:
         return current_desire
       if (street := street_turn.desire(self, sm, stop_ahead)) is not None:  # fork: ... or has one (patch 148)
         return street
-      if self.signal_stop_hold or stop_ahead or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
+      if self.signal_stop_hold or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
       # A signal alone can make the model steer across a straight road. Check the
       # independent forecast after processing stops, even below lane-change speed.
-      if not (side_turn or self.signal_model.current(sm, now_ns)):
+      forecast = self.signal_model.current(sm, now_ns)
+      if not (side_turn or forecast):
         return current_desire
       # The plan can already be slowing to a crawl before shouldStop asserts.
       if not plan.speeds:
         return current_desire
       end_speed = plan.speeds[len(plan.speeds) - 1]
-      if not math.isfinite(end_speed) or end_speed < min(cs.vEgo, STOP_HOLD_MAX_SPEED):
+      if not math.isfinite(end_speed):
         return current_desire
+      if stop_ahead or end_speed < min(cs.vEgo, STOP_HOLD_MAX_SPEED):
+        # A slow rolling corner can outlast the stop estimate. Require a fresh
+        # matching bend and forward progress throughout both plans.
+        if (not forecast or cs.brakePressed or cs.steeringPressed or cs.steeringDisengage or
+            not 1. < cs.vEgo < 3. or cs.aEgo < -STOP_HOLD_MIN_DECEL or self.signal_model.path_speed <= 3. or
+            not all(math.isfinite(v) and v >= .9 * cs.vEgo for v in plan.speeds)):
+          return current_desire
+        if stop_ahead and not (cs.aEgo > 0. and end_speed > 5. and self.signal_model.path_speed > 5.):
+          return current_desire
       blindspot = cs.leftBlindspot if cs.leftBlinker else cs.rightBlindspot
       if blindspot:
         return current_desire

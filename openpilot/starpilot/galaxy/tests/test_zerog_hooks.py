@@ -41,6 +41,7 @@ def test_consent():
   index = {"format": 8, "name": "Test", "modules": [package()]}
   item = zg.read_catalog(SOURCE.copy(), index, None)["packages"][0]
   assert item["kind"] == "Port" and not item["base"] and TARGET in item["changes"]
+  assert zg.package(SOURCE, dict(package(), experimental=False))["experimental"] is False
   with pytest.raises(zg.Invalid, match="format 8"):
     zg.read_catalog(SOURCE.copy(), dict(index, format=7), None)
   consent = {"experimental": True, "port": item["manifest"], "hooks": item["manifest"]}
@@ -52,7 +53,7 @@ def test_consent():
   for change in [{"hooks": True}, {"firmware": {"panda": "a" * 64}}, {"targets": {}}, {"system": True}, {"platforms": ["TEST"]}]:
     with pytest.raises(zg.Invalid):
       zg.package(SOURCE, dict(package(), port=dict(item["port"], **change)))
-  for change in [{"base": "a" * 40}, {"experimental": False}, {"files": [dict(item["files"][0], path="other.py")]}]:
+  for change in [{"base": "a" * 40}, {"experimental": "false"}, {"files": [dict(item["files"][0], path="other.py")]}]:
     with pytest.raises(zg.Invalid):
       zg.package(SOURCE, dict(package(), **change))
 
@@ -91,6 +92,33 @@ def test_wrapper_fails_without_duplicate_calls(calls):
   assert wrapped(2) == 13
   callback.assert_called_once()
   assert original.call_count == 2
+
+
+def test_speed_observer_only_records_extra_limits_without_affecting_call_chain(monkeypatch):
+  from openpilot.common.swaglog import cloudlog
+  emit = Mock()
+  monkeypatch.setattr(cloudlog, "event", emit)
+  ctx = {"daemon": "navmapd"}
+  monkeypatch.setattr(cloudlog, "get_ctx", lambda: ctx)
+  monkeypatch.setattr("time.monotonic_ns", lambda: 1)
+  inner = Mock(return_value=None)
+  limit = Mock(side_effect=lambda call, settings, *args, **kwargs: min(8., call(*args, **kwargs) or 10.))
+  wrapped = hooks.wrap(inner, limit, {}, "one", observe=hooks.speed_observer("a" * 64))
+  assert wrapped(None, None, 1, 10.) == 8.
+  emit.assert_not_called()
+  ctx["daemon"] = "plannerd"
+  assert wrapped(None, None, 1, 10.) == 8.
+  assert wrapped(cruise_mps=10.) == 8.
+  emit.assert_called_once_with("zerog.speed.v1", manifest="a" * 64, beforeMps=10., limitMps=8.)
+  monkeypatch.setattr("time.monotonic_ns", lambda: 1_000_000_001)
+  inner.return_value = 7.
+  assert wrapped(cruise_mps=10.) == 7.
+  assert emit.call_count == 1
+  inner.return_value = 9.
+  emit.side_effect = OSError()
+  assert wrapped(cruise_mps=10.) == 8.
+  assert inner.call_count == limit.call_count == 5
+  emit.assert_called_with("zerog.speed.v1", manifest="a" * 64, beforeMps=9., limitMps=8.)
 
 
 def test_original_fault_cannot_be_hidden():
