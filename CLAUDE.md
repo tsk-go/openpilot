@@ -704,6 +704,9 @@ Toyota change, so our images stand. Brings ZeroG road cards that can be moved in
 12 mph up (it was from standstill, with a switch of its own to mute it there: that row is gone) and a demo module taken out of
 Browse. Galaxy parity: setting-groups.js lost that row, StarView too (starview-data `galaxy-dec30`). No fork fix is fixed upstream.
 
+Jan 1: one branch again. `testing` was brought up to `testing-nav` (it was behind, nothing of its own) plus patches 151 - 154; from now on
+patches and syncs go to `testing` only. `testing-nav` stays at `dbda126b4c` and is no longer updated.
+
 The repo: since Oct 29 tsk-go/openpilot is a fork in firestar's network (the old sunnypilot-network repo is kept as
 tsk-go/openpilot-sunnypilot-old). That matters for Git LFS: a push must not reference LFS files the network lacks,
 and the sunnypilot network's LFS budget was used up; in firestar's network every LFS file of his history is already
