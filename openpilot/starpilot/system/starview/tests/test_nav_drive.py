@@ -54,7 +54,8 @@ class Drive:
     for _ in range(round(seconds * 20)):
       self.now += S // 20
       self.gate.update(make_sm(self.now, **kw), self.now)
-    assert {helper.supported for helper in self.made} == {self.gate.working}
+    *rest, speed = self.made
+    assert {helper.supported for helper in rest} | {speed.way_in} == {self.gate.working} and speed.supported
     return self.gate.working
 
 
@@ -121,7 +122,7 @@ def test_resting_they_change_nothing(sienna):
   model = NS(action=action)
   finish.update(model, 3., 1, None)
   lead.update(model, 3., 1, None)
-  assert action.desiredCurvature == .05 and speed.target(6.2, None, 10., True, 0) == 6.2
+  assert action.desiredCurvature == .05 and not speed.way_in and speed.supported
 
 
 def test_upstream_gives_the_blinker_its_turn_back_without_a_destination(monkeypatch):
@@ -151,4 +152,7 @@ def test_the_hooks_are_in_place():
 
 @pytest.mark.parametrize("module", HELPERS)
 def test_their_switches_say_so(module):
-  assert "reason=REASON + nav_drive.NOTE if configurable" in Path(module.__file__).read_text()
+  if module is turn_speed:                                     # only its way in rests (patch 152)
+    assert "With Experimental Navigation on and a destination set only the not speeding up stays" in module.REASON
+  else:
+    assert "reason=REASON + nav_drive.NOTE if configurable" in Path(module.__file__).read_text()

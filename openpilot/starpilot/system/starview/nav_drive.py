@@ -4,7 +4,8 @@ Upstream's Experimental Navigation (NavAutoDrive, off by default) drives the rou
 given the route's map (or, without one, its own turn requests, reminder, stop hold and turn speeds). Our helpers were made
 for models that only get "turn left / right": Full curve in slow turns, Keep turning through a stop, Finish turns, Start
 turns sooner, Slower, sooner turns, and Stop first, then turn. Two of them on one turn would add up, so with Experimental
-Navigation on and a destination set they rest, whatever their switches say.
+Navigation on and a destination set they rest, whatever their switches say. Of Slower, sooner turns only the way in rests
+(`way_in`): not speeding up again in the middle of a turn adds to nothing (patch 152).
 
 Without a destination it drives no turn: since upstream's cc196c8fb1 the driver's blinker asks the model for one again, as
 with Experimental Navigation off, so the helpers work again then too. `TurnHelpers.update`, every frame: they work while
@@ -41,7 +42,10 @@ class TurnHelpers:
   def _set(self, working: bool):
     self.working = working
     for helper in self.helpers:
-      helper.supported = working
+      if hasattr(helper, "way_in"):
+        helper.way_in = working
+      else:
+        helper.supported = working
 
   def update(self, sm, now_ns: int) -> bool:
     if not self.experimental_nav or not self.helpers:

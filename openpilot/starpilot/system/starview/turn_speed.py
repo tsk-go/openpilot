@@ -34,6 +34,11 @@ desire, wherever the van is by then, so the speed decides where it turns:
   in the wrong side of the road"); one at 11 - 13 mph the evening before ended 0.4 m on the right side. So a left turn is
   left to upstream's 14 mph on the way in, and in it the sideways push may be `LAT_LEFT` 2.0 m/s2 (0.075 / m = 11.5 mph).
 
+Patch 152 (Jan 1; a right turn with a destination set and Experimental Navigation on, where the van went from 6 to 10 mph in
+the turn toward a car standing behind the corner). With a destination the way in is upstream's alone (nav_drive.py:
+`way_in` off), but in the turn the van still doesn't speed up until it is around: `_curve`'s speed, or the slowest it has
+gone since it began to turn when that is more. So there it only holds the speed; it never slows a turn upstream drives.
+
 The same switch lets Finish turns, if that is on, follow the model's plan a little earlier at a route's corner
 (turn_finish.py, patch 136).
 
@@ -46,14 +51,14 @@ import os
 from openpilot.common.constants import CV
 from openpilot.starpilot.lateral.model_turn_assist import _plan_dual_probe, get_plan_reach
 from openpilot.starpilot.navigation import intent
-from openpilot.starpilot.system.starview import nav_drive
 from openpilot.starpilot.system.starview import turn_curve, turn_finish
 
 KEY = "starview:turn_speed"
 LABEL = "Slower, sooner turns"
 REASON = ("For the right turns of your route: slows to about 8 mph once the blinker is on (StarPilot itself only slows to 14), and with " +
           "Finish turns on starts turning a little sooner at the corner. In any signalled turn it doesn't speed up again until the van is " +
-          "around. Only ever slower, with openpilot on the pedals. Takes effect within a second.")
+          "around. Only ever slower, with openpilot on the pedals. Takes effect within a second. With Experimental Navigation on and a " +
+          "destination set only the not speeding up stays: the rest it does itself then.")
 ON_FILE = turn_finish.EARLY_ON_FILE
 
 MPH = CV.MPH_TO_MS
@@ -103,6 +108,7 @@ class TurnSpeed:
                route_path: str | None = None, log_event=None):
     self.cp = cp
     self.supported = turn_curve.supported(cp)
+    self.way_in = True              # nav_drive.py: False while upstream drives the route's turns
     self.slowdown_percent = slowdown_percent
     self.on_path, self.route_path = on_path or ON_FILE, route_path
     self._log = log_event
@@ -114,6 +120,7 @@ class TurnSpeed:
     self.side = 0.0                 # the blinker's side as the curve's sign, 0 = none
     self._blinker_ns = 0
     self.curve = 0.0                # the turn's tightest curve, let go slowly (1/m)
+    self.slowest = None             # m/s, since the turn began
     self._smooth = 0.0
     self.acting = ""                # "corner" / "curve" while it is what limits the speed
 
@@ -165,6 +172,10 @@ class TurnSpeed:
 
   # --- in the turn
 
+  def _no_turn(self):
+    self.curve = self._smooth = 0.0
+    self.slowest = None
+
   def _plan_curve(self, model, v: float) -> float:
     try:
       if get_plan_reach(model) < PLAN_REACH_M:
@@ -183,9 +194,9 @@ class TurnSpeed:
         self.side, self.curve, self._smooth = side, 0.0, 0.0
       self._blinker_ns = now_ns
     elif self.side and now_ns - self._blinker_ns > AFTER_BLINKER_NS:
-      self.side = self.curve = self._smooth = 0.0
+      self.side = 0.0
     if not self.side or v > MAX_SPEED:
-      self.curve = self._smooth = 0.0
+      self._no_turn()
       return None
     model = sm["modelV2"]
     now = max(float(sm["controlsState"].curvature) * self.side, float(model.action.desiredCurvature) * self.side,
@@ -194,7 +205,9 @@ class TurnSpeed:
       return None
     self._smooth += min(dt / SMOOTH_S, 1.0) * (min(now, 0.2) - self._smooth)
     self.curve = max(self._smooth, self.curve - LET_GO * dt)
-    return curve_speed(self.curve, LAT_LEFT if self.side < 0 else LAT)
+    speed = curve_speed(self.curve, LAT_LEFT if self.side < 0 else LAT)
+    self.slowest = None if speed is None else v if self.slowest is None else min(self.slowest, v)
+    return speed if speed is None or self.way_in else max(speed, self.slowest)
 
   # --- the hook
 
@@ -212,10 +225,10 @@ class TurnSpeed:
       v = float(cs.vEgo)
       if (not self.on or not active or not self.cp.openpilotLongitudinalControl or not cc.longActive or cs.gasPressed or
           cs.brakePressed or not cs.canValid or cs.canTimeout or not math.isfinite(v) or not math.isfinite(v_cruise)):
-        self.curve = self._smooth = 0.0
+        self._no_turn()
         self._say("", None, 0.0)
         return navigation_target
-      corner, curve = self._approach(sm, now_ns), self._curve(sm, now_ns, dt)
+      corner, curve = self._approach(sm, now_ns) if self.way_in else None, self._curve(sm, now_ns, dt)
       ours = min((s for s in (corner, curve) if s is not None), default=None)
       if ours is None or not ours < v_cruise or (navigation_target is not None and navigation_target <= ours):
         self._say("", None, v)
@@ -248,7 +261,7 @@ def rows(owner, configurable: bool) -> tuple:
   return (FeatureRow(KEY, LABEL, "On" if on else "Off", b"1" if on else b"0", ("Off", "On"),
                      available=bool(configurable and owner.authority("torque")), default_value="Off",
                      vehicle_fingerprint=owner.vehicle_fingerprint(), capability=capability,
-                     reason=REASON + nav_drive.NOTE if configurable else "Unavailable with the current vehicle or feature settings"),)
+                     reason=REASON if configurable else "Unavailable with the current vehicle or feature settings"),)
 
 
 def apply(owner, request) -> bool:

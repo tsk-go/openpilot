@@ -152,6 +152,23 @@ def test_no_speeding_up_while_the_van_still_turns(tmp_path):
   assert out[0] < 8. and out[-1] is None
 
 
+def test_while_upstream_drives_the_turn_it_only_holds_the_speed(tmp_path):
+  """Experimental Navigation with a destination (nav_drive.py, patch 152): nothing on the way in, no slowing in the turn, no
+  speeding up before the van is around."""
+  limit = limiter(tmp_path, angle=90.)
+  limit.way_in = False
+  for dist in (60., 30., 17., 5.):
+    assert limit.target(6.25, make_sm(dist=dist), 20., True, NOW) == 6.25 and limit.target(None, make_sm(dist=dist), 20., True, NOW) is None
+  turning = lambda v: lambda i, now: make_sm(v_mph=v, dist=400., modifier="left", curve=.1, ask=.1, plan=.1, now=now)      # noqa: E731
+  held = drive(limit, 20, turning(11.))
+  assert held[-1] == pytest.approx(11.)                          # fast into it: not slowed (7.8 would be this turn's speed)
+  assert drive(limit, 20, turning(12.), NOW + 20 * FRAME)[-1] == pytest.approx(11.)
+  assert drive(limit, 20, turning(5.), NOW + 40 * FRAME)[-1] == pytest.approx(7.75, abs=.1)     # slow into it: up to that
+  assert drive(limit, 20, turning(9.), NOW + 60 * FRAME)[-1] == pytest.approx(7.75, abs=.1)
+  out = drive(limit, 80, lambda i, now: make_sm(v_mph=7.5, dist=400., modifier="left", blinker="", now=now), NOW + 80 * FRAME)
+  assert out[0] < 8.5 and out[-1] is None and limit.slowest is None                             # around: free, and a new turn starts anew
+
+
 def test_a_wide_turn_is_faster_and_a_road_curve_or_lane_change_is_left_alone(tmp_path):
   far = dict(dist=2000., modifier="left")
   assert drive(limiter(tmp_path), 20, lambda i, now: make_sm(v_mph=12., curve=.05, ask=.05, plan=.05, now=now, **far))[-1] == pytest.approx(11., abs=.1)

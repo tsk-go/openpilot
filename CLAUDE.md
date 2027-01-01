@@ -2091,6 +2091,13 @@ Paths are under `openpilot/` unless noted.
     the brake. Logs `starview.turned_car` with kind "standing". Off with 87's /data/starview/no_turned_car. Tests:
     `starview/tests/test_standing_car.py`. Not yet driven.
 
+92. No speeding up in a turn on the way to a destination either (patch 152, Jan 1): in that turn the van went from 6 to 10 mph. 83
+    lets "Slower, sooner turns" (79) rest while Experimental Navigation drives a route; now only its way in rests (`way_in`). In the
+    turn it holds the speed: 79's speed for the curve, or the slowest the van has gone since the turn began when that is more, so it
+    never slows a turn upstream drives. By 79's switch. That turn: 8 mph at most; with 91 it stops as far behind the car and brakes
+    1.5 instead of 1.8 m/s2. Tests: `test_turn_speed.test_while_upstream_drives_the_turn_it_only_holds_the_speed`, `test_nav_drive.py`.
+    Not yet driven.
+
 **Fixes to upstream behaviour (drop when upstream fixes them; see the section above)**
 12. Chestnut big model compiles every start (patches 14, 16): `starpilot/models/program_cache.py`, `load_profile.py`,
     modeld timeouts.
